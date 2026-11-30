@@ -374,7 +374,7 @@ export function DashboardSidebar({
   ];
 
   const businessItems: SidebarNavItemConfig[] = [];
-  if (isOwner || isPurchasing || isWarehouse || isAdminInput) {
+  if (isOwner || isPurchasing || isWarehouse || isAdminInput || isStaff) {
     businessItems.push({
       id: "catalog",
       label: "Katalog & Margin",

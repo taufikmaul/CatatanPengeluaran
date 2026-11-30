@@ -26,7 +26,7 @@ from app.services.dashboard_auth_service import get_authenticated_role, is_authe
 router = APIRouter(prefix="/assets", tags=["assets"])
 
 
-@router.get("", dependencies=[Depends(require_roles("admin", "admin_input", "warehouse", "purchasing"))])
+@router.get("", dependencies=[Depends(require_roles("admin", "admin_input", "warehouse", "purchasing", "staff"))])
 async def list_assets_endpoint(
     search: str | None = Query(None, description="Cari kode, nama, merk, serial, vendor, atau lokasi"),
     status_filter: str | None = Query(None, alias="status", description="Filter status aset"),
@@ -167,7 +167,7 @@ async def create_asset_endpoint(
     return {"ok": True, "asset": detail}
 
 
-@router.get("/{asset_id}", dependencies=[Depends(require_roles("admin", "admin_input", "warehouse", "purchasing"))])
+@router.get("/{asset_id}", dependencies=[Depends(require_roles("admin", "admin_input", "warehouse", "purchasing", "staff"))])
 async def get_asset_detail_endpoint(
     asset_id: int,
     request: Request,
@@ -186,11 +186,16 @@ async def update_asset_endpoint(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    actor = f"dashboard:{get_current_role(request)}"
+    role = get_current_role(request)
+    actor = f"dashboard:{role}"
     updates = payload.model_dump(exclude_unset=True)
     ast = await asset_service.update_asset(db, asset_id=asset_id, updates=updates, actor=actor)
     await db.commit()
-    detail = await asset_service.get_asset_detail(db, asset_id=ast.id, include_financial=True)
+    detail = await asset_service.get_asset_detail(
+        db,
+        asset_id=ast.id,
+        include_financial=role in ("admin", "admin_input"),
+    )
     return {"ok": True, "asset": detail}
 
 
@@ -225,7 +230,8 @@ async def add_asset_maintenance_endpoint(
     db: AsyncSession = Depends(get_db),
 ):
     """Tambah catatan pemeliharaan / servis aset (opsional sekaligus membuat transaksi Maintenance)."""
-    actor = f"dashboard:{get_current_role(request)}"
+    role = get_current_role(request)
+    actor = f"dashboard:{role}"
     mt = await asset_service.add_asset_maintenance(
         db,
         asset_id=asset_id,
@@ -242,5 +248,9 @@ async def add_asset_maintenance_endpoint(
         actor=actor,
     )
     await db.commit()
-    detail = await asset_service.get_asset_detail(db, asset_id=asset_id, include_financial=True)
+    detail = await asset_service.get_asset_detail(
+        db,
+        asset_id=asset_id,
+        include_financial=role in ("admin", "admin_input"),
+    )
     return {"ok": True, "maintenance_id": mt.id, "asset": detail}

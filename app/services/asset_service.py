@@ -894,7 +894,11 @@ async def get_asset_detail(
     qr_token: str | None = None,
     include_financial: bool = True,
 ) -> dict[str, Any]:
-    stmt = select(FixedAsset).options(selectinload(FixedAsset.maintenances))
+    stmt = (
+        select(FixedAsset)
+        .options(selectinload(FixedAsset.maintenances))
+        .execution_options(populate_existing=True)
+    )
     if asset_id is not None:
         stmt = stmt.where(FixedAsset.id == asset_id)
     elif qr_token:

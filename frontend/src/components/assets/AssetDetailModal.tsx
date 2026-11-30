@@ -45,6 +45,7 @@ interface AssetDetailModalProps {
   onClose: () => void;
   onOpenPrintLabel: (assets: FixedAsset[]) => void;
   canManageAccounting: boolean;
+  canEdit?: boolean;
 }
 
 export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
@@ -53,6 +54,7 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
   onClose,
   onOpenPrintLabel,
   canManageAccounting,
+  canEdit = true,
 }) => {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState("info");
@@ -115,8 +117,11 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
       setCapStatus(asset.capitalization_status || "capitalized");
       setIsCapOverridden(Boolean(asset.is_capitalization_overridden));
       setNotes(asset.notes || "");
+      if (asset.is_public_view && activeTab === "accounting") {
+        setActiveTab("info");
+      }
     }
-  }, [asset]);
+  }, [asset, activeTab]);
 
   const updateMutation = useMutation({
     mutationFn: () =>
@@ -293,9 +298,11 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
           </div>
         ) : (
           <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-            <TabsList className="grid grid-cols-4 w-full h-9">
+            <TabsList className={`grid ${!asset.is_public_view ? "grid-cols-4" : "grid-cols-3"} w-full h-9`}>
               <TabsTrigger value="info" className="text-xs">Identitas</TabsTrigger>
-              <TabsTrigger value="accounting" className="text-xs">Penyusutan</TabsTrigger>
+              {!asset.is_public_view && (
+                <TabsTrigger value="accounting" className="text-xs">Penyusutan</TabsTrigger>
+              )}
               <TabsTrigger value="maintenance" className="text-xs">
                 Servis ({asset.maintenance_count})
               </TabsTrigger>
@@ -307,11 +314,11 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-semibold text-slate-700 block mb-1">Nama Aset *</label>
-                  <Input value={name} onChange={(e) => setName(e.target.value)} className="h-9 text-xs" />
+                  <Input value={name} onChange={(e) => setName(e.target.value)} disabled={!canEdit} className="h-9 text-xs" />
                 </div>
                 <div>
                   <label className="font-semibold text-slate-700 block mb-1">Kelompok Aset</label>
-                  <select value={assetGroup} onChange={(e) => setAssetGroup(e.target.value)} className="w-full h-9 px-2.5 text-xs rounded-md border border-input bg-white">
+                  <select value={assetGroup} onChange={(e) => setAssetGroup(e.target.value)} disabled={!canEdit} className="w-full h-9 px-2.5 text-xs rounded-md border border-input bg-white disabled:opacity-60">
                     <option value="Mesin & Peralatan Dapur">Mesin & Peralatan Dapur</option>
                     <option value="Pendingin & Showcase">Pendingin & Showcase</option>
                     <option value="Elektronik & POS">Elektronik & POS</option>
@@ -323,23 +330,23 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
                 </div>
                 <div>
                   <label className="font-semibold text-slate-700 block mb-1">Merk / Model</label>
-                  <Input value={brandModel} onChange={(e) => setBrandModel(e.target.value)} placeholder="mis: Gea Expo 1200" className="h-9 text-xs" />
+                  <Input value={brandModel} onChange={(e) => setBrandModel(e.target.value)} disabled={!canEdit} placeholder="mis: Gea Expo 1200" className="h-9 text-xs" />
                 </div>
                 <div>
                   <label className="font-semibold text-slate-700 block mb-1">Nomor Seri (SN)</label>
-                  <Input value={serialNumber} onChange={(e) => setSerialNumber(e.target.value)} placeholder="SN-..." className="h-9 text-xs font-mono" />
+                  <Input value={serialNumber} onChange={(e) => setSerialNumber(e.target.value)} disabled={!canEdit} placeholder="SN-..." className="h-9 text-xs font-mono" />
                 </div>
                 <div>
                   <label className="font-semibold text-slate-700 block mb-1">Lokasi Penempatan</label>
-                  <Input value={location} onChange={(e) => setLocation(e.target.value)} className="h-9 text-xs" />
+                  <Input value={location} onChange={(e) => setLocation(e.target.value)} disabled={!canEdit} className="h-9 text-xs" />
                 </div>
                 <div>
                   <label className="font-semibold text-slate-700 block mb-1">Penanggung Jawab (PIC)</label>
-                  <Input value={picName} onChange={(e) => setPicName(e.target.value)} className="h-9 text-xs" />
+                  <Input value={picName} onChange={(e) => setPicName(e.target.value)} disabled={!canEdit} className="h-9 text-xs" />
                 </div>
                 <div>
                   <label className="font-semibold text-slate-700 block mb-1">Kondisi Fisik</label>
-                  <select value={condition} onChange={(e) => setCondition(e.target.value)} className="w-full h-9 px-2.5 text-xs rounded-md border border-input bg-white">
+                  <select value={condition} onChange={(e) => setCondition(e.target.value)} disabled={!canEdit} className="w-full h-9 px-2.5 text-xs rounded-md border border-input bg-white disabled:opacity-60">
                     <option value="Baik">Baik</option>
                     <option value="Perlu Servis">Perlu Servis</option>
                     <option value="Rusak">Rusak</option>
@@ -347,7 +354,7 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
                 </div>
                 <div>
                   <label className="font-semibold text-slate-700 block mb-1">Status Operasional</label>
-                  <select value={statusVal} onChange={(e) => setStatusVal(e.target.value)} className="w-full h-9 px-2.5 text-xs rounded-md border border-input bg-white">
+                  <select value={statusVal} onChange={(e) => setStatusVal(e.target.value)} disabled={!canEdit} className="w-full h-9 px-2.5 text-xs rounded-md border border-input bg-white disabled:opacity-60">
                     <option value="Aktif">Aktif</option>
                     <option value="Dalam Perbaikan">Dalam Perbaikan</option>
                     <option value="Disimpan">Disimpan</option>
@@ -359,26 +366,29 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
                   <label className="font-semibold text-slate-700 block mb-1">
                     Garansi (Bulan) — <span className="font-normal text-slate-500">{asset.warranty_status}</span>
                   </label>
-                  <Input type="number" min={0} value={warrantyMonths} onChange={(e) => setWarrantyMonths(Number(e.target.value || 0))} className="h-9 text-xs" />
+                  <Input type="number" min={0} value={warrantyMonths} onChange={(e) => setWarrantyMonths(Number(e.target.value || 0))} disabled={!canEdit} className="h-9 text-xs" />
                 </div>
                 <div>
                   <label className="font-semibold text-slate-700 block mb-1">Catatan Garansi</label>
-                  <Input value={warrantyNotes} onChange={(e) => setWarrantyNotes(e.target.value)} placeholder="Garansi resmi / toko..." className="h-9 text-xs" />
+                  <Input value={warrantyNotes} onChange={(e) => setWarrantyNotes(e.target.value)} disabled={!canEdit} placeholder="Garansi resmi / toko..." className="h-9 text-xs" />
                 </div>
               </div>
               <div>
                 <label className="font-semibold text-slate-700 block mb-1">Catatan Tambahan</label>
-                <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} className="text-xs" />
+                <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} disabled={!canEdit} rows={2} className="text-xs" />
               </div>
-              <div className="flex justify-end">
-                <Button type="button" size="sm" disabled={updateMutation.isPending} onClick={() => updateMutation.mutate()} className="gap-1.5 bg-blue-600 hover:bg-blue-700 text-white">
-                  <Save className="w-3.5 h-3.5" />
-                  {updateMutation.isPending ? "Menyimpan..." : "Simpan Perubahan"}
-                </Button>
-              </div>
+              {canEdit && (
+                <div className="flex justify-end">
+                  <Button type="button" size="sm" disabled={updateMutation.isPending} onClick={() => updateMutation.mutate()} className="gap-1.5 bg-blue-600 hover:bg-blue-700 text-white">
+                    <Save className="w-3.5 h-3.5" />
+                    {updateMutation.isPending ? "Menyimpan..." : "Simpan Perubahan"}
+                  </Button>
+                </div>
+              )}
             </TabsContent>
 
             {/* Tab 2: Akuntansi & Penyusutan */}
+            {!asset.is_public_view && (
             <TabsContent value="accounting" className="space-y-4 text-xs">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
@@ -501,6 +511,7 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
                 />
               )}
             </TabsContent>
+            )}
 
             {/* Tab 3: Maintenance */}
             <TabsContent value="maintenance" className="space-y-3 text-xs">
@@ -573,9 +584,11 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
                           <p className="text-[11px] text-amber-700">Servis berikut: {formatDateId(mt.next_service_date)}</p>
                         )}
                       </div>
-                      <div className="text-right shrink-0">
-                        <span className="font-bold text-slate-900 tabular-nums">{formatRupiah(mt.cost || 0)}</span>
-                      </div>
+                      {!asset.is_public_view && mt.cost !== undefined && mt.cost !== null && (
+                        <div className="text-right shrink-0">
+                          <span className="font-bold text-slate-900 tabular-nums">{formatRupiah(mt.cost || 0)}</span>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

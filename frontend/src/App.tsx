@@ -435,7 +435,13 @@ function MainDashboardApp() {
   useEffect(() => {
     if (!authData?.authenticated) return;
 
-    if (isStaff && activeTab !== "requests") {
+    if (
+      isStaff &&
+      activeTab !== "requests" &&
+      activeTab !== "master" &&
+      activeTab !== "menus" &&
+      activeTab !== "inventaris"
+    ) {
       navigate("/requests");
     } else if (isWarehouse && activeTab !== "gudang" && activeTab !== "master" && activeTab !== "inventaris") {
       navigate("/gudang");
@@ -2159,7 +2165,7 @@ function MainDashboardApp() {
                     <MasterItemsTab
                       categories={categories}
                       units={activeUnits}
-                      onInspectItemPrice={handleInspectItemPrice}
+                      onInspectItemPrice={canViewFinancialData ? handleInspectItemPrice : undefined}
                       canEdit={isOwner || isPurchasing}
                       canDelete={isOwner}
                     />
@@ -2191,7 +2197,11 @@ function MainDashboardApp() {
                   )}
 
                   {activeTab === "inventaris" && (
-                    <AssetsTab isOwner={isOwner} />
+                    <AssetsTab
+                      isOwner={isOwner}
+                      canCreate={isOwner || isAdminInput}
+                      canEdit={isOwner || isAdminInput || isWarehouse}
+                    />
                   )}
                 </CatalogHubView>
               </React.Suspense>

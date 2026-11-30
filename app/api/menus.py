@@ -47,7 +47,7 @@ from app.services.menu_product_service import (
 router = APIRouter(
     prefix="/menus",
     tags=["menus"],
-    dependencies=[Depends(require_roles("admin", "purchasing", "admin_input"))],
+    dependencies=[Depends(require_roles("admin", "purchasing", "admin_input", "staff"))],
 )
 
 # Public read-only router khusus link share ter-anonim bertoken HMAC

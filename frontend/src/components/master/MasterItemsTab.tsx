@@ -871,15 +871,21 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
           const hasRecipe = Boolean(item.satuan_resep && item.konversi_resep && item.konversi_resep > 0);
           return (
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onInspectItemPrice?.(item.item_name, item.id)}
-                className="group/item inline-flex items-center gap-1.5 text-left font-semibold text-slate-900 dark:text-slate-100 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-                title="Buka riwayat harga & perbandingan toko"
-              >
-                <span>{item.item_name}</span>
-                <LineChart className="w-3.5 h-3.5 text-slate-400 opacity-0 group-hover/item:opacity-100 transition-opacity" />
-              </button>
+              {onInspectItemPrice ? (
+                <button
+                  type="button"
+                  onClick={() => onInspectItemPrice(item.item_name, item.id)}
+                  className="group/item inline-flex items-center gap-1.5 text-left font-semibold text-slate-900 dark:text-slate-100 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                  title="Buka riwayat harga & perbandingan toko"
+                >
+                  <span>{item.item_name}</span>
+                  <LineChart className="w-3.5 h-3.5 text-slate-400 opacity-0 group-hover/item:opacity-100 transition-opacity" />
+                </button>
+              ) : (
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  {item.item_name}
+                </span>
+              )}
               {!hasRecipe && (
                 <span
                   title="Satuan resep belum diatur"

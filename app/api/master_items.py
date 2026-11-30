@@ -85,7 +85,7 @@ def _to_master_item_response(m: MasterItem, h: dict | None = None) -> MasterItem
     )
 
 
-@router.get("", dependencies=[Depends(require_roles("admin", "purchasing", "warehouse", "admin_input"))])
+@router.get("", dependencies=[Depends(require_roles("admin", "purchasing", "warehouse", "admin_input", "staff"))])
 async def get_master_items(db: AsyncSession = Depends(get_db)):
     """Ambil semua daftar Master Item beserta statistik histori harga terbaru & jumlah transaksi."""
     items = await list_master_items(db)

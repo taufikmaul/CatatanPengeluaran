@@ -22,6 +22,7 @@ export const CatalogHubView: React.FC<CatalogHubViewProps> = ({
   userRole,
   children,
 }) => {
+  const isStaff = userRole === "staff";
   const isPurchasing = userRole === "purchasing";
   const isWarehouse = userRole === "warehouse";
   const isOwner = !userRole || userRole === "admin";
@@ -38,7 +39,7 @@ export const CatalogHubView: React.FC<CatalogHubViewProps> = ({
           className="flex items-center gap-1 overflow-x-auto no-scrollbar -mb-px"
         >
           {/* Tab 1: Master Item Bahan */}
-          {(isOwner || isPurchasing || isWarehouse) && (
+          {(isOwner || isPurchasing || isWarehouse || isStaff) && (
             <button
               type="button"
               onClick={() => onSubTabChange("master")}
@@ -56,7 +57,7 @@ export const CatalogHubView: React.FC<CatalogHubViewProps> = ({
           )}
 
           {/* Tab 2: Menu & Resep HPP */}
-          {(isOwner || isPurchasing || isAdminInput) && (
+          {(isOwner || isPurchasing || isAdminInput || isStaff) && (
             <button
               type="button"
               onClick={() => onSubTabChange("menus")}
@@ -92,7 +93,7 @@ export const CatalogHubView: React.FC<CatalogHubViewProps> = ({
           )}
 
           {/* Tab 4: Inventaris Aset */}
-          {(isOwner || isWarehouse || isAdminInput) && (
+          {(isOwner || isWarehouse || isAdminInput || isStaff) && (
             <button
               type="button"
               onClick={() => onSubTabChange("inventaris")}

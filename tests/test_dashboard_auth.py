@@ -848,7 +848,6 @@ class TestGranularDivisionRbacAndSecurity:
             assert (await client.get("/api/v1/expenses", headers=headers)).status_code == 403
             assert (await client.post("/api/v1/expenses", json={"item_name": "X", "total_price": 1000}, headers=headers)).status_code == 403
             assert (await client.get("/api/v1/suppliers", headers=headers)).status_code == 403
-            assert (await client.get("/api/v1/menus", headers=headers)).status_code == 403
             assert (await client.get("/api/v1/incoming-transactions", headers=headers)).status_code == 403
             assert (await client.get("/api/v1/bank-accounts", headers=headers)).status_code == 403
             assert (await client.get("/api/v1/bank-transfers", headers=headers)).status_code == 403
@@ -856,12 +855,148 @@ class TestGranularDivisionRbacAndSecurity:
             assert (await client.get("/api/v1/requests/purchasing/orders", headers=headers)).status_code == 403
             assert (await client.post("/api/v1/master-items", json={"item_name": "X", "category": "Bahan Kue"}, headers=headers)).status_code == 403
             assert (await client.delete("/api/v1/master-items/1", headers=headers)).status_code == 403
+            assert (await client.post("/api/v1/assets", json={"name": "Oven", "acquisition_cost": 1000000}, headers=headers)).status_code == 403
+            assert (await client.post("/api/v1/assets/bulk", json={"items": []}, headers=headers)).status_code == 403
+            assert (await client.post("/api/v1/assets/sync-existing", headers=headers)).status_code == 403
+            assert (await client.post("/api/v1/assets/reanalyze", headers=headers)).status_code == 403
+            assert (await client.post("/api/v1/assets/1/dispose", json={"disposed_at": "2026-11-30", "disposal_type": "rusak"}, headers=headers)).status_code == 403
 
-        # Warehouse boleh baca master-items, staff tidak
         wh_headers = {"Authorization": f"Bearer {create_session_token(role='warehouse')}"}
         staff_headers = {"Authorization": f"Bearer {create_session_token(role='staff')}"}
+
+        # Warehouse tetap diblokir dari /menus, sedangkan staff boleh akses /menus (kecuali endpoint khusus Owner)
+        assert (await client.get("/api/v1/menus", headers=wh_headers)).status_code == 403
+        assert (await client.get("/api/v1/menus", headers=staff_headers)).status_code == 200
+        assert (await client.delete("/api/v1/menus/1", headers=staff_headers)).status_code == 403
+        assert (await client.post("/api/v1/menus/import-from-pos", headers=staff_headers)).status_code == 403
+        assert (await client.post("/api/v1/menus/anonymize-lock", json={"locked": True}, headers=staff_headers)).status_code == 403
+        assert (await client.post("/api/v1/menus/share-token", json={"expire_hours": 24}, headers=staff_headers)).status_code == 403
+
+        # Baik warehouse maupun staff boleh baca master-items & assets
         assert (await client.get("/api/v1/master-items", headers=wh_headers)).status_code == 200
-        assert (await client.get("/api/v1/master-items", headers=staff_headers)).status_code == 403
+        assert (await client.get("/api/v1/master-items", headers=staff_headers)).status_code == 200
+        assert (await client.get("/api/v1/assets", headers=wh_headers)).status_code == 200
+        assert (await client.get("/api/v1/assets", headers=staff_headers)).status_code == 200
+
+    async def test_staff_catalog_menus_and_assets_access(self, client: AsyncClient, db: AsyncSession):
+        from datetime import date
+        from decimal import Decimal
+        from app.models.fixed_asset import FixedAsset
+        from app.models.master_item import MasterItem
+
+        item = MasterItem(
+            item_name="Tepung Terigu Protein Sedang",
+            category="Bahan Kue",
+            satuan_beli="Kg",
+            satuan_ecer="Gram",
+            satuan_resep="Gram",
+            konversi_resep=1000.0,
+        )
+        asset = FixedAsset(
+            asset_code="AST-2026-099",
+            qr_token="qr-staff-test-99",
+            name="Mixer Spiral 10L",
+            asset_group="Mesin & Peralatan Dapur",
+            purchase_date=date(2026, 10, 1),
+            acquisition_cost=Decimal("5000000"),
+            salvage_value=Decimal("500000"),
+            useful_life_months=48,
+            depreciation_start_date=date(2026, 10, 1),
+            depreciation_method="straight_line",
+            capitalization_status="capitalized",
+            location="Dapur Produksi",
+            status="Aktif",
+            condition="Baik",
+        )
+        db.add_all([item, asset])
+        await db.commit()
+        await db.refresh(item)
+        await db.refresh(asset)
+
+        staff_headers = {"Authorization": f"Bearer {create_session_token(role='staff')}"}
+
+        # 1. Master Items: baca OK, ubah ditolak 403
+        res_master = await client.get("/api/v1/master-items", headers=staff_headers)
+        assert res_master.status_code == 200
+        assert any(it["id"] == item.id for it in res_master.json()["data"])
+        res_master_put = await client.put(
+            f"/api/v1/master-items/{item.id}",
+            json={"item_name": "Ubah Nama"},
+            headers=staff_headers,
+        )
+        assert res_master_put.status_code == 403
+
+        # 2. Menus: baca, buat, edit, clone OK; hapus ditolak 403
+        res_menu_create = await client.post(
+            "/api/v1/menus",
+            json={
+                "name": "Bolu Pandan Kukus",
+                "category": "Kue",
+                "unit": "Loyang",
+                "selling_price": 75000,
+                "hpp_manual": 25000,
+                "hpp_mode": "manual",
+            },
+            headers=staff_headers,
+        )
+        assert res_menu_create.status_code == 201
+        menu_id = res_menu_create.json()["item"]["id"]
+
+        res_menu_list = await client.get("/api/v1/menus", headers=staff_headers)
+        assert res_menu_list.status_code == 200
+        assert any(m["id"] == menu_id for m in res_menu_list.json()["items"])
+
+        res_menu_put = await client.put(
+            f"/api/v1/menus/{menu_id}",
+            json={"selling_price": 80000},
+            headers=staff_headers,
+        )
+        assert res_menu_put.status_code == 200
+        assert res_menu_put.json()["item"]["selling_price"] == 80000.0
+
+        res_menu_clone = await client.post(
+            f"/api/v1/menus/{menu_id}/clone",
+            json={"new_name": "Bolu Pandan Kukus Mini", "scale_factor": 0.5},
+            headers=staff_headers,
+        )
+        assert res_menu_clone.status_code == 201
+
+        assert (await client.delete(f"/api/v1/menus/{menu_id}", headers=staff_headers)).status_code == 403
+
+        # 3. Assets: baca daftar & detail non-finansial OK, catat servis OK, ubah master aset ditolak 403
+        res_assets = await client.get("/api/v1/assets", headers=staff_headers)
+        assert res_assets.status_code == 200
+        assert any(a["id"] == asset.id for a in res_assets.json()["items"])
+
+        res_asset_detail = await client.get(f"/api/v1/assets/{asset.id}", headers=staff_headers)
+        assert res_asset_detail.status_code == 200
+        detail_data = res_asset_detail.json()["asset"]
+        assert detail_data["is_public_view"] is True
+        assert "acquisition_cost" not in detail_data
+        assert "net_book_value" not in detail_data
+
+        res_asset_put = await client.put(
+            f"/api/v1/assets/{asset.id}",
+            json={"location": "Toko Depan"},
+            headers=staff_headers,
+        )
+        assert res_asset_put.status_code == 403
+
+        res_maint = await client.post(
+            f"/api/v1/assets/{asset.id}/maintenances",
+            json={
+                "maintenance_date": "2026-11-29",
+                "maintenance_type": "Servis Rutin",
+                "vendor_name": "Teknisi Internal",
+                "cost": 0,
+                "description": "Pembersihan gear mixer",
+                "create_expense": False,
+            },
+            headers=staff_headers,
+        )
+        assert res_maint.status_code == 201
+        assert res_maint.json()["asset"]["is_public_view"] is True
+        assert res_maint.json()["asset"]["maintenance_count"] == 1
 
     async def test_purchasing_and_admin_input_boundaries(self, client: AsyncClient):
         purch_headers = {"Authorization": f"Bearer {create_session_token(role='purchasing')}"}

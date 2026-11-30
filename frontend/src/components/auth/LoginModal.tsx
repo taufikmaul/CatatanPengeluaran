@@ -43,7 +43,7 @@ const ROLES_INFO: Record<
     label: "Staf Dapur / Toko",
     shortLabel: "Staf Dapur",
     icon: <ShoppingBag className="w-4 h-4 text-amber-500" />,
-    desc: "Akses cepat untuk listing & mengajukan kebutuhan belanja bahan dapur.",
+    desc: "Akses pengajuan belanja bahan, katalog master item, menu resep HPP, & inventaris aset.",
     badgeColor: "bg-amber-50 text-amber-700 border-amber-200",
   },
   purchasing: {
