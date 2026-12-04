@@ -9,6 +9,9 @@ export interface ExpensePayment {
   bank_account_id?: number | null;
   bank_account_name?: string | null;
   reference_no?: string | null;
+  proof_url?: string | null;
+  proof_name?: string | null;
+  paid_by?: string | null;
   notes: string;
   actor: string;
   created_at?: string;
@@ -22,9 +25,37 @@ export interface ExpensePaymentPayload {
   pay_method?: string;
   bank_account_id?: number | null;
   reference_no?: string | null;
+  proof_url?: string | null;
+  proof_name?: string | null;
+  paid_by?: string | null;
   notes?: string;
   due_date?: string | null;
   settle_full?: boolean;
+}
+
+export interface TransferProofInfo {
+  id: number;
+  filename: string;
+  content_type: string;
+  file_size: number;
+  url: string;
+  uploaded_by?: string;
+  created_at?: string | null;
+}
+
+export interface ReimbursementSettlePayload {
+  expense_ids: number[];
+  action: "mark_reimbursed" | "update_details" | "unmark";
+  bank_account_id?: number | null;
+  reimbursed_at?: string | null;
+  reimbursed_by?: string | null;
+  pay_method?: string | null;
+  reference_no?: string | null;
+  to_account?: string | null;
+  proof_url?: string | null;
+  proof_name?: string | null;
+  notes?: string | null;
+  admin_fee?: number;
 }
 
 export interface Expense {
@@ -58,6 +89,16 @@ export interface Expense {
   invoice_number?: string;
   invoice_group_id?: string | null;
   reimbursed_at?: string | null;
+  reimbursed_bank_account_id?: number | null;
+  reimbursed_bank_account_name?: string | null;
+  reimbursed_by?: string | null;
+  reimbursed_method?: string | null;
+  reimbursed_ref?: string | null;
+  reimbursed_to_account?: string | null;
+  reimbursed_proof_url?: string | null;
+  reimbursed_proof_name?: string | null;
+  reimbursed_notes?: string | null;
+  reimbursed_admin_fee?: number;
   user_id?: number | null;
   user_name?: string | null;
   master_item_id?: number | null;
@@ -86,6 +127,8 @@ export interface ExpenseUser {
 export interface ExpenseLog {
   id: number;
   expense_id: number | null;
+  entity_type?: "expense" | "bank_transfer" | string;
+  entity_id?: number | null;
   action: string;
   actor: string;
   details: string | null;
@@ -377,6 +420,7 @@ export interface LabaRugiReportData {
   revenue_gross?: number;
   revenue_discount?: number;
   revenue_platform_fee?: number;
+  revenue_refunds?: number;
   revenue_net?: number;
   prev_revenue_net?: number;
   mom_revenue_change_pct?: number | null;
@@ -388,6 +432,9 @@ export interface LabaRugiReportData {
   disposal_gain_loss?: number;
   depreciation_expense?: number;
   low_value_asset_expense?: number;
+  non_op_income?: number;
+  non_op_expense?: number;
+  non_op_items?: AccountLineItem[];
   revenue_by_channel?: Array<{
     channel: string;
     tx_count: number;
@@ -459,6 +506,13 @@ export interface ArusKasReportData {
   subtotal_investasi: number;
   aktivitas_kliring: ArusKasItemData[];
   subtotal_kliring: number;
+  aktivitas_pendanaan?: Array<{
+    activity: string;
+    account_name: string;
+    nominal: number;
+    direction?: "in" | "out";
+  }>;
+  subtotal_pendanaan?: number;
   total_kas_keluar_riil: number;
   metode_bayar_distribution: Array<{
     metode: string;
@@ -1378,6 +1432,25 @@ export interface IncomingTransactionItem {
   discount_amount: number;
 }
 
+export interface IncomingPaymentItem {
+  id: number;
+  incoming_transaction_id: number;
+  payment_type: "dp" | "installment" | "settlement" | "refund";
+  amount: number;
+  payment_date: string;
+  paid_at?: string | null;
+  pay_method: string;
+  bank_account_id?: number | null;
+  bank_account_name?: string | null;
+  reference_no?: string;
+  proof_url?: string;
+  proof_name?: string;
+  received_by?: string;
+  notes?: string;
+  actor?: string;
+  created_at?: string | null;
+}
+
 export interface IncomingTransaction {
   id: number;
   source_type: string;
@@ -1391,19 +1464,26 @@ export interface IncomingTransaction {
   bank_account_id?: number | null;
   bank_account_name?: string | null;
   customer_name?: string | null;
+  customer_phone?: string | null;
   cashier_name?: string | null;
   gross_sales: number;
   discount_amount: number;
   net_sales: number;
   platform_fee: number;
   net_received: number;
+  paid_amount?: number;
+  remaining_amount?: number;
+  refunded_amount?: number;
+  due_date?: string | null;
+  delivery_date?: string | null;
   cancellation_total: number;
   promo_name?: string | null;
-  status: "paid" | "void" | "cancelled";
+  status: "paid" | "dp" | "receivable" | "void" | "cancelled";
   void_at?: string | null;
   notes?: string | null;
   reconciled_at?: string | null;
   reconciled_ref?: string | null;
+  payments?: IncomingPaymentItem[];
   items: IncomingTransactionItem[];
 }
 
@@ -1416,11 +1496,18 @@ export interface ManualIncomingTxFormData {
   payment_method: string;
   bank_account_id?: number | null;
   customer_name?: string;
+  customer_phone?: string;
   cashier_name?: string;
   gross_sales: number;
   discount_amount: number;
   platform_fee: number;
-  status: "paid" | "void";
+  paid_amount?: number;
+  due_date?: string;
+  delivery_date?: string;
+  reference_no?: string;
+  proof_url?: string;
+  proof_name?: string;
+  status: "paid" | "dp" | "receivable" | "void";
   notes?: string;
 }
 
@@ -1444,6 +1531,7 @@ export interface BulkIncomingTxRow {
 export interface BankTransfer {
   id: number;
   transfer_date: string;
+  transferred_at?: string | null;
   from_account_id: number;
   from_account_name?: string | null;
   to_account_id: number;
@@ -1452,8 +1540,13 @@ export interface BankTransfer {
   admin_fee: number;
   transfer_type: "setor_tunai" | "pencairan_platform" | "antar_rekening";
   reference_no?: string | null;
+  transferred_by?: string | null;
+  proof_url?: string | null;
+  proof_name?: string | null;
   notes?: string | null;
+  actor?: string | null;
   created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface IncomingAnalyticsProductRow {
@@ -1582,6 +1675,9 @@ export interface IncomingTransactionsSummary {
   net_received: number;
   void_count: number;
   cancellation_total: number;
+  receivable_count?: number;
+  receivable_remaining?: number;
+  receivable_dp_paid?: number;
   unmapped_count?: number;
 }
 
@@ -2214,6 +2310,29 @@ export interface DailyCashflowRow {
   saldo: number;
   cash_in_count: number;
   cash_out_count: number;
+  reimbursement_out?: number;
+  transfer_in?: number;
+  transfer_out?: number;
+}
+
+export interface CashflowMutationItem {
+  kind: "bank_transfer" | "talangan_reimbursement" | string;
+  id: number;
+  expense_id?: number | null;
+  date: string;
+  timestamp: string;
+  title: string;
+  from_account_name: string;
+  to_account_name: string;
+  recipient_name?: string | null;
+  amount: number;
+  admin_fee: number;
+  actor_name: string;
+  reference_no?: string;
+  proof_url?: string;
+  proof_name?: string;
+  transfer_type?: string;
+  notes?: string;
 }
 
 export interface DailyCashflowResponse {
@@ -2233,6 +2352,10 @@ export interface DailyCashflowResponse {
   total_tx_in: number;
   total_tx_out: number;
   days_count: number;
+  total_reimbursement_out?: number;
+  total_transfer_in?: number;
+  total_transfer_out?: number;
+  total_transfer_admin_fee?: number;
   bank_accounts: {
     id: number;
     name: string;
@@ -2243,6 +2366,7 @@ export interface DailyCashflowResponse {
     opening_balance: number;
   }[];
   daily_rows: DailyCashflowRow[];
+  recent_mutations?: CashflowMutationItem[];
 }
 
 export type AiChatProviderId = "openrouter" | "sumopod";
@@ -2468,6 +2592,244 @@ export interface HppReportResponse {
   cm_threshold: number;
   unmatched_items: string[];
   menus: MenuEngineeringRow[];
+}
+
+// ─────────────────────────────────────────────────────────────
+// Transaksi Akuntansi Lanjutan & Governance (Step 8)
+// ─────────────────────────────────────────────────────────────
+
+export type AccountingEntryType =
+  | "modal_setor"
+  | "prive"
+  | "pendapatan_lain"
+  | "beban_lain"
+  | "cash_over_short"
+  | "security_deposit"
+  | "deposit_refund"
+  | "tax_accrual"
+  | "tax_payment"
+  | "purchase_return";
+
+export interface AccountingEntry {
+  id: number;
+  entry_type: AccountingEntryType;
+  entry_label?: string;
+  direction: "in" | "out" | "none";
+  entry_date: string;
+  transacted_at?: string | null;
+  bank_account_id?: number | null;
+  bank_account_name?: string | null;
+  expense_id?: number | null;
+  amount: number;
+  account_code?: string | null;
+  counterparty?: string;
+  reference_no?: string;
+  proof_url?: string;
+  proof_name?: string;
+  performed_by?: string;
+  notes?: string;
+  actor: string;
+  created_at?: string | null;
+}
+
+export interface LoanInstallment {
+  id: number;
+  loan_id: number;
+  installment_no: number;
+  payment_date: string;
+  paid_at?: string | null;
+  principal_amount: number;
+  interest_amount: number;
+  admin_fee: number;
+  total_paid: number;
+  bank_account_id?: number | null;
+  bank_account_name?: string | null;
+  reference_no?: string;
+  proof_url?: string;
+  proof_name?: string;
+  paid_by?: string;
+  notes?: string;
+  actor: string;
+}
+
+export interface LoanFacility {
+  id: number;
+  loan_name: string;
+  lender_name: string;
+  loan_type: "bank_loan" | "leasing" | "other_loan";
+  disbursement_date: string;
+  disbursed_at?: string | null;
+  principal_amount: number;
+  paid_principal: number;
+  remaining_principal: number;
+  interest_rate_pct: number;
+  tenor_months: number;
+  total_interest_paid: number;
+  total_admin_fee_paid: number;
+  bank_account_id?: number | null;
+  bank_account_name?: string | null;
+  status: "active" | "paid_off" | "cancelled";
+  reference_no?: string;
+  proof_url?: string;
+  proof_name?: string;
+  disbursed_by?: string;
+  notes?: string;
+  installment_count: number;
+  installments: LoanInstallment[];
+}
+
+export interface EmployeeLoanPayment {
+  id: number;
+  employee_loan_id: number;
+  payment_date: string;
+  paid_at?: string | null;
+  amount: number;
+  payment_method: "cash_transfer" | "payroll_deduction";
+  bank_account_id?: number | null;
+  bank_account_name?: string | null;
+  expense_id?: number | null;
+  reference_no?: string;
+  proof_url?: string;
+  proof_name?: string;
+  received_by?: string;
+  notes?: string;
+}
+
+export interface EmployeeLoan {
+  id: number;
+  employee_name: string;
+  loan_date: string;
+  disbursed_at?: string | null;
+  due_date?: string | null;
+  amount: number;
+  paid_amount: number;
+  remaining_amount: number;
+  bank_account_id?: number | null;
+  bank_account_name?: string | null;
+  status: "active" | "partial" | "paid";
+  disbursed_by?: string;
+  reference_no?: string;
+  proof_url?: string;
+  proof_name?: string;
+  notes?: string;
+  payments: EmployeeLoanPayment[];
+}
+
+export interface IncomingReceivablesAgingResponse {
+  ok: boolean;
+  as_of_date: string;
+  total_receivable: number;
+  total_customer_dp: number;
+  count: number;
+  buckets: {
+    not_due: number;
+    "1_7_days": number;
+    "8_30_days": number;
+    over_30_days: number;
+  };
+  items: Array<{
+    id: number;
+    receipt_no: string;
+    customer_name: string;
+    customer_phone?: string;
+    order_type: string;
+    transaction_date?: string | null;
+    due_date?: string | null;
+    delivery_date?: string | null;
+    status: string;
+    net_received: number;
+    paid_amount: number;
+    remaining_amount: number;
+    days_overdue: number;
+    aging_bucket: string;
+  }>;
+}
+
+export interface PrepaidAmortization {
+  id: number;
+  prepaid_id: number;
+  period_year: number;
+  period_month: number;
+  period_label: string;
+  amortization_date: string;
+  amount: number;
+  notes?: string;
+}
+
+export interface PrepaidExpense {
+  id: number;
+  name: string;
+  category: string;
+  vendor_name?: string;
+  payment_date: string;
+  start_month: string;
+  duration_months: number;
+  total_amount: number;
+  monthly_estimate: number;
+  amortized_total: number;
+  remaining_unamortized: number;
+  bank_account_id?: number | null;
+  bank_account_name?: string | null;
+  status: "active" | "completed" | "cancelled";
+  reference_no?: string;
+  proof_url?: string;
+  proof_name?: string;
+  paid_by?: string;
+  notes?: string;
+  amortizations: PrepaidAmortization[];
+}
+
+export interface InventoryOpname {
+  id: number;
+  opname_date: string;
+  adjustment_type: "stock_opname" | "waste_spoilage";
+  item_name: string;
+  master_item_id?: number | null;
+  master_item_name?: string | null;
+  qty?: number | null;
+  unit?: string;
+  amount: number;
+  performed_by?: string;
+  proof_url?: string;
+  proof_name?: string;
+  notes?: string;
+}
+
+export interface JournalAdjustmentLine {
+  id?: number;
+  account_code: string;
+  account_name: string;
+  account_group: "ASET" | "KEWAJIBAN" | "EKUITAS" | "PENDAPATAN" | "HPP" | "OPEX" | "NON_OP";
+  bank_account_id?: number | null;
+  debit: number;
+  credit: number;
+  memo?: string;
+}
+
+export interface JournalAdjustment {
+  id: number;
+  journal_date: string;
+  journal_no: string;
+  description: string;
+  status: string;
+  created_by?: string;
+  notes?: string;
+  total_debit: number;
+  total_credit: number;
+  lines: JournalAdjustmentLine[];
+}
+
+export interface AccountingPeriodLock {
+  id: number;
+  period_year: number;
+  period_month: number;
+  period_label: string;
+  is_locked: boolean;
+  locked_at?: string | null;
+  locked_by?: string | null;
+  unlocked_at?: string | null;
+  unlocked_by?: string | null;
+  notes?: string | null;
 }
 
 

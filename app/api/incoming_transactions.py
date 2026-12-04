@@ -12,7 +12,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.connection import get_db
 from app.api.deps import get_current_role, require_admin_role, require_roles, validate_upload_file
 from app.models.incoming_transaction import IncomingTransaction, IncomingTransactionItem
+from app.models.incoming_payment import IncomingPayment
 from app.models.bank_account import BankAccount
+from app.api.schemas import IncomingPaymentCreate
+from app.services.incoming_payment_service import (
+    delete_incoming_payment,
+    get_incoming_payments,
+    get_incoming_receivables_aging,
+    record_incoming_payment,
+    recalculate_incoming_tx_payments,
+    serialize_incoming_payment,
+)
 from app.services.bank_account_service import (
     build_channel_account_map,
     resolve_bank_account_for_tx,
@@ -48,6 +58,17 @@ router = APIRouter(
 
 
 def _serialize_tx(tx: IncomingTransaction) -> dict[str, Any]:
+    payments = list(getattr(tx, "payments", None) or [])
+    refunded_amount = round(
+        sum(float(p.amount or 0) for p in payments if p.payment_type == "refund"), 2
+    )
+    net_rec = float(tx.net_received or 0.0)
+    paid_amt = float(getattr(tx, "paid_amount", None) if getattr(tx, "paid_amount", None) is not None else (net_rec if tx.status == "paid" else 0.0))
+    remaining_amt = (
+        max(0.0, round(net_rec - paid_amt, 2))
+        if tx.status in ("dp", "receivable")
+        else 0.0
+    )
     return {
         "id": tx.id,
         "source_type": tx.source_type,
@@ -61,12 +82,18 @@ def _serialize_tx(tx: IncomingTransaction) -> dict[str, Any]:
         "bank_account_id": tx.bank_account_id,
         "bank_account_name": tx.bank_account.name if tx.bank_account else None,
         "customer_name": tx.customer_name,
+        "customer_phone": getattr(tx, "customer_phone", None),
         "cashier_name": tx.cashier_name,
         "gross_sales": float(tx.gross_sales or 0.0),
         "discount_amount": float(tx.discount_amount or 0.0),
         "net_sales": float(tx.net_sales or 0.0),
         "platform_fee": float(tx.platform_fee or 0.0),
-        "net_received": float(tx.net_received or 0.0),
+        "net_received": net_rec,
+        "paid_amount": paid_amt,
+        "remaining_amount": remaining_amt,
+        "refunded_amount": refunded_amount,
+        "due_date": tx.due_date.isoformat() if getattr(tx, "due_date", None) else None,
+        "delivery_date": tx.delivery_date.isoformat() if getattr(tx, "delivery_date", None) else None,
         "cancellation_total": float(tx.cancellation_total or 0.0),
         "promo_name": tx.promo_name,
         "status": tx.status,
@@ -74,6 +101,7 @@ def _serialize_tx(tx: IncomingTransaction) -> dict[str, Any]:
         "notes": tx.notes,
         "reconciled_at": tx.reconciled_at.isoformat() if tx.reconciled_at else None,
         "reconciled_ref": tx.reconciled_ref,
+        "payments": [serialize_incoming_payment(p) for p in payments],
         "items": [
             {
                 "id": it.id,
@@ -102,10 +130,17 @@ class ManualIncomingTxCreate(BaseModel):
     receipt_no: Optional[str] = Field(None, max_length=80)
     order_no: Optional[str] = Field(None, max_length=120)
     customer_name: Optional[str] = Field(None, max_length=120)
+    customer_phone: Optional[str] = Field(None, max_length=50)
     cashier_name: Optional[str] = Field(None, max_length=80)
     gross_sales: float = Field(..., ge=0)
     discount_amount: float = Field(0.0, ge=0)
     platform_fee: float = Field(0.0, ge=0)
+    paid_amount: Optional[float] = Field(None, ge=0)
+    due_date: Optional[date] = None
+    delivery_date: Optional[date] = None
+    reference_no: Optional[str] = Field(None, max_length=120)
+    proof_url: Optional[str] = None
+    proof_name: Optional[str] = Field(None, max_length=255)
     status: Optional[str] = Field("paid", max_length=20)
     notes: Optional[str] = None
 
@@ -119,10 +154,14 @@ class ManualIncomingTxUpdate(BaseModel):
     receipt_no: Optional[str] = Field(None, max_length=80)
     order_no: Optional[str] = Field(None, max_length=120)
     customer_name: Optional[str] = Field(None, max_length=120)
+    customer_phone: Optional[str] = Field(None, max_length=50)
     cashier_name: Optional[str] = Field(None, max_length=80)
     gross_sales: Optional[float] = Field(None, ge=0)
     discount_amount: Optional[float] = Field(None, ge=0)
     platform_fee: Optional[float] = Field(None, ge=0)
+    paid_amount: Optional[float] = Field(None, ge=0)
+    due_date: Optional[date] = None
+    delivery_date: Optional[date] = None
     status: Optional[str] = Field(None, max_length=20)
     notes: Optional[str] = None
 
@@ -296,7 +335,7 @@ async def api_list_incoming_transactions(
     )
     p_row = paid_agg_res.fetchone()
 
-    void_cond = and_(where_clause, IncomingTransaction.status != "paid")
+    void_cond = and_(where_clause, IncomingTransaction.status.in_(["void", "cancelled"]))
     void_agg_res = await db.execute(
         select(
             func.count(IncomingTransaction.id),
@@ -304,6 +343,16 @@ async def api_list_incoming_transactions(
         ).where(void_cond)
     )
     v_row = void_agg_res.fetchone()
+
+    ar_cond = and_(where_clause, IncomingTransaction.status.in_(["dp", "receivable"]))
+    ar_agg_res = await db.execute(
+        select(
+            func.count(IncomingTransaction.id),
+            func.coalesce(func.sum(IncomingTransaction.net_received - IncomingTransaction.paid_amount), 0.0),
+            func.coalesce(func.sum(IncomingTransaction.paid_amount), 0.0),
+        ).where(ar_cond)
+    )
+    ar_row = ar_agg_res.fetchone()
 
     unmapped_cond = and_(where_clause, IncomingTransaction.bank_account_id.is_(None))
     unmapped_count_res = await db.execute(select(func.count(IncomingTransaction.id)).where(unmapped_cond))
@@ -326,6 +375,9 @@ async def api_list_incoming_transactions(
             "net_received": float(p_row[5] or 0.0) if p_row else 0.0,
             "void_count": int(v_row[0] or 0) if v_row else 0,
             "cancellation_total": float(v_row[1] or 0.0) if v_row else 0.0,
+            "receivable_count": int(ar_row[0] or 0) if ar_row else 0,
+            "receivable_remaining": float(max(0.0, float(ar_row[1] or 0.0))) if ar_row else 0.0,
+            "receivable_dp_paid": float(ar_row[2] or 0.0) if ar_row else 0.0,
             "unmapped_count": unmapped_count,
         },
         "facets": {
@@ -1372,15 +1424,92 @@ async def api_import_incoming_csv(
     }
 
 
+@router.get("/receivables/aging")
+async def api_incoming_receivables_aging(
+    as_of_date: Optional[date] = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Daftar aging piutang & DP Pre-Order pelanggan yang belum lunas."""
+    return await get_incoming_receivables_aging(db, as_of_date=as_of_date)
+
+
+@router.get("/{tx_id}/payments")
+async def api_list_incoming_payments(
+    tx_id: int,
+    db: AsyncSession = Depends(get_db),
+):
+    tx = await db.get(IncomingTransaction, tx_id)
+    if not tx:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaksi masuk tidak ditemukan.")
+    payments = await get_incoming_payments(db, tx_id)
+    return {"ok": True, "payments": [serialize_incoming_payment(p) for p in payments]}
+
+
+@router.post("/{tx_id}/payments", status_code=status.HTTP_201_CREATED)
+async def api_add_incoming_payment(
+    tx_id: int,
+    payload: IncomingPaymentCreate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    actor = f"dashboard:{get_current_role(request)}"
+    tx, payment = await record_incoming_payment(db, tx_id, payload.model_dump(), actor=actor)
+    await db.commit()
+    res = await db.execute(select(IncomingTransaction).where(IncomingTransaction.id == tx.id))
+    fresh_tx = res.scalar_one_or_none() or tx
+    return {
+        "ok": True,
+        "transaction": _serialize_tx(fresh_tx),
+        "payment": serialize_incoming_payment(payment),
+    }
+
+
+@router.delete("/{tx_id}/payments/{payment_id}", dependencies=[Depends(require_admin_role)])
+async def api_delete_incoming_payment(
+    tx_id: int,
+    payment_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    actor = f"dashboard:{get_current_role(request)}"
+    tx = await delete_incoming_payment(db, tx_id, payment_id, actor=actor)
+    await db.commit()
+    res = await db.execute(select(IncomingTransaction).where(IncomingTransaction.id == tx.id))
+    fresh_tx = res.scalar_one_or_none() or tx
+    return {"ok": True, "transaction": _serialize_tx(fresh_tx)}
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def api_create_incoming_transaction(
     payload: ManualIncomingTxCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    is_paid = (payload.status or "paid").lower() in ("paid", "dibayar", "sukses")
-    net_sales = max(0.0, payload.gross_sales - payload.discount_amount) if is_paid else 0.0
-    net_received = max(0.0, net_sales - payload.platform_fee) if is_paid else 0.0
-    cancellation_total = max(0.0, payload.gross_sales - payload.discount_amount) if not is_paid else 0.0
+    from app.services.accounting_lock_service import ensure_period_open
+
+    await ensure_period_open(db, payload.transaction_date)
+    raw_status = (payload.status or "paid").strip().lower()
+    if raw_status in ("paid", "dibayar", "sukses"):
+        norm_status = "paid"
+    elif raw_status in ("dp", "down_payment", "uang_muka"):
+        norm_status = "dp"
+    elif raw_status in ("receivable", "piutang", "tempo"):
+        norm_status = "receivable"
+    elif raw_status == "cancelled":
+        norm_status = "cancelled"
+    else:
+        norm_status = "void"
+
+    is_active_sale = norm_status in ("paid", "dp", "receivable")
+    net_sales = max(0.0, payload.gross_sales - payload.discount_amount) if is_active_sale else 0.0
+    net_received = max(0.0, net_sales - payload.platform_fee) if is_active_sale else 0.0
+    cancellation_total = max(0.0, payload.gross_sales - payload.discount_amount) if not is_active_sale else 0.0
+
+    initial_dp = float(payload.paid_amount or 0.0)
+    if norm_status == "receivable" and initial_dp > 0:
+        norm_status = "dp"
+    if norm_status == "dp" and initial_dp >= net_received - 0.01 and net_received > 0:
+        initial_dp = net_received
 
     bank_account_id = payload.bank_account_id
     if bank_account_id is None:
@@ -1413,20 +1542,47 @@ async def api_create_incoming_transaction(
         payment_method=payload.payment_method.strip(),
         bank_account_id=bank_account_id,
         customer_name=(payload.customer_name or "").strip() or None,
+        customer_phone=(payload.customer_phone or "").strip() or None,
         cashier_name=(payload.cashier_name or "").strip() or None,
         gross_sales=payload.gross_sales,
         discount_amount=payload.discount_amount,
         net_sales=net_sales,
         platform_fee=payload.platform_fee,
         net_received=net_received,
+        paid_amount=net_received if norm_status == "paid" else 0.0,
+        due_date=payload.due_date,
+        delivery_date=payload.delivery_date,
         cancellation_total=cancellation_total,
-        status="paid" if is_paid else "void",
+        status=norm_status,
         notes=(payload.notes or "").strip() or None,
     )
     db.add(tx)
+    await db.flush()
+
+    actor = f"dashboard:{get_current_role(request)}"
+    if norm_status in ("dp", "receivable") and initial_dp > 0:
+        await record_incoming_payment(
+            db,
+            tx.id,
+            {
+                "payment_type": "settlement" if initial_dp >= net_received - 0.01 else "dp",
+                "amount": min(net_received, initial_dp) if net_received > 0 else initial_dp,
+                "payment_date": payload.transaction_date,
+                "pay_method": payload.payment_method.strip(),
+                "bank_account_id": bank_account_id,
+                "reference_no": payload.reference_no,
+                "proof_url": payload.proof_url,
+                "proof_name": payload.proof_name,
+                "received_by": payload.cashier_name,
+                "notes": payload.notes,
+            },
+            actor=actor,
+        )
+
     await db.commit()
-    await db.refresh(tx)
-    return {"ok": True, "transaction": _serialize_tx(tx)}
+    res = await db.execute(select(IncomingTransaction).where(IncomingTransaction.id == tx.id))
+    fresh_tx = res.scalar_one_or_none() or tx
+    return {"ok": True, "transaction": _serialize_tx(fresh_tx)}
 
 
 @router.put("/{tx_id}")
@@ -1436,9 +1592,14 @@ async def api_update_incoming_transaction(
     db: AsyncSession = Depends(get_db),
 ):
     """Update field transaksi masuk satuan."""
+    from app.services.accounting_lock_service import ensure_period_open
+
     tx = await db.get(IncomingTransaction, tx_id)
     if not tx:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaksi tidak ditemukan.")
+    await ensure_period_open(db, tx.transaction_date)
+    if payload.transaction_date is not None:
+        await ensure_period_open(db, payload.transaction_date)
 
     if payload.receipt_no is not None:
         rno_clean = payload.receipt_no.strip() or None
@@ -1477,6 +1638,8 @@ async def api_update_incoming_transaction(
         tx.order_no = payload.order_no.strip() or None
     if payload.customer_name is not None:
         tx.customer_name = payload.customer_name.strip() or None
+    if payload.customer_phone is not None:
+        tx.customer_phone = payload.customer_phone.strip() or None
     if payload.cashier_name is not None:
         tx.cashier_name = payload.cashier_name.strip() or None
     if payload.gross_sales is not None:
@@ -1485,19 +1648,40 @@ async def api_update_incoming_transaction(
         tx.discount_amount = payload.discount_amount
     if payload.platform_fee is not None:
         tx.platform_fee = payload.platform_fee
+    if payload.due_date is not None:
+        tx.due_date = payload.due_date
+    if payload.delivery_date is not None:
+        tx.delivery_date = payload.delivery_date
     if payload.status is not None:
-        tx.status = payload.status.strip().lower()
+        st_low = payload.status.strip().lower()
+        if st_low in ("paid", "dibayar", "sukses"):
+            tx.status = "paid"
+        elif st_low in ("dp", "down_payment", "uang_muka"):
+            tx.status = "dp"
+        elif st_low in ("receivable", "piutang", "tempo"):
+            tx.status = "receivable"
+        else:
+            tx.status = st_low
+    if payload.paid_amount is not None:
+        tx.paid_amount = float(payload.paid_amount)
     if payload.notes is not None:
         tx.notes = payload.notes.strip() or None
 
-    is_paid = tx.status in ("paid", "dibayar", "sukses")
-    tx.net_sales = max(0.0, tx.gross_sales - tx.discount_amount) if is_paid else 0.0
-    tx.net_received = max(0.0, tx.net_sales - tx.platform_fee) if is_paid else 0.0
-    tx.cancellation_total = max(0.0, tx.gross_sales - tx.discount_amount) if not is_paid else 0.0
+    is_active_sale = tx.status in ("paid", "dp", "receivable")
+    tx.net_sales = max(0.0, tx.gross_sales - tx.discount_amount) if is_active_sale else 0.0
+    tx.net_received = max(0.0, tx.net_sales - tx.platform_fee) if is_active_sale else 0.0
+    tx.cancellation_total = max(0.0, tx.gross_sales - tx.discount_amount) if not is_active_sale else 0.0
+    if tx.status == "paid":
+        existing_pays = await get_incoming_payments(db, tx.id)
+        if existing_pays:
+            await recalculate_incoming_tx_payments(db, tx)
+        else:
+            tx.paid_amount = tx.net_received
 
     await db.commit()
-    await db.refresh(tx)
-    return {"ok": True, "transaction": _serialize_tx(tx)}
+    res = await db.execute(select(IncomingTransaction).where(IncomingTransaction.id == tx.id))
+    fresh_tx = res.scalar_one_or_none() or tx
+    return {"ok": True, "transaction": _serialize_tx(fresh_tx)}
 
 
 @router.post("/ai-map-accounts/preview")
@@ -1647,9 +1831,12 @@ async def api_delete_incoming_transaction(
     tx_id: int,
     db: AsyncSession = Depends(get_db),
 ):
+    from app.services.accounting_lock_service import ensure_period_open
+
     tx = await db.get(IncomingTransaction, tx_id)
     if not tx:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaksi tidak ditemukan.")
+    await ensure_period_open(db, tx.transaction_date)
     await db.delete(tx)
     await db.commit()
     return {"ok": True}

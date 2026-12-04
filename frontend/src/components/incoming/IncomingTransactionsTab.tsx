@@ -9,6 +9,7 @@ import {
   exportIncomingTransactionsCsv,
   bulkCreateIncomingTransactions,
   importIncomingTransactionsCsv,
+  getIncomingReceivablesAging,
 } from "@/lib/api";
 import { formatRupiah, toIsoDate } from "@/lib/formatters";
 import { Button } from "@/components/ui/button";
@@ -30,6 +31,7 @@ import { IncomingAnalyticsPanel } from "./IncomingAnalyticsPanel";
 import { BankTransferPanel } from "./BankTransferPanel";
 import { ReconciliationPanel } from "./ReconciliationPanel";
 import { IncomingTransactionFormModal } from "./IncomingTransactionFormModal";
+import { IncomingPaymentModal } from "./IncomingPaymentModal";
 import { AiBankAccountMappingModal } from "./AiBankAccountMappingModal";
 import { IncomingDuplicatesAuditModal } from "./IncomingDuplicatesAuditModal";
 import {
@@ -56,6 +58,8 @@ import {
   Landmark,
   CheckCircle2,
   Plus,
+  CalendarClock,
+  Banknote,
   Table2,
   FileSpreadsheet,
   Download,
@@ -87,6 +91,7 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
   const [importOpen, setImportOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<IncomingTransaction | null>(null);
+  const [paymentTx, setPaymentTx] = useState<IncomingTransaction | null>(null);
   const [bulkDialogOpen, setBulkDialogOpen] = useState(false);
   const [csvTemplateOpen, setCsvTemplateOpen] = useState(false);
   const [aiMapOpen, setAiMapOpen] = useState(false);
@@ -117,6 +122,11 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
     queryFn: () => getBankAccounts(false),
   });
 
+  const { data: agingData } = useQuery({
+    queryKey: ["incoming-receivables-aging"],
+    queryFn: () => getIncomingReceivablesAging(),
+  });
+
   const effectiveSearch = useMemo(() => getEffectiveSearchQuery(search), [search]);
 
   const { data, isLoading, isError, refetch } = useQuery({
@@ -143,6 +153,7 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["incoming-transactions"] });
       queryClient.invalidateQueries({ queryKey: ["incoming-analytics"] });
+      queryClient.invalidateQueries({ queryKey: ["incoming-receivables-aging"] });
       queryClient.invalidateQueries({ queryKey: ["bank-accounts"] });
       toast.success("Rekening tujuan diperbarui");
     },
@@ -154,6 +165,7 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["incoming-transactions"] });
       queryClient.invalidateQueries({ queryKey: ["incoming-analytics"] });
+      queryClient.invalidateQueries({ queryKey: ["incoming-receivables-aging"] });
       queryClient.invalidateQueries({ queryKey: ["bank-accounts"] });
       toast.success("Transaksi dihapus");
     },
@@ -171,6 +183,7 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ["incoming-transactions"] });
       queryClient.invalidateQueries({ queryKey: ["incoming-analytics"] });
+      queryClient.invalidateQueries({ queryKey: ["incoming-receivables-aging"] });
       queryClient.invalidateQueries({ queryKey: ["bank-accounts"] });
       toast.success(res.message || "Transaksi masal berhasil diproses");
       setBulkDialogOpen(false);
@@ -191,6 +204,7 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ["incoming-transactions"] });
       queryClient.invalidateQueries({ queryKey: ["incoming-analytics"] });
+      queryClient.invalidateQueries({ queryKey: ["incoming-receivables-aging"] });
       queryClient.invalidateQueries({ queryKey: ["bank-accounts"] });
       if (res.audit && res.audit.warning_count > 0) {
         toast.warning(
@@ -560,9 +574,21 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
         ),
         cell: ({ row }) => {
           const tx = row.original;
+          const isCancelled = tx.status === "void" || tx.status === "cancelled";
+          const isPartial = tx.status === "dp" || tx.status === "receivable";
           return (
-            <div className="text-right tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-              {tx.status === "paid" ? formatRupiah(tx.net_received) : formatRupiah(0)}
+            <div className="text-right tabular-nums whitespace-nowrap">
+              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                {isCancelled ? formatRupiah(0) : formatRupiah(tx.net_received)}
+              </div>
+              {isPartial && (
+                <div className="text-[10px] text-amber-700 dark:text-amber-400">
+                  Bayar: {formatRupiah(tx.paid_amount ?? 0)} • Sisa:{" "}
+                  {formatRupiah(
+                    tx.remaining_amount ?? Math.max(0, tx.net_received - (tx.paid_amount ?? 0))
+                  )}
+                </div>
+              )}
             </div>
           );
         },
@@ -580,10 +606,23 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
                 <Badge className="bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800 text-[10px]">
                   Dibayar
                 </Badge>
+              ) : tx.status === "dp" ? (
+                <Badge className="bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800 text-[10px]">
+                  DP Pre-Order
+                </Badge>
+              ) : tx.status === "receivable" ? (
+                <Badge className="bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800 text-[10px]">
+                  Piutang
+                </Badge>
               ) : (
-                <Badge className="bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800 text-[10px]">
+                <Badge className="bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 text-[10px]">
                   Void
                 </Badge>
+              )}
+              {tx.due_date && (tx.status === "dp" || tx.status === "receivable") && (
+                <div className="mt-0.5 text-[10px] text-amber-700 dark:text-amber-400 tabular-nums">
+                  JT: {tx.due_date}
+                </div>
               )}
               {tx.reconciled_at && (
                 <div className="mt-1 inline-flex items-center gap-0.5 text-[10px] text-blue-700 dark:text-blue-400">
@@ -593,15 +632,27 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
             </div>
           );
         },
-        size: 80,
+        size: 108,
       },
       {
         id: "actions",
         header: () => <div className="text-center w-full">Aksi</div>,
         cell: ({ row }) => {
           const tx = row.original;
+          const isCancelled = tx.status === "void" || tx.status === "cancelled";
           return (
             <div className="flex items-center justify-center gap-0.5">
+              {!isCancelled && (
+                <button
+                  type="button"
+                  onClick={() => setPaymentTx(tx)}
+                  className="p-1 text-emerald-700 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300 transition-colors rounded hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                  aria-label={`Bayar atau refund transaksi ${tx.receipt_no || tx.id}`}
+                  title="Bayar / Pelunasan / Refund"
+                >
+                  <Banknote className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => handleEditTx(tx)}
@@ -629,7 +680,7 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
             </div>
           );
         },
-        size: 68,
+        size: 92,
       },
     ],
     [accounts, isAdmin, reassignMutation, deleteMutation]
@@ -652,6 +703,13 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
             <strong className="font-semibold text-[var(--signal-cleared)]">
               {formatRupiah(netReceived)}
             </strong>
+            {(summary?.receivable_count || 0) > 0 && (
+              <>
+                {" "}• <strong className="font-semibold text-amber-700 dark:text-amber-400">
+                  {summary?.receivable_count} DP/Piutang
+                </strong> (sisa {formatRupiah(summary?.receivable_remaining || 0)})
+              </>
+            )}
             {startDate && endDate ? ` • Periode ${startDate} s/d ${endDate}` : ""}
           </p>
         </div>
@@ -826,6 +884,38 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
               ]}
             />
 
+            {/* Receivables Aging Strip (Piutang & DP Pelanggan) */}
+            {agingData && agingData.count > 0 && (
+              <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] px-3.5 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 text-[var(--ledger-ink)]">
+                  <CalendarClock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" aria-hidden="true" />
+                  <span>
+                    <strong className="font-semibold">{agingData.count} Piutang / DP Pelanggan</strong>{" "}
+                    (Sisa tagihan: <strong className="tabular-nums text-amber-700 dark:text-amber-400">{formatRupiah(agingData.total_receivable)}</strong>
+                    {agingData.total_customer_dp > 0 && (
+                      <> • DP Dipegang: <strong className="tabular-nums">{formatRupiah(agingData.total_customer_dp)}</strong></>
+                    )})
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 tabular-nums text-[11px] text-[var(--ledger-muted)]">
+                  <span className="px-2 py-0.5 rounded bg-[var(--ledger-recessed)]">
+                    Belum Tempo: <strong className="text-[var(--ledger-ink)]">{formatRupiah(agingData.buckets?.not_due || 0)}</strong>
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-[var(--ledger-recessed)]">
+                    1–7 hr: <strong className="text-[var(--ledger-ink)]">{formatRupiah(agingData.buckets?.["1_7_days"] || 0)}</strong>
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-[var(--ledger-recessed)]">
+                    8–30 hr: <strong className="text-[var(--ledger-ink)]">{formatRupiah(agingData.buckets?.["8_30_days"] || 0)}</strong>
+                  </span>
+                  {(agingData.buckets?.["over_30_days"] || 0) > 0 && (
+                    <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300 font-semibold">
+                      &gt;30 hr: {formatRupiah(agingData.buckets?.["over_30_days"] || 0)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Unmapped Account Action Strip */}
             {unmappedCount > 0 && (
               <div className="rounded-xl border border-[color:var(--ledger-hairline)] signal-surface-dp px-3.5 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -941,7 +1031,9 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
                     onChange={(e) => setStatusFilter(e.target.value)}
                   >
                     <option value="all">Semua Status</option>
-                    <option value="paid">Dibayar</option>
+                    <option value="paid">Dibayar (Lunas)</option>
+                    <option value="dp">DP / Uang Muka</option>
+                    <option value="receivable">Piutang Tempo</option>
                     <option value="void">Void / Batal</option>
                   </select>
 
@@ -1088,8 +1180,17 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
         onSuccess={() => {
           queryClient.invalidateQueries({ queryKey: ["incoming-transactions"] });
           queryClient.invalidateQueries({ queryKey: ["incoming-analytics"] });
+          queryClient.invalidateQueries({ queryKey: ["incoming-receivables-aging"] });
           queryClient.invalidateQueries({ queryKey: ["bank-accounts"] });
         }}
+      />
+
+      <IncomingPaymentModal
+        transaction={paymentTx}
+        accounts={accounts}
+        isAdmin={isAdmin}
+        onClose={() => setPaymentTx(null)}
+        onUpdated={(updated) => setPaymentTx(updated)}
       />
 
       <BulkRowImportDialog<BulkIncomingTxRow>

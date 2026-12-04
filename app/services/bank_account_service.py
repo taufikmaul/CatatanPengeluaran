@@ -8,9 +8,11 @@ from sqlalchemy import select, func, exists, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.bank_account import BankAccount
 from app.models.incoming_transaction import IncomingTransaction
+from app.models.incoming_payment import IncomingPayment
 from app.models.bank_transfer import BankTransfer
 from app.models.expense import Expense
 from app.models.expense_payment import ExpensePayment
+from app.services.advanced_cash_sync_helper import collect_advanced_cash_events
 
 
 def normalize_channel_key(value: str | None) -> str:
@@ -88,6 +90,14 @@ async def list_bank_accounts(
     res = await db.execute(stmt)
     accounts = res.scalars().all()
 
+    has_inc_payment_subq = exists(
+        select(IncomingPayment.id).where(
+            and_(
+                IncomingPayment.incoming_transaction_id == IncomingTransaction.id,
+                IncomingPayment.payment_type != "refund",
+            )
+        )
+    )
     agg_stmt = (
         select(
             IncomingTransaction.bank_account_id,
@@ -97,6 +107,7 @@ async def list_bank_accounts(
         .where(
             IncomingTransaction.bank_account_id.is_not(None),
             IncomingTransaction.status == "paid",
+            ~has_inc_payment_subq,
         )
         .group_by(IncomingTransaction.bank_account_id)
     )
@@ -151,6 +162,7 @@ async def list_bank_accounts(
         .where(
             IncomingTransaction.bank_account_id.is_(None),
             IncomingTransaction.status == "paid",
+            ~has_inc_payment_subq,
         )
         .group_by(IncomingTransaction.payment_method, IncomingTransaction.order_type)
     )
@@ -163,8 +175,8 @@ async def list_bank_accounts(
     has_payment_subq = exists(
         select(ExpensePayment.id).where(ExpensePayment.expense_id == Expense.id)
     )
-    # 1. Pengeluaran langsung (tanpa payment terpisah) yang sudah memiliki bank_account_id
-    # Catatan: Talangan belum diganti (~and_(is_reimbursement, reimbursed_at IS NULL)) belum memotong kas perusahaan
+    # 1. Pengeluaran langsung (tanpa payment terpisah & non-reimbursement) yang sudah memiliki bank_account_id
+    # Catatan: Talangan menggunakan ExpensePayment(reimbursement) atau fallback reimbursed_at di bagian 1c
     exp_res = await db.execute(
         select(
             Expense.bank_account_id,
@@ -173,8 +185,8 @@ async def list_bank_accounts(
         .where(
             Expense.bank_account_id.is_not(None),
             Expense.pay_status == "Lunas",
+            Expense.is_reimbursement == False,  # noqa: E712
             ~has_payment_subq,
-            ~and_(Expense.is_reimbursement == True, Expense.reimbursed_at.is_(None)),  # noqa: E712
         )
         .group_by(Expense.bank_account_id)
     )
@@ -189,8 +201,8 @@ async def list_bank_accounts(
         .where(
             Expense.bank_account_id.is_(None),
             Expense.pay_status == "Lunas",
+            Expense.is_reimbursement == False,  # noqa: E712
             ~has_payment_subq,
-            ~and_(Expense.is_reimbursement == True, Expense.reimbursed_at.is_(None)),  # noqa: E712
         )
         .group_by(Expense.pay_method)
     )
@@ -199,8 +211,51 @@ async def list_bank_accounts(
         if matched_id is not None:
             exp_map[matched_id] = exp_map.get(matched_id, 0.0) + float(amt or 0.0)
 
+    # 1c. Fallback talangan sudah diganti yang belum memiliki baris ExpensePayment (data legacy)
+    effective_legacy_reimb_acc = func.coalesce(Expense.reimbursed_bank_account_id, Expense.bank_account_id)
+    reimb_legacy_res = await db.execute(
+        select(
+            effective_legacy_reimb_acc,
+            func.coalesce(Expense.reimbursed_method, Expense.pay_method),
+            Expense.total_price,
+        ).where(
+            and_(
+                Expense.is_reimbursement == True,  # noqa: E712
+                Expense.reimbursed_at.is_not(None),
+                ~has_payment_subq,
+            )
+        )
+    )
+    for acc_id, m_name, amt in reimb_legacy_res.fetchall():
+        resolved_id = int(acc_id) if acc_id is not None else match_account_by_method(m_name)
+        if resolved_id is not None:
+            exp_map[resolved_id] = exp_map.get(resolved_id, 0.0) + float(amt or 0.0)
+
+    # 1d. Biaya admin transfer penggantian talangan (memotong saldo rekening sumber penggantian)
+    reimb_fee_res = await db.execute(
+        select(
+            effective_legacy_reimb_acc,
+            func.coalesce(Expense.reimbursed_method, Expense.pay_method),
+            Expense.reimbursed_admin_fee,
+        ).where(
+            and_(
+                Expense.is_reimbursement == True,  # noqa: E712
+                Expense.reimbursed_at.is_not(None),
+                Expense.reimbursed_admin_fee > 0,
+            )
+        )
+    )
+    for acc_id, m_name, fee_amt in reimb_fee_res.fetchall():
+        resolved_id = int(acc_id) if acc_id is not None else match_account_by_method(m_name)
+        if resolved_id is not None:
+            exp_map[resolved_id] = exp_map.get(resolved_id, 0.0) + float(fee_amt or 0.0)
+
     # 2. Pembayaran bertahap (DP, COD settlement, Talangan, Termin) yang sudah terhubung ke rekening
-    effective_ep_bank_id = func.coalesce(ExpensePayment.bank_account_id, Expense.bank_account_id)
+    effective_ep_bank_id = func.coalesce(
+        ExpensePayment.bank_account_id,
+        Expense.reimbursed_bank_account_id,
+        Expense.bank_account_id,
+    )
     ep_res = await db.execute(
         select(
             effective_ep_bank_id,
@@ -243,6 +298,23 @@ async def list_bank_accounts(
         ).group_by(BankTransfer.from_account_id)
     )
     tr_out_map = {int(r[0]): float(r[1] or 0.0) for r in tr_out_res.fetchall()}
+
+    adv_events = await collect_advanced_cash_events(
+        db,
+        default_acc_id=default_acc_id,
+        match_account_fn=match_account_by_method,
+    )
+    for evt in adv_events:
+        aid = evt.get("bank_account_id")
+        if aid is None:
+            continue
+        amt = float(evt["amount"] or 0.0)
+        if evt["direction"] == "in":
+            prev_amt, prev_cnt = agg_map.get(aid, (0.0, 0))
+            inc_cnt = 1 if evt["source"] == "incoming_payment" else 0
+            agg_map[aid] = (prev_amt + amt, prev_cnt + inc_cnt)
+        else:
+            exp_map[aid] = exp_map.get(aid, 0.0) + amt
 
     return [
         serialize_bank_account(

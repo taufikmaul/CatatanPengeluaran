@@ -15,6 +15,9 @@ class ExpensePaymentCreate(BaseModel):
     pay_method: str = "Transfer"
     bank_account_id: int | None = None
     reference_no: str | None = None
+    proof_url: str | None = None
+    proof_name: str | None = None
+    paid_by: str | None = None
     notes: str = "-"
     due_date: str | None = None
     settle_full: bool = False
@@ -31,6 +34,9 @@ class ExpensePaymentResponse(BaseModel):
     bank_account_id: int | None = None
     bank_account_name: str | None = None
     reference_no: str | None = None
+    proof_url: str | None = None
+    proof_name: str | None = None
+    paid_by: str | None = None
     notes: str = "-"
     actor: str = "system"
     created_at: datetime | None = None
@@ -117,6 +123,15 @@ class ExpenseUpdate(BaseModel):
     invoice_number: str | None = None
     invoice_group_id: str | None = None
     reimbursed_at: datetime | None = None
+    reimbursed_bank_account_id: int | None = None
+    reimbursed_by: str | None = None
+    reimbursed_method: str | None = None
+    reimbursed_ref: str | None = None
+    reimbursed_to_account: str | None = None
+    reimbursed_proof_url: str | None = None
+    reimbursed_proof_name: str | None = None
+    reimbursed_notes: str | None = None
+    reimbursed_admin_fee: float | None = Field(None, ge=0)
     msg_link: str | None = None
     user_id: int | None = None
     master_item_id: int | None = None
@@ -170,6 +185,16 @@ class ExpenseResponse(BaseModel):
     invoice_number: str = "-"
     invoice_group_id: str | None = None
     reimbursed_at: datetime | None = None
+    reimbursed_bank_account_id: int | None = None
+    reimbursed_bank_account_name: str | None = None
+    reimbursed_by: str | None = None
+    reimbursed_method: str | None = None
+    reimbursed_ref: str | None = None
+    reimbursed_to_account: str | None = None
+    reimbursed_proof_url: str | None = None
+    reimbursed_proof_name: str | None = None
+    reimbursed_notes: str | None = None
+    reimbursed_admin_fee: float = 0.0
     user_id: int | None = None
     user_name: str | None = None
     master_item_id: int | None = None
@@ -336,8 +361,17 @@ class ReimbursementSummaryResponse(BaseModel):
 
 class ReimbursementSettleRequest(BaseModel):
     expense_ids: list[int]
-    action: str = "mark_reimbursed"  # "mark_reimbursed" | "unmark"
+    action: str = "mark_reimbursed"  # "mark_reimbursed" | "update_details" | "unmark"
     bank_account_id: int | None = None
+    reimbursed_at: datetime | str | None = None
+    reimbursed_by: str | None = Field(None, max_length=120)
+    pay_method: str | None = Field(None, max_length=50)
+    reference_no: str | None = Field(None, max_length=120)
+    to_account: str | None = Field(None, max_length=160)
+    proof_url: str | None = None
+    proof_name: str | None = Field(None, max_length=255)
+    notes: str | None = None
+    admin_fee: float = Field(0.0, ge=0)
 
 
 class UnpaidNearestDue(BaseModel):
@@ -416,6 +450,9 @@ class UnpaidInvoicePaymentRequest(BaseModel):
     pay_method: str = "Transfer"
     bank_account_id: int | None = None
     reference_no: str | None = None
+    proof_url: str | None = None
+    proof_name: str | None = None
+    paid_by: str | None = None
     notes: str = "-"
     due_date: str | None = None
     settle_full: bool = False
@@ -424,6 +461,8 @@ class UnpaidInvoicePaymentRequest(BaseModel):
 class ExpenseLogResponse(BaseModel):
     id: int
     expense_id: int | None = None
+    entity_type: str = "expense"
+    entity_id: int | None = None
     action: str
     actor: str
     details: str | None = None
@@ -518,6 +557,7 @@ class LabaRugiReport(BaseModel):
     revenue_gross: float = 0.0
     revenue_discount: float = 0.0
     revenue_platform_fee: float = 0.0
+    revenue_refunds: float = 0.0
     revenue_net: float = 0.0
     prev_revenue_net: float = 0.0
     mom_revenue_change_pct: float | None = None
@@ -529,6 +569,9 @@ class LabaRugiReport(BaseModel):
     disposal_gain_loss: float = 0.0
     depreciation_expense: float = 0.0
     low_value_asset_expense: float = 0.0
+    non_op_income: float = 0.0
+    non_op_expense: float = 0.0
+    non_op_items: list[AccountLineItem] = []
     revenue_by_channel: list[dict[str, Any]] = []
     hpp_items: list[AccountLineItem]
     subtotal_hpp: float
@@ -596,6 +639,8 @@ class ArusKasReport(BaseModel):
     subtotal_investasi: float
     aktivitas_kliring: list[ArusKasItem]
     subtotal_kliring: float
+    aktivitas_pendanaan: list[dict[str, Any]] = []
+    subtotal_pendanaan: float = 0.0
     total_kas_keluar_riil: float
     metode_bayar_distribution: list[dict[str, Any]] = []
 
@@ -629,6 +674,9 @@ class DailyCashflowRow(BaseModel):
     saldo: float
     cash_in_count: int = 0
     cash_out_count: int = 0
+    reimbursement_out: float = 0.0
+    transfer_in: float = 0.0
+    transfer_out: float = 0.0
 
 
 class DailyCashflowResponse(BaseModel):
@@ -648,8 +696,13 @@ class DailyCashflowResponse(BaseModel):
     total_tx_in: int
     total_tx_out: int
     days_count: int
+    total_reimbursement_out: float = 0.0
+    total_transfer_in: float = 0.0
+    total_transfer_out: float = 0.0
+    total_transfer_admin_fee: float = 0.0
     bank_accounts: list[dict[str, Any]] = []
     daily_rows: list[DailyCashflowRow]
+    recent_mutations: list[dict[str, Any]] = []
 
 
 class MasterItemPackagingBase(BaseModel):
@@ -1480,6 +1533,202 @@ class HppReportResponse(BaseModel):
     cm_threshold: float
     unmatched_items: list[str]
     menus: list[MenuEngineeringRow]
+
+
+# ─────────────────────────────────────────────────────────────
+# Skema Transaksi Akuntansi Lanjutan (Step 1)
+# ─────────────────────────────────────────────────────────────
+
+ACCOUNTING_ENTRY_TYPE_PATTERN = (
+    "^(modal_setor|prive|pendapatan_lain|beban_lain|cash_over_short|"
+    "security_deposit|deposit_refund|tax_accrual|tax_payment|purchase_return)$"
+)
+
+
+class AccountingEntryCreate(BaseModel):
+    entry_type: str = Field(..., pattern=ACCOUNTING_ENTRY_TYPE_PATTERN)
+    direction: str | None = Field(None, pattern="^(in|out|none)$")
+    entry_date: date = Field(default_factory=date.today)
+    transacted_at: datetime | str | None = None
+    bank_account_id: int | None = None
+    expense_id: int | None = None
+    amount: float = Field(..., gt=0)
+    account_code: str | None = Field(None, max_length=20)
+    counterparty: str | None = Field(None, max_length=160)
+    reference_no: str | None = Field(None, max_length=120)
+    proof_url: str | None = None
+    proof_name: str | None = Field(None, max_length=255)
+    performed_by: str | None = Field(None, max_length=120)
+    notes: str | None = None
+
+
+class AccountingEntryUpdate(BaseModel):
+    entry_type: str | None = Field(None, pattern=ACCOUNTING_ENTRY_TYPE_PATTERN)
+    direction: str | None = Field(None, pattern="^(in|out|none)$")
+    entry_date: date | None = None
+    transacted_at: datetime | str | None = None
+    bank_account_id: int | None = None
+    expense_id: int | None = None
+    amount: float | None = Field(None, gt=0)
+    account_code: str | None = Field(None, max_length=20)
+    counterparty: str | None = Field(None, max_length=160)
+    reference_no: str | None = Field(None, max_length=120)
+    proof_url: str | None = None
+    proof_name: str | None = Field(None, max_length=255)
+    performed_by: str | None = Field(None, max_length=120)
+    notes: str | None = None
+
+
+class AccountingEntryResponse(BaseModel):
+    id: int
+    entry_type: str
+    direction: str
+    entry_date: str
+    transacted_at: str | None = None
+    bank_account_id: int | None = None
+    bank_account_name: str | None = None
+    expense_id: int | None = None
+    amount: float
+    account_code: str | None = None
+    counterparty: str | None = None
+    reference_no: str | None = None
+    proof_url: str | None = None
+    proof_name: str | None = None
+    performed_by: str | None = None
+    notes: str | None = None
+    actor: str = "system"
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class LoanFacilityCreate(BaseModel):
+    loan_name: str = Field(..., min_length=1, max_length=160)
+    lender_name: str = Field(..., min_length=1, max_length=160)
+    loan_type: str = Field("bank_loan", pattern="^(bank_loan|leasing|other_loan)$")
+    disbursement_date: date = Field(default_factory=date.today)
+    disbursed_at: datetime | str | None = None
+    principal_amount: float = Field(..., gt=0)
+    interest_rate_pct: float = Field(0.0, ge=0, le=1000)
+    tenor_months: int = Field(12, ge=1, le=360)
+    bank_account_id: int | None = None
+    reference_no: str | None = Field(None, max_length=120)
+    proof_url: str | None = None
+    proof_name: str | None = Field(None, max_length=255)
+    disbursed_by: str | None = Field(None, max_length=120)
+    notes: str | None = None
+
+
+class LoanInstallmentCreate(BaseModel):
+    installment_no: int | None = Field(None, ge=1)
+    payment_date: date = Field(default_factory=date.today)
+    paid_at: datetime | str | None = None
+    principal_amount: float = Field(..., gt=0)
+    interest_amount: float = Field(0.0, ge=0)
+    admin_fee: float = Field(0.0, ge=0)
+    bank_account_id: int | None = None
+    reference_no: str | None = Field(None, max_length=120)
+    proof_url: str | None = None
+    proof_name: str | None = Field(None, max_length=255)
+    paid_by: str | None = Field(None, max_length=120)
+    notes: str | None = None
+
+
+class EmployeeLoanCreate(BaseModel):
+    employee_name: str = Field(..., min_length=1, max_length=120)
+    loan_date: date = Field(default_factory=date.today)
+    disbursed_at: datetime | str | None = None
+    due_date: date | None = None
+    amount: float = Field(..., gt=0)
+    bank_account_id: int | None = None
+    disbursed_by: str | None = Field(None, max_length=120)
+    reference_no: str | None = Field(None, max_length=120)
+    proof_url: str | None = None
+    proof_name: str | None = Field(None, max_length=255)
+    notes: str | None = None
+
+
+class EmployeeLoanPaymentCreate(BaseModel):
+    payment_date: date = Field(default_factory=date.today)
+    paid_at: datetime | str | None = None
+    amount: float = Field(..., gt=0)
+    payment_method: str = Field("cash_transfer", pattern="^(cash_transfer|payroll_deduction)$")
+    bank_account_id: int | None = None
+    expense_id: int | None = None
+    reference_no: str | None = Field(None, max_length=120)
+    proof_url: str | None = None
+    proof_name: str | None = Field(None, max_length=255)
+    received_by: str | None = Field(None, max_length=120)
+    notes: str | None = None
+
+
+class IncomingPaymentCreate(BaseModel):
+    payment_type: str = Field("dp", pattern="^(dp|installment|settlement|refund)$")
+    amount: float = Field(..., gt=0)
+    payment_date: date = Field(default_factory=date.today)
+    paid_at: datetime | str | None = None
+    pay_method: str = Field("Transfer", max_length=60)
+    bank_account_id: int | None = None
+    reference_no: str | None = Field(None, max_length=120)
+    proof_url: str | None = None
+    proof_name: str | None = Field(None, max_length=255)
+    received_by: str | None = Field(None, max_length=120)
+    notes: str | None = None
+
+
+class PrepaidExpenseCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    category: str = Field("Sewa", max_length=100)
+    vendor_name: str | None = Field(None, max_length=160)
+    payment_date: date = Field(default_factory=date.today)
+    start_month: date
+    duration_months: int = Field(..., ge=1, le=240)
+    total_amount: float = Field(..., gt=0)
+    bank_account_id: int | None = None
+    reference_no: str | None = Field(None, max_length=120)
+    proof_url: str | None = None
+    proof_name: str | None = Field(None, max_length=255)
+    paid_by: str | None = Field(None, max_length=120)
+    notes: str | None = None
+
+
+class InventoryOpnameCreate(BaseModel):
+    opname_date: date = Field(default_factory=date.today)
+    adjustment_type: str = Field("stock_opname", pattern="^(stock_opname|waste_spoilage)$")
+    item_name: str = Field("Stok Bahan Baku", min_length=1, max_length=200)
+    master_item_id: int | None = None
+    qty: float | None = Field(None, ge=0)
+    unit: str | None = Field(None, max_length=50)
+    amount: float = Field(..., ge=0)
+    performed_by: str | None = Field(None, max_length=120)
+    proof_url: str | None = None
+    proof_name: str | None = Field(None, max_length=255)
+    notes: str | None = None
+
+
+class JournalAdjustmentLineCreate(BaseModel):
+    account_code: str = Field(..., min_length=1, max_length=20)
+    account_name: str = Field(..., min_length=1, max_length=120)
+    account_group: str = Field(..., pattern="^(ASET|KEWAJIBAN|EKUITAS|PENDAPATAN|HPP|OPEX|NON_OP)$")
+    bank_account_id: int | None = None
+    debit: float = Field(0.0, ge=0)
+    credit: float = Field(0.0, ge=0)
+    memo: str | None = Field(None, max_length=255)
+
+
+class JournalAdjustmentCreate(BaseModel):
+    journal_date: date = Field(default_factory=date.today)
+    journal_no: str | None = Field(None, max_length=60)
+    description: str = Field(..., min_length=1, max_length=255)
+    created_by: str | None = Field(None, max_length=120)
+    notes: str | None = None
+    lines: list[JournalAdjustmentLineCreate] = Field(..., min_length=2)
+
+
+class AccountingPeriodLockPayload(BaseModel):
+    period_year: int = Field(..., ge=2020, le=2100)
+    period_month: int = Field(..., ge=1, le=12)
+    notes: str | None = None
+
 
 
 

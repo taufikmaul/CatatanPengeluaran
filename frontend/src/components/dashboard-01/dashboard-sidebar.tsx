@@ -62,6 +62,8 @@ export type DashboardTab =
   | "supplier-detail"
   | "inventaris"
   | "tukar-cash-ongkir"
+  | "bank-transfers"
+  | "transaksi-lanjutan"
   | "talangan"
   | "unpaid"
   | "requests"
@@ -313,6 +315,7 @@ export function DashboardSidebar({
     "unpaid",
     "talangan",
     "tukar-cash-ongkir",
+    "bank-transfers",
   ].includes(activeTab);
 
   const isProcurementActive = [

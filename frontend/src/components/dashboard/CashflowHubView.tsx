@@ -7,11 +7,13 @@ import {
   ArrowLeftRight,
   ArrowDownToLine,
   Download,
+  Repeat2,
+  Landmark,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { CashflowExportDialog } from "./CashflowExportDialog";
 
-export type CashflowSubTab = "transactions" | "unpaid" | "talangan" | "cash-delivery" | "incoming";
+export type CashflowSubTab = "transactions" | "unpaid" | "talangan" | "cash-delivery" | "bank-transfers" | "incoming" | "advanced";
 
 export interface CashflowHubViewProps {
   activeSubTab: CashflowSubTab;
@@ -136,7 +138,25 @@ export const CashflowHubView: React.FC<CashflowHubViewProps> = ({
             </button>
           )}
 
-          {/* Tab 5: Transaksi Masuk (POS / Bank) */}
+          {/* Tab 5: Pemindahan Dana Antar Rekening */}
+          {!isStaff && !isWarehouse && (
+            <button
+              type="button"
+              onClick={() => onSubTabChange("bank-transfers")}
+              aria-current={activeSubTab === "bank-transfers" ? "page" : undefined}
+              className={cn(
+                "inline-flex items-center gap-1.5 px-2.5 min-h-[44px] sm:min-h-[38px] text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset rounded-t-md",
+                activeSubTab === "bank-transfers"
+                  ? "border-indigo-600 text-indigo-700 dark:border-indigo-400 dark:text-indigo-300"
+                  : "border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+              )}
+            >
+              <Repeat2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span>Pemindahan Dana</span>
+            </button>
+          )}
+
+          {/* Tab 6: Transaksi Masuk (POS / Bank) */}
           {!isStaff && !isWarehouse && (
             <button
               type="button"
@@ -151,6 +171,24 @@ export const CashflowHubView: React.FC<CashflowHubViewProps> = ({
             >
               <ArrowDownToLine className="w-3.5 h-3.5 text-[var(--signal-cleared)]" />
               <span>Uang Masuk</span>
+            </button>
+          )}
+
+          {/* Tab 7: Modal, Pinjaman, Kasbon & Non-Rutin */}
+          {!isStaff && !isWarehouse && (
+            <button
+              type="button"
+              onClick={() => onSubTabChange("advanced")}
+              aria-current={activeSubTab === "advanced" ? "page" : undefined}
+              className={cn(
+                "inline-flex items-center gap-1.5 px-2.5 min-h-[44px] sm:min-h-[38px] text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset rounded-t-md",
+                activeSubTab === "advanced"
+                  ? "border-indigo-700 text-indigo-800 dark:border-indigo-400 dark:text-indigo-300"
+                  : "border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+              )}
+            >
+              <Landmark className="w-3.5 h-3.5 text-indigo-700 dark:text-indigo-400" />
+              <span>Modal, Pinjaman & Kasbon</span>
             </button>
           )}
         </nav>

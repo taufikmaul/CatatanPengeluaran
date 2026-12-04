@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Expense, ExpenseLog, ExpensePayment } from "@/types";
-import { formatRupiah, formatDateId, getCategoryColor } from "@/lib/formatters";
+import { formatRupiah, formatDateId, formatDateTimeId, getCategoryColor } from "@/lib/formatters";
 import { parseTelegramLink, copyToClipboard } from "@/lib/telegram";
 import {
   getExpensePaymentBreakdown,
@@ -10,8 +10,13 @@ import {
   isReimbursementExpense,
   hasInstallmentHistory,
 } from "@/lib/paymentStatus";
-import { getExpenseLogs, getExpensePayments, settleReimbursements } from "@/lib/api";
+import { getBankAccounts, getExpenseLogs, getExpensePayments, settleReimbursements } from "@/lib/api";
 import { TelegramIcon } from "@/components/ui/TelegramIcon";
+import {
+  ReimburseSettleModal,
+  TransferProofPreviewDialog,
+} from "@/components/talangan/ReimburseSettleModal";
+import { LedgerConfirmDialog } from "@/components/common/LedgerPrimitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -44,6 +49,9 @@ import {
   Activity,
   ArrowRight,
   Package,
+  Building2,
+  FileImage,
+  UserCheck,
 } from "lucide-react";
 
 interface ExpenseDetailModalProps {
@@ -53,6 +61,8 @@ interface ExpenseDetailModalProps {
   onEditExpense?: (expense: Expense) => void;
   onInspectItemPrice?: (itemName: string, itemId?: number | null) => void;
   onOpenPaymentModal?: (expense: Expense, mode?: "full" | "percent" | "amount") => void;
+  canSettleTalangan?: boolean;
+  defaultActorName?: string;
 }
 
 export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
@@ -62,6 +72,8 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
   onEditExpense,
   onInspectItemPrice,
   onOpenPaymentModal,
+  canSettleTalangan = true,
+  defaultActorName,
 }) => {
   const queryClient = useQueryClient();
   const [copied, setCopied] = useState(false);
@@ -70,6 +82,20 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
   const [payments, setPayments] = useState<ExpensePayment[]>(expense?.payments || []);
   const [isLoadingPayments, setIsLoadingPayments] = useState(false);
   const [isSettleLoading, setIsSettleLoading] = useState(false);
+  const [reimburseModalMode, setReimburseModalMode] = useState<"settle" | "edit" | null>(null);
+  const [isUnmarkConfirmOpen, setIsUnmarkConfirmOpen] = useState(false);
+  const [previewProof, setPreviewProof] = useState<{
+    url: string;
+    name?: string | null;
+    title?: string;
+  } | null>(null);
+  const [, setLocalRev] = useState(0);
+
+  const { data: bankAccounts = [] } = useQuery({
+    queryKey: ["bank-accounts", "active"],
+    queryFn: () => getBankAccounts(true),
+    enabled: isOpen && Boolean(expense?.is_reimbursement),
+  });
 
   useEffect(() => {
     if (isOpen && expense?.id) {
@@ -92,19 +118,28 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
 
   if (!expense) return null;
 
-  const handleSettleReimbursement = async (action: "mark_reimbursed" | "unmark") => {
+  const refreshModalLogsAndPayments = async (expenseId: number) => {
+    try {
+      const [newPayments, newLogs] = await Promise.all([
+        getExpensePayments(expenseId),
+        getExpenseLogs(expenseId),
+      ]);
+      setPayments(newPayments || []);
+      setLogs(newLogs || []);
+    } catch {
+      // Abaikan jika salah satu gagal
+    }
+  };
+
+  const handleConfirmUnmarkReimbursement = async () => {
     if (!expense) return;
     try {
       setIsSettleLoading(true);
       await settleReimbursements({
         expense_ids: [expense.id],
-        action,
+        action: "unmark",
       });
-      toast.success(
-        action === "mark_reimbursed"
-          ? `Talangan "${expense.item_name}" berhasil ditandai sudah diganti.`
-          : `Status penggantian talangan dibatalkan.`
-      );
+      toast.info("Status penggantian talangan dibatalkan.");
       queryClient.invalidateQueries({ queryKey: ["expenses"] });
       queryClient.invalidateQueries({ queryKey: ["expenses-grouped"] });
       queryClient.invalidateQueries({ queryKey: ["expenses-unpaid"] });
@@ -115,14 +150,26 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
       queryClient.invalidateQueries({ queryKey: ["reimbursements-summary"] });
       queryClient.invalidateQueries({ queryKey: ["report"] });
       queryClient.invalidateQueries({ queryKey: ["bank-accounts"] });
+      queryClient.invalidateQueries({ queryKey: ["daily-cashflow"] });
       queryClient.invalidateQueries({ queryKey: ["accounting-report"] });
+      queryClient.invalidateQueries({ queryKey: ["expense-logs"] });
 
-      // Update local state and refetch payments
-      expense.reimbursed_at = action === "mark_reimbursed" ? new Date().toISOString() : null;
-      const newPayments = await getExpensePayments(expense.id);
-      setPayments(newPayments || []);
+      expense.reimbursed_at = null;
+      expense.reimbursed_bank_account_id = null;
+      expense.reimbursed_bank_account_name = null;
+      expense.reimbursed_by = null;
+      expense.reimbursed_method = null;
+      expense.reimbursed_ref = null;
+      expense.reimbursed_to_account = null;
+      expense.reimbursed_proof_url = null;
+      expense.reimbursed_proof_name = null;
+      expense.reimbursed_notes = null;
+      expense.reimbursed_admin_fee = 0;
+      setLocalRev((r) => r + 1);
+      setIsUnmarkConfirmOpen(false);
+      await refreshModalLogsAndPayments(expense.id);
     } catch (err: any) {
-      toast.error(err?.response?.data?.detail || "Gagal mengubah status penggantian talangan");
+      toast.error(err?.response?.data?.detail || "Gagal membatalkan status penggantian talangan");
     } finally {
       setIsSettleLoading(false);
     }
@@ -167,16 +214,37 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
       notes: "Catatan",
       invoice_number: "No. Invoice",
       is_reimbursement: "Status Reimburse",
-      reimbursed_at: "Waktu Ganti Talangan",
+      reimbursed_at: "Waktu Transfer Ganti",
+      reimbursed_bank_account_id: "Rekening Sumber",
+      reimbursed_by: "Ditransfer Oleh",
+      reimbursed_method: "Metode Penggantian",
+      reimbursed_ref: "No. Referensi Transfer",
+      reimbursed_to_account: "Rekening Penerima",
+      reimbursed_proof_url: "Bukti Transfer",
+      reimbursed_proof_name: "Nama File Bukti",
+      reimbursed_notes: "Catatan Transfer",
+      reimbursed_admin_fee: "Biaya Admin Transfer",
     };
     return map[field] || field;
   };
 
   const formatValue = (field: string, val: any) => {
     if (val === null || val === undefined || val === "") return "-";
-    if (field.includes("price") || field === "total_price" || field === "unit_price") {
+    if (
+      field.includes("price") ||
+      field === "total_price" ||
+      field === "unit_price" ||
+      field === "reimbursed_admin_fee"
+    ) {
       const num = Number(val);
       return !isNaN(num) ? formatRupiah(num) : String(val);
+    }
+    if (field === "reimbursed_at") {
+      return formatDateTimeId(String(val));
+    }
+    if (field === "reimbursed_bank_account_id") {
+      const acc = bankAccounts.find((a) => String(a.id) === String(val));
+      return acc ? acc.name : `Rekening #${val}`;
     }
     if (field === "is_reimbursement") {
       return val === true || val === "true" ? "Ya (Ditalangi)" : "Tidak (Reguler)";
@@ -632,56 +700,137 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
             {/* Status Reimbursement Detail */}
             {expense.is_reimbursement && (
               <div
-                className={`p-3.5 border rounded-2xl flex items-start justify-between gap-3 sm:col-span-2 ${
+                className={`p-3.5 border rounded-2xl space-y-2.5 sm:col-span-2 ${
                   expense.reimbursed_at
                     ? "bg-purple-50/70 border-purple-200/90 text-purple-950"
                     : "bg-amber-50/70 border-amber-200/90 text-amber-950"
                 }`}
               >
-                <div className="flex items-start gap-2.5">
-                  <Briefcase
-                    className={`w-4 h-4 mt-0.5 shrink-0 ${
-                      expense.reimbursed_at ? "text-purple-600" : "text-amber-600"
-                    }`}
-                  />
-                  <div className="text-xs">
-                    <span className="font-bold block">
-                      {expense.reimbursed_at
-                        ? "Talangan Karyawan Telah Diganti"
-                        : "Uang Talangan Belum Diganti"}
-                    </span>
-                    <p className="text-[11px] mt-0.5 opacity-90">
-                      {expense.reimbursed_at
-                        ? `Telah diganti oleh Owner/Admin pada ${formatDateId(expense.reimbursed_at, true)}.`
-                        : "Karyawan menggunakan uang pribadi untuk pembelian ini. Perlu diganti oleh Owner/Admin."}
-                    </p>
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div className="flex items-start gap-2.5">
+                    <Briefcase
+                      className={`w-4 h-4 mt-0.5 shrink-0 ${
+                        expense.reimbursed_at ? "text-purple-600" : "text-amber-600"
+                      }`}
+                    />
+                    <div className="text-xs">
+                      <span className="font-bold block">
+                        {expense.reimbursed_at
+                          ? "Talangan Karyawan Telah Diganti"
+                          : "Uang Talangan Belum Diganti"}
+                      </span>
+                      <p className="text-[11px] mt-0.5 opacity-90">
+                        {expense.reimbursed_at
+                          ? `Ditransfer pada ${formatDateTimeId(expense.reimbursed_at, true)}.`
+                          : "Karyawan menggunakan uang pribadi untuk pembelian ini. Perlu diganti oleh Owner/Admin."}
+                      </p>
+                    </div>
                   </div>
-                </div>
 
-                <div className="shrink-0">
-                  {expense.reimbursed_at ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={isSettleLoading}
-                      onClick={() => handleSettleReimbursement("unmark")}
-                      className="h-7 px-2.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 border-rose-300 rounded-lg"
-                    >
-                      {isSettleLoading ? "Memproses..." : "Batalkan Ganti"}
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={isSettleLoading}
-                      onClick={() => handleSettleReimbursement("mark_reimbursed")}
-                      className="h-7 px-3 text-[11px] font-bold bg-purple-600 hover:bg-purple-700 text-white rounded-lg shadow-2xs"
-                    >
-                      {isSettleLoading ? "Menyimpan..." : "Ganti Talangan"}
-                    </Button>
+                  {canSettleTalangan && (
+                    <div className="shrink-0 flex items-center gap-1.5 flex-wrap">
+                      {expense.reimbursed_at ? (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setReimburseModalMode("edit")}
+                            className="h-8 px-2.5 text-[11px] font-semibold text-purple-800 hover:bg-purple-100/70 border-purple-300 rounded-lg"
+                          >
+                            Edit Transfer
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={isSettleLoading}
+                            onClick={() => setIsUnmarkConfirmOpen(true)}
+                            className="h-8 px-2.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 border-rose-300 rounded-lg"
+                          >
+                            {isSettleLoading ? "Memproses..." : "Batalkan Ganti"}
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={isSettleLoading}
+                          onClick={() => setReimburseModalMode("settle")}
+                          className="h-8 px-3 text-[11px] font-bold bg-purple-600 hover:bg-purple-700 text-white rounded-lg shadow-2xs"
+                        >
+                          Ganti Talangan
+                        </Button>
+                      )}
+                    </div>
                   )}
                 </div>
+
+                {expense.reimbursed_at && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-purple-200/80 text-[11px]">
+                    <div className="flex items-center gap-1.5">
+                      <Building2 className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                      <span className="text-purple-900/75">Dari Rekening:</span>
+                      <span className="font-semibold text-purple-950">
+                        {expense.reimbursed_bank_account_name || "-"}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <UserCheck className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                      <span className="text-purple-900/75">Oleh Siapa:</span>
+                      <span className="font-semibold text-purple-950">
+                        {expense.reimbursed_by || "-"}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <CreditCard className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                      <span className="text-purple-900/75">Metode / Ref:</span>
+                      <span className="font-semibold text-purple-950">
+                        {expense.reimbursed_method || "Transfer"}
+                        {expense.reimbursed_ref ? ` (${expense.reimbursed_ref})` : ""}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <ArrowRight className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                      <span className="text-purple-900/75">Rekening Tujuan:</span>
+                      <span className="font-semibold text-purple-950 truncate">
+                        {expense.reimbursed_to_account || "-"}
+                      </span>
+                    </div>
+                    {Number(expense.reimbursed_admin_fee || 0) > 0 && (
+                      <div className="flex items-center gap-1.5">
+                        <Receipt className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                        <span className="text-purple-900/75">Biaya Admin:</span>
+                        <span className="font-semibold text-purple-950 tabular-nums">
+                          {formatRupiah(expense.reimbursed_admin_fee || 0)}
+                        </span>
+                      </div>
+                    )}
+                    {expense.reimbursed_proof_url && (
+                      <div className="flex items-center gap-1.5">
+                        <FileImage className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewProof({
+                              url: expense.reimbursed_proof_url!,
+                              name: expense.reimbursed_proof_name,
+                              title: `Bukti Transfer Talangan - ${expense.item_name}`,
+                            })
+                          }
+                          className="font-semibold text-emerald-800 underline hover:text-emerald-950"
+                        >
+                          Lihat Bukti Transfer ({expense.reimbursed_proof_name || "File"})
+                        </button>
+                      </div>
+                    )}
+                    {expense.reimbursed_notes && (
+                      <div className="sm:col-span-2 text-purple-900/90 italic bg-white/70 px-2.5 py-1 rounded-lg border border-purple-200/70">
+                        Catatan Transfer: {expense.reimbursed_notes}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -846,6 +995,27 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
                             <span className="font-mono text-[10px] bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 text-slate-700">
                               Ref: {p.reference_no}
                             </span>
+                          )}
+                          {p.paid_by && (
+                            <span className="text-[10px] font-medium text-slate-600">
+                              Oleh: {p.paid_by}
+                            </span>
+                          )}
+                          {p.proof_url && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewProof({
+                                  url: p.proof_url!,
+                                  name: p.proof_name,
+                                  title: `Bukti Pembayaran #${p.id}`,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 underline"
+                            >
+                              <FileImage className="w-3 h-3" />
+                              <span>Lihat Bukti</span>
+                            </button>
                           )}
                           <span className="text-[10px] text-slate-400">
                             Dicatat oleh: {formatActorLabel(p.actor)}
@@ -1033,6 +1203,55 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
           </div>
         </div>
       </DialogContent>
+
+      {reimburseModalMode && (
+        <ReimburseSettleModal
+          open={Boolean(reimburseModalMode)}
+          onOpenChange={(open) => {
+            if (!open) setReimburseModalMode(null);
+          }}
+          mode={reimburseModalMode}
+          items={[expense]}
+          bankAccounts={bankAccounts}
+          defaultActorName={defaultActorName}
+          onCompleted={async ({ payloadSnapshot }) => {
+            expense.reimbursed_at = payloadSnapshot.reimbursed_at;
+            expense.reimbursed_bank_account_id = payloadSnapshot.bank_account_id;
+            expense.reimbursed_bank_account_name = payloadSnapshot.bank_account_name;
+            expense.reimbursed_by = payloadSnapshot.reimbursed_by;
+            expense.reimbursed_method = payloadSnapshot.pay_method;
+            expense.reimbursed_ref = payloadSnapshot.reference_no;
+            expense.reimbursed_to_account = payloadSnapshot.to_account;
+            expense.reimbursed_proof_url = payloadSnapshot.proof_url;
+            expense.reimbursed_proof_name = payloadSnapshot.proof_name;
+            expense.reimbursed_notes = payloadSnapshot.notes;
+            expense.reimbursed_admin_fee = payloadSnapshot.admin_fee;
+            setLocalRev((r) => r + 1);
+            await refreshModalLogsAndPayments(expense.id);
+          }}
+        />
+      )}
+
+      <TransferProofPreviewDialog
+        open={Boolean(previewProof)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewProof(null);
+        }}
+        url={previewProof?.url}
+        fileName={previewProof?.name}
+        title={previewProof?.title}
+      />
+
+      <LedgerConfirmDialog
+        open={isUnmarkConfirmOpen}
+        onOpenChange={setIsUnmarkConfirmOpen}
+        title="Batalkan Penggantian Talangan?"
+        description={`Membatalkan status diganti untuk "${expense.item_name}" akan menghapus pembayaran penggantian dari Arus Kas dan mengembalikan saldo rekening sumber.`}
+        confirmLabel="Ya, Batalkan Ganti"
+        confirmVariant="destructive"
+        isPending={isSettleLoading}
+        onConfirm={handleConfirmUnmarkReimbursement}
+      />
     </Dialog>
   );
 };

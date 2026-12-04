@@ -32,6 +32,9 @@ class ExpensePayment(Base):
         Integer, ForeignKey("bank_accounts.id", ondelete="SET NULL"), nullable=True, index=True
     )
     reference_no: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
+    proof_url: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    proof_name: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    paid_by: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
     notes: Mapped[str] = mapped_column(Text, default="-", nullable=False)
     actor: Mapped[str] = mapped_column(String(100), default="system", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)

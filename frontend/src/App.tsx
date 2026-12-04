@@ -49,6 +49,8 @@ const DpPaymentModal = React.lazy(() => import("@/components/unpaid/DpPaymentMod
 const LoginModal = React.lazy(() => import("@/components/auth/LoginModal").then(m => ({ default: m.LoginModal })));
 const ConfigTab = React.lazy(() => import("@/components/config/ConfigTab").then(m => ({ default: m.ConfigTab })));
 const IncomingTransactionsTab = React.lazy(() => import("@/components/incoming/IncomingTransactionsTab").then(m => ({ default: m.IncomingTransactionsTab })));
+const BankTransferPanel = React.lazy(() => import("@/components/incoming/BankTransferPanel").then(m => ({ default: m.BankTransferPanel })));
+const AdvancedTransactionsPanel = React.lazy(() => import("@/components/cashflow/AdvancedTransactionsPanel").then(m => ({ default: m.AdvancedTransactionsPanel })));
 const MasterItemsTab = React.lazy(() => import("@/components/master/MasterItemsTab").then(m => ({ default: m.MasterItemsTab })));
 const MenuProductsTab = React.lazy(() => import("@/components/menu/MenuProductsTab").then(m => ({ default: m.MenuProductsTab })));
 const SharedMenuReadOnlyPage = React.lazy(() => import("@/components/menu/SharedMenuReadOnlyPage").then(m => ({ default: m.SharedMenuReadOnlyPage })));
@@ -162,7 +164,7 @@ function MainDashboardApp() {
   const supplierMatch = pathname.match(/^\/suppliers\/(\d+)$/);
   const selectedSupplierId = supplierMatch ? parseInt(supplierMatch[1], 10) : null;
 
-  let activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "config" | "ai-chat" = "overview";
+  let activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "config" | "ai-chat" = "overview";
   if (selectedSupplierId) {
     activeTab = "supplier-detail";
   } else if (pathname === "/suppliers") {
@@ -191,6 +193,14 @@ function MainDashboardApp() {
     activeTab = "gudang";
   } else if (pathname === "/tukar-cash-ongkir") {
     activeTab = "tukar-cash-ongkir";
+  } else if (
+    pathname === "/bank-transfers" ||
+    pathname === "/pemindahan-dana" ||
+    pathname === "/transfer-rekening"
+  ) {
+    activeTab = "bank-transfers";
+  } else if (pathname === "/transaksi-lanjutan") {
+    activeTab = "transaksi-lanjutan";
   } else if (pathname === "/talangan" || pathname === "/reimburse") {
     activeTab = "talangan";
   } else if (pathname === "/unpaid" || pathname === "/belum-lunas" || pathname === "/hutang") {
@@ -203,7 +213,7 @@ function MainDashboardApp() {
     activeTab = "overview";
   }
 
-  const handleTabChange = (tab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "inventaris" | "tukar-cash-ongkir" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "config" | "ai-chat") => {
+  const handleTabChange = (tab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "config" | "ai-chat") => {
     if (tab === "overview") {
       navigate("/");
     } else {
@@ -218,6 +228,8 @@ function MainDashboardApp() {
     "unpaid",
     "talangan",
     "tukar-cash-ongkir",
+    "bank-transfers",
+    "transaksi-lanjutan",
   ].includes(activeTab);
 
   const isProcurementActive = [
@@ -241,15 +253,19 @@ function MainDashboardApp() {
     "config",
   ].includes(activeTab);
 
-  const cashflowSubTab: "transactions" | "unpaid" | "talangan" | "cash-delivery" | "incoming" =
+  const cashflowSubTab: "transactions" | "unpaid" | "talangan" | "cash-delivery" | "bank-transfers" | "incoming" | "advanced" =
     activeTab === "unpaid"
       ? "unpaid"
       : activeTab === "talangan"
       ? "talangan"
       : activeTab === "tukar-cash-ongkir"
       ? "cash-delivery"
+      : activeTab === "bank-transfers"
+      ? "bank-transfers"
       : activeTab === "incoming"
       ? "incoming"
+      : activeTab === "transaksi-lanjutan"
+      ? "advanced"
       : "transactions";
 
   const [cashDeliverySubtype, setCashDeliverySubtype] = useState<"all" | "tukar_cash" | "ongkir">("all");
@@ -1090,7 +1106,9 @@ function MainDashboardApp() {
                     else if (sub === "unpaid") navigate("/unpaid");
                     else if (sub === "talangan") navigate("/talangan");
                     else if (sub === "cash-delivery") navigate("/tukar-cash-ongkir");
+                    else if (sub === "bank-transfers") navigate("/bank-transfers");
                     else if (sub === "incoming") navigate("/incoming");
+                    else if (sub === "advanced") navigate("/transaksi-lanjutan");
                   }}
                   onOpenAddExpense={() => {
                     setEditingExpense(null);
@@ -1987,6 +2005,24 @@ function MainDashboardApp() {
                     />
                   )}
 
+                  {activeTab === "bank-transfers" && (
+                    <BankTransferPanel
+                      accounts={bankAccountsData}
+                      isAdmin={isOwner}
+                      defaultActorName={isOwner ? "Owner" : (authData?.user || authData?.username || "Admin")}
+                      onOpenActivityLog={() => setIsActivityLogOpen(true)}
+                    />
+                  )}
+
+                  {activeTab === "transaksi-lanjutan" && (
+                    <AdvancedTransactionsPanel
+                      accounts={bankAccountsData}
+                      isAdmin={isOwner}
+                      defaultActorName={isOwner ? "Owner" : (authData?.user || authData?.username || "Admin")}
+                      onOpenActivityLog={() => setIsActivityLogOpen(true)}
+                    />
+                  )}
+
                   {activeTab === "talangan" && (
                     <TalanganTab
                       currentMonth={monthStart}
@@ -2000,6 +2036,8 @@ function MainDashboardApp() {
                       }}
                       onViewExpense={(item) => setViewingExpense(item)}
                       onDeleteExpense={(id) => deleteMutation.mutate(id)}
+                      onOpenActivityLog={() => setIsActivityLogOpen(true)}
+                      defaultActorName={isOwner ? "Owner" : (authData?.user || authData?.username || "Admin")}
                       onAddNewTalangan={() => {
                         setEditingExpense(null);
                         setRepeatingExpense({
@@ -2236,6 +2274,7 @@ function MainDashboardApp() {
                       }}
                       onYearChange={setYear}
                       onViewExpense={(item) => setViewingExpense(item)}
+                      isAdmin={isOwner}
                     />
                   )}
 
@@ -2372,6 +2411,8 @@ function MainDashboardApp() {
                 handleInspectItemPrice(name, id);
               }}
               onOpenPaymentModal={handleOpenPaymentModal}
+              canSettleTalangan={canSettleTalangan}
+              defaultActorName={isOwner ? "Owner" : (authData?.user || authData?.username || "Admin")}
             />
           </React.Suspense>
         )}
@@ -2485,6 +2526,21 @@ function MainDashboardApp() {
                 queryClient.invalidateQueries({ queryKey: ["price-history"] });
                 queryClient.invalidateQueries({ queryKey: ["menus"] });
                 queryClient.invalidateQueries({ queryKey: ["menus-all-for-recipe"] });
+                queryClient.invalidateQueries({ queryKey: ["expenses-talangan"] });
+                queryClient.invalidateQueries({ queryKey: ["expenses-talangan-grouped"] });
+                queryClient.invalidateQueries({ queryKey: ["talangan-summary"] });
+                queryClient.invalidateQueries({ queryKey: ["bank-accounts"] });
+                queryClient.invalidateQueries({ queryKey: ["daily-cashflow"] });
+                queryClient.invalidateQueries({ queryKey: ["accounting-report"] });
+                queryClient.invalidateQueries({ queryKey: ["accounting-entries"] });
+                queryClient.invalidateQueries({ queryKey: ["loans"] });
+                queryClient.invalidateQueries({ queryKey: ["employee-loans"] });
+                queryClient.invalidateQueries({ queryKey: ["incoming-transactions"] });
+                queryClient.invalidateQueries({ queryKey: ["incoming-receivables-aging"] });
+                queryClient.invalidateQueries({ queryKey: ["accounting-period-locks"] });
+                queryClient.invalidateQueries({ queryKey: ["prepaid-expenses"] });
+                queryClient.invalidateQueries({ queryKey: ["inventory-adjustments"] });
+                queryClient.invalidateQueries({ queryKey: ["journal-adjustments"] });
               }}
             />
           </React.Suspense>
@@ -2496,8 +2552,16 @@ function MainDashboardApp() {
             <ExpenseActivityLogModal
               isOpen={isActivityLogOpen}
               onClose={() => setIsActivityLogOpen(false)}
-              onSelectExpense={(id) => {
+              onSelectExpense={async (id) => {
                 setIsActivityLogOpen(false);
+                try {
+                  const res = await api.get<Expense>(`/expenses/${id}`);
+                  if (res.data) {
+                    setViewingExpense(res.data);
+                  }
+                } catch {
+                  toast.error(`Transaksi #${id} tidak ditemukan atau sudah dihapus.`);
+                }
               }}
               onExpenseRestored={() => {
                 refetchExpenses();
@@ -2507,6 +2571,21 @@ function MainDashboardApp() {
                 queryClient.invalidateQueries({ queryKey: ["price-history"] });
                 queryClient.invalidateQueries({ queryKey: ["menus"] });
                 queryClient.invalidateQueries({ queryKey: ["menus-all-for-recipe"] });
+                queryClient.invalidateQueries({ queryKey: ["expenses-talangan"] });
+                queryClient.invalidateQueries({ queryKey: ["expenses-talangan-grouped"] });
+                queryClient.invalidateQueries({ queryKey: ["talangan-summary"] });
+                queryClient.invalidateQueries({ queryKey: ["bank-accounts"] });
+                queryClient.invalidateQueries({ queryKey: ["daily-cashflow"] });
+                queryClient.invalidateQueries({ queryKey: ["accounting-report"] });
+                queryClient.invalidateQueries({ queryKey: ["accounting-entries"] });
+                queryClient.invalidateQueries({ queryKey: ["loans"] });
+                queryClient.invalidateQueries({ queryKey: ["employee-loans"] });
+                queryClient.invalidateQueries({ queryKey: ["incoming-transactions"] });
+                queryClient.invalidateQueries({ queryKey: ["incoming-receivables-aging"] });
+                queryClient.invalidateQueries({ queryKey: ["accounting-period-locks"] });
+                queryClient.invalidateQueries({ queryKey: ["prepaid-expenses"] });
+                queryClient.invalidateQueries({ queryKey: ["inventory-adjustments"] });
+                queryClient.invalidateQueries({ queryKey: ["journal-adjustments"] });
               }}
             />
           </React.Suspense>

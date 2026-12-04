@@ -18,6 +18,15 @@ from app.models.menu_product import MenuProduct, MenuIngredient
 from app.models.expense_payment import ExpensePayment
 from app.models.fixed_asset import FixedAsset, AssetMaintenance, AssetLog
 from app.models.ai_chat import AiChatSession, AiChatMessage
+from app.models.transfer_proof import TransferProof
+from app.models.accounting_entry import AccountingEntry
+from app.models.loan import LoanFacility, LoanInstallment
+from app.models.employee_loan import EmployeeLoan, EmployeeLoanPayment
+from app.models.incoming_payment import IncomingPayment
+from app.models.prepaid_expense import PrepaidExpense, PrepaidAmortization
+from app.models.inventory_opname import InventoryOpname
+from app.models.journal_adjustment import JournalAdjustment, JournalAdjustmentLine
+from app.models.accounting_period_lock import AccountingPeriodLock
 
 __all__ = [
     "User",
@@ -42,7 +51,20 @@ __all__ = [
     "BankAccount",
     "IncomingTransaction",
     "IncomingTransactionItem",
+    "IncomingPayment",
     "BankTransfer",
+    "TransferProof",
+    "AccountingEntry",
+    "LoanFacility",
+    "LoanInstallment",
+    "EmployeeLoan",
+    "EmployeeLoanPayment",
+    "PrepaidExpense",
+    "PrepaidAmortization",
+    "InventoryOpname",
+    "JournalAdjustment",
+    "JournalAdjustmentLine",
+    "AccountingPeriodLock",
     "MenuProduct",
     "MenuIngredient",
     "AiChatSession",

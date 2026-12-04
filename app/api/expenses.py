@@ -85,6 +85,9 @@ def _payment_to_dict(p: ExpensePayment) -> dict:
         "bank_account_id": p.bank_account_id,
         "bank_account_name": bank_name,
         "reference_no": p.reference_no,
+        "proof_url": getattr(p, "proof_url", None),
+        "proof_name": getattr(p, "proof_name", None),
+        "paid_by": getattr(p, "paid_by", None),
         "notes": p.notes or "-",
         "actor": p.actor or "system",
         "created_at": p.created_at,
@@ -97,6 +100,10 @@ def _to_response_dict(e: Expense) -> dict:
         user_name = e.user.name
     elif getattr(e, "user_id", None):
         user_name = f"User #{e.user_id}"
+
+    reimb_bank_name = None
+    if getattr(e, "reimbursed_bank_account", None) and e.reimbursed_bank_account:
+        reimb_bank_name = e.reimbursed_bank_account.name
 
     _, paid_val, remaining_val, progress_pct = get_expense_payment_breakdown(e)
     raw_payments = list(getattr(e, "payments", None) or [])
@@ -132,6 +139,16 @@ def _to_response_dict(e: Expense) -> dict:
         "invoice_number": e.invoice_number or "-",
         "invoice_group_id": getattr(e, "invoice_group_id", None),
         "reimbursed_at": e.reimbursed_at,
+        "reimbursed_bank_account_id": getattr(e, "reimbursed_bank_account_id", None),
+        "reimbursed_bank_account_name": reimb_bank_name,
+        "reimbursed_by": getattr(e, "reimbursed_by", None),
+        "reimbursed_method": getattr(e, "reimbursed_method", None),
+        "reimbursed_ref": getattr(e, "reimbursed_ref", None),
+        "reimbursed_to_account": getattr(e, "reimbursed_to_account", None),
+        "reimbursed_proof_url": getattr(e, "reimbursed_proof_url", None),
+        "reimbursed_proof_name": getattr(e, "reimbursed_proof_name", None),
+        "reimbursed_notes": getattr(e, "reimbursed_notes", None),
+        "reimbursed_admin_fee": float(getattr(e, "reimbursed_admin_fee", 0) or 0),
         "user_id": e.user_id,
         "user_name": user_name,
         "master_item_id": getattr(e, "master_item_id", None),
@@ -297,8 +314,11 @@ async def create_expense(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
+    from app.services.accounting_lock_service import ensure_period_open
     from app.services.master_data_service import get_valid_units, normalize_unit_to_master
     from app.services.master_item_service import match_and_normalize_extracted_items
+
+    await ensure_period_open(db, payload.expense_date)
 
     requested_unit = (payload.unit or "Pcs").strip()
     norm_unit = await normalize_unit_to_master(db, requested_unit)
@@ -773,7 +793,7 @@ async def settle_reimbursements_endpoint(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    """Tandai talangan sebagai sudah diganti atau batalkan status penggantian."""
+    """Tandai talangan sebagai sudah diganti, perbarui detail transfer, atau batalkan status penggantian."""
     if not payload.expense_ids:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -792,11 +812,64 @@ async def settle_reimbursements_endpoint(
         action=payload.action,
         actor=actor,
         bank_account_id=payload.bank_account_id,
+        reimbursed_at=payload.reimbursed_at,
+        reimbursed_by=payload.reimbursed_by,
+        pay_method=payload.pay_method,
+        reference_no=payload.reference_no,
+        to_account=payload.to_account,
+        proof_url=payload.proof_url,
+        proof_name=payload.proof_name,
+        notes=payload.notes,
+        admin_fee=payload.admin_fee,
     )
     await db.commit()
     return {
         "ok": True,
         "action": payload.action,
+        "updated_count": len(updated),
+        "updated_ids": [e.id for e in updated],
+    }
+
+
+@router.put("/reimbursements/details")
+async def update_reimbursement_details_endpoint(
+    payload: ReimbursementSettleRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Perbarui detail operasional transfer pada transaksi talangan yang sudah diganti."""
+    if not payload.expense_ids:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Daftar ID talangan tidak boleh kosong.",
+        )
+    role = get_current_role(request)
+    if role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Akses ditolak: Admin Input tidak memiliki izin untuk mengubah detail penggantian talangan.",
+        )
+    actor = f"dashboard:{role}"
+    updated = await settle_reimbursements(
+        db,
+        expense_ids=payload.expense_ids,
+        action="update_details",
+        actor=actor,
+        bank_account_id=payload.bank_account_id,
+        reimbursed_at=payload.reimbursed_at,
+        reimbursed_by=payload.reimbursed_by,
+        pay_method=payload.pay_method,
+        reference_no=payload.reference_no,
+        to_account=payload.to_account,
+        proof_url=payload.proof_url,
+        proof_name=payload.proof_name,
+        notes=payload.notes,
+        admin_fee=payload.admin_fee,
+    )
+    await db.commit()
+    return {
+        "ok": True,
+        "action": "update_details",
         "updated_count": len(updated),
         "updated_ids": [e.id for e in updated],
     }
@@ -820,6 +893,9 @@ async def record_invoice_payment_endpoint(
         pay_method=payload.pay_method,
         bank_account_id=payload.bank_account_id,
         reference_no=payload.reference_no,
+        proof_url=payload.proof_url,
+        proof_name=payload.proof_name,
+        paid_by=payload.paid_by,
         notes=payload.notes,
         due_date=payload.due_date,
         settle_full=payload.settle_full,
@@ -922,14 +998,17 @@ async def create_expense_payment_endpoint(
         pay_method=payload.pay_method,
         bank_account_id=payload.bank_account_id,
         reference_no=payload.reference_no,
+        proof_url=payload.proof_url,
+        proof_name=payload.proof_name,
+        paid_by=payload.paid_by,
         notes=payload.notes,
         due_date=payload.due_date,
         settle_full=payload.settle_full,
         actor=actor,
     )
     await db.commit()
-    await db.refresh(expense)
-    return ExpenseResponse(**_to_response_dict(expense))
+    refreshed = await get_expense_by_id(db, expense.id)
+    return ExpenseResponse(**_to_response_dict(refreshed or expense))
 
 
 @router.delete("/{expense_id}/payments/{payment_id}", response_model=ExpenseResponse, dependencies=[Depends(require_admin_role)])
@@ -948,8 +1027,8 @@ async def delete_expense_payment_endpoint(
         actor=actor,
     )
     await db.commit()
-    await db.refresh(expense)
-    return ExpenseResponse(**_to_response_dict(expense))
+    refreshed = await get_expense_by_id(db, expense.id)
+    return ExpenseResponse(**_to_response_dict(refreshed or expense))
 
 
 @router.get("/price-history")
@@ -1050,22 +1129,32 @@ async def check_invoice_endpoint(
 
 @router.get("/logs/recent", response_model=list[ExpenseLogResponse])
 async def list_recent_expense_logs(
+    entity_type: str | None = None,
+    action: str | None = None,
+    search: str | None = None,
     limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
 ):
-    """Ambil daftar log aktivitas perubahan belanja terkini secara global."""
-    logs = await get_recent_expense_logs(db, limit=limit)
+    """Ambil daftar log aktivitas perubahan transaksi terkini secara global."""
+    logs = await get_recent_expense_logs(
+        db,
+        limit=limit,
+        entity_type=entity_type,
+        action=action,
+        search=search,
+    )
     return [ExpenseLogResponse.model_validate(log) for log in logs]
 
 
 @router.get("/logs/export", dependencies=[Depends(require_admin_role)])
 async def export_expense_logs_csv(
+    entity_type: str | None = None,
     action: str | None = None,
     search: str | None = None,
     limit: int = Query(1000, ge=1, le=5000),
     db: AsyncSession = Depends(get_db),
 ):
-    """Ekspor log audit perubahan belanja ke format file CSV."""
+    """Ekspor log audit perubahan transaksi akuntansi dan belanja ke format file CSV."""
     import csv
     import io
     import json
@@ -1075,14 +1164,28 @@ async def export_expense_logs_csv(
     from fastapi.responses import Response
 
     query = select(ExpenseLog).order_by(ExpenseLog.created_at.desc(), ExpenseLog.id.desc())
+    if entity_type and entity_type.strip().upper() != "ALL":
+        query = query.where(ExpenseLog.entity_type == entity_type.strip().lower())
     if action and action.upper() != "ALL":
-        query = query.where(ExpenseLog.action == action.upper())
+        act_up = action.strip().upper()
+        if act_up == "TRANSFER":
+            query = query.where(ExpenseLog.action.ilike("TRANSFER_%"))
+        elif act_up == "REIMBURSEMENT":
+            query = query.where(
+                or_(
+                    ExpenseLog.details.ilike("%REIMBURSEMENT_%"),
+                    ExpenseLog.details.ilike("%reimbursed_%"),
+                )
+            )
+        else:
+            query = query.where(ExpenseLog.action == act_up)
     if search and search.strip():
         term = f"%{search.strip()}%"
         query = query.where(
             or_(
                 ExpenseLog.actor.ilike(term),
                 ExpenseLog.action.ilike(term),
+                ExpenseLog.entity_type.ilike(term),
                 ExpenseLog.details.ilike(term),
             )
         )
@@ -1095,9 +1198,10 @@ async def export_expense_logs_csv(
     writer.writerow([
         "ID Log",
         "Waktu",
+        "Tipe Entitas",
         "Aksi",
         "Pelaku",
-        "ID Pengeluaran",
+        "ID Transaksi",
         "Ringkasan Perubahan",
         "Detail Mentah (JSON)",
     ])
@@ -1111,27 +1215,75 @@ async def export_expense_logs_csv(
             except Exception:
                 details_obj = {}
 
-        if log.action in ("UPDATE", "STATUS_CHANGE"):
+        ent_type = getattr(log, "entity_type", "expense") or "expense"
+        if log.action in ("UPDATE", "STATUS_CHANGE") and ent_type == "expense":
             ch = details_obj.get("changes") or {}
             diffs = [f"{k}: {v.get('old')} -> {v.get('new')}" for k, v in ch.items()]
             item_nm = details_obj.get("item_name") or ""
             summary = f"Item: {item_nm} | {', '.join(diffs)}" if diffs else f"Item: {item_nm}"
-        elif log.action == "DELETE":
+        elif log.action == "DELETE" and ent_type == "expense":
             d_exp = details_obj.get("deleted_expense") or {}
             summary = f"Dihapus: {d_exp.get('item_name', '-')} (Rp {float(d_exp.get('total_price', 0)):,.0f})"
-        elif log.action == "CREATE":
+        elif log.action == "CREATE" and ent_type == "expense":
             summary = f"Dibuat: {details_obj.get('item_name', '-')} (Rp {float(details_obj.get('total_price', 0)):,.0f})"
         elif log.action == "RESTORE":
             summary = f"Dipulihkan: {details_obj.get('item_name', '-')} (Rp {float(details_obj.get('total_price', 0)):,.0f})"
+        elif log.action in ("TRANSFER_CREATE", "TRANSFER_UPDATE", "TRANSFER_DELETE"):
+            if log.action == "TRANSFER_UPDATE":
+                ch = details_obj.get("changes") or {}
+                diffs = [f"{k}: {v.get('old')} -> {v.get('new')}" for k, v in ch.items()]
+                summary = (
+                    f"Ubah Transfer {details_obj.get('from_account_name', '-')} -> {details_obj.get('to_account_name', '-')} | "
+                    f"{', '.join(diffs)}"
+                )
+            elif log.action == "TRANSFER_DELETE":
+                d_tr = details_obj.get("deleted_transfer") or details_obj
+                summary = (
+                    f"Hapus Transfer {d_tr.get('from_account_name', '-')} -> {d_tr.get('to_account_name', '-')} "
+                    f"(Rp {float(d_tr.get('amount', 0)):,.0f})"
+                )
+            else:
+                summary = (
+                    f"Transfer {details_obj.get('from_account_name', '-')} -> {details_obj.get('to_account_name', '-')} "
+                    f"(Rp {float(details_obj.get('amount', 0)):,.0f})"
+                )
+        elif ent_type == "period_lock":
+            summary = f"{log.action} periode {details_obj.get('period_label', '-')}"
+        elif ent_type in (
+            "accounting_entry",
+            "loan",
+            "employee_loan",
+            "incoming",
+            "incoming_payment",
+            "prepaid",
+            "inventory_opname",
+            "journal_adjustment",
+        ):
+            label = (
+                details_obj.get("entry_type")
+                or details_obj.get("loan_name")
+                or details_obj.get("employee_name")
+                or details_obj.get("name")
+                or details_obj.get("item_name")
+                or details_obj.get("journal_no")
+                or details_obj.get("receipt_no")
+                or ent_type
+            )
+            amt_val = details_obj.get("amount") or details_obj.get("total_amount") or details_obj.get("principal_amount")
+            if amt_val is not None:
+                summary = f"[{ent_type}] {log.action}: {label} (Rp {float(amt_val):,.0f})"
+            else:
+                summary = f"[{ent_type}] {log.action}: {label}"
         else:
             summary = str(log.details or "")[:100]
 
         writer.writerow([
             log.id,
             log.created_at.strftime("%Y-%m-%d %H:%M:%S") if log.created_at else "-",
+            ent_type,
             log.action,
             log.actor or "-",
-            log.expense_id or "-",
+            log.expense_id or getattr(log, "entity_id", None) or "-",
             summary,
             log.details or "-",
         ])
@@ -1161,8 +1313,8 @@ async def restore_expense_from_log_endpoint(
             detail="Gagal memulihkan pengeluaran. Log tidak ditemukan atau bukan merupakan log DELETE yang valid.",
         )
     await db.commit()
-    await db.refresh(expense)
-    return ExpenseResponse(**_to_response_dict(expense))
+    refreshed = await get_expense_by_id(db, expense.id)
+    return ExpenseResponse(**_to_response_dict(refreshed or expense))
 
 
 @router.get("/{expense_id}/logs", response_model=list[ExpenseLogResponse])
@@ -1220,10 +1372,10 @@ async def update_expense_endpoint(
         updates["unit"] = norm_u
 
     role = get_current_role(request)
-    if "reimbursed_at" in updates and role != "admin":
+    if any(k.startswith("reimbursed_") for k in updates) and role != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Akses ditolak: Admin Input tidak memiliki izin untuk mengubah status pelunasan talangan.",
+            detail="Akses ditolak: Admin Input tidak memiliki izin untuk mengubah status atau detail pelunasan talangan.",
         )
 
     actor = f"dashboard:{role}"
@@ -1233,11 +1385,13 @@ async def update_expense_endpoint(
 
     await db.commit()
     await db.refresh(expense)
-    if expense.user_id:
-        try:
-            await db.refresh(expense, ["user"])
-        except Exception:
-            pass
+    try:
+        refresh_attrs = ["payments", "reimbursed_bank_account"]
+        if expense.user_id:
+            refresh_attrs.append("user")
+        await db.refresh(expense, refresh_attrs)
+    except Exception:
+        pass
     return ExpenseResponse(**_to_response_dict(expense))
 
 

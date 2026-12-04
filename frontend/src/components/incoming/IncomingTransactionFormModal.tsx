@@ -19,12 +19,14 @@ import {
   InputGroupText,
 } from "@/components/ui/input-group";
 import { AdaptiveSelect } from "@/components/ui/searchable-select";
-import { Loader2 } from "lucide-react";
+import { Loader2, Upload, FileImage } from "lucide-react";
 import { toast } from "sonner";
 import { formatRupiah, toIsoDate } from "@/lib/formatters";
 import { DatePicker } from "@/components/ui/date-picker";
-import { createManualIncomingTransaction, updateIncomingTransaction } from "@/lib/api";
+import { createManualIncomingTransaction, updateIncomingTransaction, uploadTransferProof } from "@/lib/api";
 import type { IncomingTransaction, BankAccount, ManualIncomingTxFormData } from "@/types";
+
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 interface IncomingTransactionFormModalProps {
   isOpen: boolean;
@@ -59,7 +61,15 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
   const [grossSales, setGrossSales] = useState<string>("0");
   const [discountAmount, setDiscountAmount] = useState<string>("0");
   const [platformFee, setPlatformFee] = useState<string>("0");
-  const [status, setStatus] = useState<"paid" | "void">("paid");
+  const [status, setStatus] = useState<"paid" | "dp" | "receivable" | "void">("paid");
+  const [paidAmount, setPaidAmount] = useState<string>("");
+  const [dueDate, setDueDate] = useState<string>("");
+  const [deliveryDate, setDeliveryDate] = useState<string>("");
+  const [customerPhone, setCustomerPhone] = useState<string>("");
+  const [referenceNo, setReferenceNo] = useState<string>("");
+  const [proofUrl, setProofUrl] = useState<string>("");
+  const [proofName, setProofName] = useState<string>("");
+  const [uploadingProof, setUploadingProof] = useState(false);
   const [notes, setNotes] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -76,11 +86,27 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
           initialData.bank_account_id ? String(initialData.bank_account_id) : ""
         );
         setCustomerName(initialData.customer_name || "");
+        setCustomerPhone(initialData.customer_phone || "");
         setCashierName(initialData.cashier_name || "");
+        setReferenceNo(initialData.payments?.[0]?.reference_no || "");
         setGrossSales(String(initialData.gross_sales ?? 0));
         setDiscountAmount(String(initialData.discount_amount ?? 0));
         setPlatformFee(String(initialData.platform_fee ?? 0));
-        setStatus(initialData.status === "void" ? "void" : "paid");
+        const rawSt = (initialData.status || "paid").toLowerCase();
+        setStatus(
+          rawSt === "void" || rawSt === "cancelled"
+            ? "void"
+            : rawSt === "dp"
+            ? "dp"
+            : rawSt === "receivable"
+            ? "receivable"
+            : "paid"
+        );
+        setPaidAmount(initialData.paid_amount != null ? String(initialData.paid_amount) : "");
+        setDueDate(initialData.due_date || "");
+        setDeliveryDate(initialData.delivery_date || "");
+        setProofUrl(initialData.payments?.[0]?.proof_url || "");
+        setProofName(initialData.payments?.[0]?.proof_name || "");
         setNotes(initialData.notes || "");
       } else {
         const today = new Date().toISOString().split("T")[0];
@@ -96,11 +122,18 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
         setPaymentMethod("Tunai");
         setBankAccountId("");
         setCustomerName("");
+        setCustomerPhone("");
         setCashierName("");
+        setReferenceNo("");
         setGrossSales("0");
         setDiscountAmount("0");
         setPlatformFee("0");
         setStatus("paid");
+        setPaidAmount("");
+        setDueDate("");
+        setDeliveryDate("");
+        setProofUrl("");
+        setProofName("");
         setNotes("");
       }
     }
@@ -109,10 +142,20 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
   const numGross = Math.max(0, parseFloat(grossSales) || 0);
   const numDiscount = Math.max(0, parseFloat(discountAmount) || 0);
   const numFee = Math.max(0, parseFloat(platformFee) || 0);
-  const isPaid = status === "paid";
+  const isPaid = status === "paid" || status === "dp" || status === "receivable";
   const calculatedNetSales = isPaid ? Math.max(0, numGross - numDiscount) : 0;
   const calculatedNetReceived = isPaid ? Math.max(0, calculatedNetSales - numFee) : 0;
   const calculatedVoidTotal = !isPaid ? Math.max(0, numGross - numDiscount) : 0;
+  const numPaidAmount =
+    status === "dp" || status === "receivable"
+      ? Math.max(0, parseFloat(paidAmount) || 0)
+      : status === "paid"
+      ? calculatedNetReceived
+      : 0;
+  const calculatedRemaining =
+    status === "dp" || status === "receivable"
+      ? Math.max(0, calculatedNetReceived - numPaidAmount)
+      : 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,6 +165,10 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
     }
     if (numGross < 0) {
       toast.error("Penjualan kotor tidak boleh negatif.");
+      return;
+    }
+    if ((status === "dp" || status === "receivable") && numPaidAmount > calculatedNetReceived) {
+      toast.error("Nominal DP / dibayar awal tidak boleh melebihi Bersih Diterima Toko.");
       return;
     }
 
@@ -134,10 +181,17 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
       payment_method: paymentMethod.trim() || "Tunai",
       bank_account_id: bankAccountId ? Number(bankAccountId) : null,
       customer_name: customerName.trim() || undefined,
+      customer_phone: customerPhone.trim() || undefined,
       cashier_name: cashierName.trim() || undefined,
+      reference_no: referenceNo.trim() || undefined,
       gross_sales: numGross,
       discount_amount: numDiscount,
       platform_fee: numFee,
+      paid_amount: status === "dp" || status === "receivable" ? numPaidAmount : undefined,
+      due_date: dueDate || undefined,
+      delivery_date: deliveryDate || undefined,
+      proof_url: proofUrl || undefined,
+      proof_name: proofName || undefined,
       status,
       notes: notes.trim() || undefined,
     };
@@ -334,11 +388,65 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
               <AdaptiveSelect
                 id="tx-status"
                 value={status}
-                onValueChange={(val) => setStatus(val as "paid" | "void")}
+                onValueChange={(val) => {
+                  const nextStatus = val as "paid" | "dp" | "receivable" | "void";
+                  setStatus(nextStatus);
+                  if (nextStatus === "receivable" && !paidAmount) {
+                    setPaidAmount("0");
+                  }
+                }}
                 options={[
-                  { value: "paid", label: "Dibayar (Paid)" },
+                  { value: "paid", label: "Dibayar Lunas (Paid)" },
+                  { value: "dp", label: "DP / Uang Muka (Sebagian)" },
+                  { value: "receivable", label: "Piutang / Tempo Pelanggan" },
                   { value: "void", label: "Void / Dibatalkan" },
                 ]}
+              />
+            </div>
+
+            {(status === "dp" || status === "receivable") && (
+              <>
+                <div className="space-y-1">
+                  <Label htmlFor="tx-paid-amount" className="text-xs font-medium text-foreground">
+                    {status === "dp" ? "Nominal DP Diterima (Rp)" : "Sudah Dibayar Awal (Rp)"}
+                  </Label>
+                  <Input
+                    id="tx-paid-amount"
+                    type="number"
+                    min="0"
+                    step="any"
+                    placeholder="0"
+                    value={paidAmount}
+                    onChange={(e) => setPaidAmount(e.target.value)}
+                    className="h-9 text-xs tabular-nums"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="tx-due-date" className="text-xs font-medium text-foreground">
+                    Jatuh Tempo Pelunasan
+                  </Label>
+                  <Input
+                    id="tx-due-date"
+                    type="date"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                    className="h-9 text-xs"
+                  />
+                </div>
+              </>
+            )}
+
+            <div className="space-y-1">
+              <Label htmlFor="tx-delivery-date" className="text-xs font-medium text-foreground">
+                Tanggal Kirim / Ambil PO (Opsional)
+              </Label>
+              <Input
+                id="tx-delivery-date"
+                type="date"
+                value={deliveryDate}
+                onChange={(e) => setDeliveryDate(e.target.value)}
+                className="h-9 text-xs"
               />
             </div>
           </div>
@@ -359,6 +467,19 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
             </div>
 
             <div className="space-y-1">
+              <Label htmlFor="tx-customer-phone" className="text-xs font-medium text-foreground">
+                No HP Pelanggan (Opsional)
+              </Label>
+              <Input
+                id="tx-customer-phone"
+                placeholder="0812xxxxxxxx"
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                className="h-9 text-xs"
+              />
+            </div>
+
+            <div className="space-y-1">
               <Label htmlFor="tx-cashier" className="text-xs font-medium text-foreground">
                 Nama Kasir (Opsional)
               </Label>
@@ -368,6 +489,19 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
                 value={cashierName}
                 onChange={(e) => setCashierName(e.target.value)}
                 className="h-9 text-xs"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <Label htmlFor="tx-reference-no" className="text-xs font-medium text-foreground">
+                No Referensi / Mutasi (Opsional)
+              </Label>
+              <Input
+                id="tx-reference-no"
+                placeholder="TRF-001 / QRIS-123"
+                value={referenceNo}
+                onChange={(e) => setReferenceNo(e.target.value)}
+                className="h-9 text-xs font-mono"
               />
             </div>
           </div>
@@ -472,6 +606,74 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
                   </span>
                 </div>
               )}
+
+              {(status === "dp" || status === "receivable") && (
+                <div>
+                  <span className="text-muted-foreground mr-1.5">Sisa Piutang:</span>
+                  <span className="font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+                    {formatRupiah(calculatedRemaining)}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Bukti Transfer / Invoice DP (Maks 10 MB) */}
+          <div className="space-y-1.5">
+            <Label htmlFor="tx-proof-upload" className="text-xs font-medium text-foreground">
+              Bukti Transfer / Struk DP (Maks 10 MB, Opsional)
+            </Label>
+            <div className="flex flex-wrap items-center gap-2">
+              <label
+                htmlFor="tx-proof-upload"
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-border bg-background hover:bg-muted/60 cursor-pointer text-xs font-medium"
+              >
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{uploadingProof ? "Mengunggah..." : "Unggah Bukti"}</span>
+                <input
+                  id="tx-proof-upload"
+                  type="file"
+                  accept="image/*,.pdf"
+                  className="sr-only"
+                  disabled={uploadingProof}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    if (file.size > MAX_UPLOAD_BYTES) {
+                      toast.error("Ukuran file maksimal 10 MB.");
+                      return;
+                    }
+                    setUploadingProof(true);
+                    try {
+                      const up = await uploadTransferProof(file);
+                      setProofUrl(up.url);
+                      setProofName(up.filename || file.name);
+                      toast.success("Bukti berhasil diunggah.");
+                    } catch (err: any) {
+                      toast.error(err?.response?.data?.detail || "Gagal mengunggah file.");
+                    } finally {
+                      setUploadingProof(false);
+                      e.target.value = "";
+                    }
+                  }}
+                />
+              </label>
+              {proofUrl && (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-emerald-200 bg-emerald-50/70 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300 text-xs">
+                  <FileImage className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="max-w-[180px] truncate">{proofName || "Terlampir"}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProofUrl("");
+                      setProofName("");
+                    }}
+                    className="ml-1 underline hover:text-rose-700"
+                  >
+                    Hapus
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -495,7 +697,7 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
               type="button"
               variant="outline"
               size="sm"
-              disabled={isSubmitting}
+              disabled={isSubmitting || uploadingProof}
               onClick={onClose}
               className="h-9 px-4 text-xs"
             >
@@ -504,7 +706,7 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
             <Button
               type="submit"
               size="sm"
-              disabled={isSubmitting}
+              disabled={isSubmitting || uploadingProof}
               className="h-9 px-5 text-xs font-semibold"
             >
               {isSubmitting ? (

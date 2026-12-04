@@ -15,10 +15,14 @@ import {
   ReimbursementSummaryResponse,
   ReimbursementUserSummary,
 } from "@/types";
-import { formatDateId, formatRupiah, toIsoDate } from "@/lib/formatters";
+import { formatDateId, formatDateTimeId, formatRupiah, toIsoDate } from "@/lib/formatters";
 import { parseTelegramLink } from "@/lib/telegram";
 import { cn } from "@/lib/utils";
 import { TelegramIcon } from "@/components/ui/TelegramIcon";
+import {
+  ReimburseSettleModal,
+  TransferProofPreviewDialog,
+} from "@/components/talangan/ReimburseSettleModal";
 import {
   ExpenseViewMode,
   InvoiceFeeFooter,
@@ -57,6 +61,7 @@ import { toast } from "sonner";
 import confetti from "canvas-confetti";
 import {
   AlertCircle,
+  Building2,
   CheckCheck,
   CheckCircle2,
   ChevronDown,
@@ -67,6 +72,8 @@ import {
   ExternalLink,
   Eye,
   FileCheck2,
+  FileImage,
+  History,
   Plus,
   Receipt,
   RotateCcw,
@@ -75,6 +82,7 @@ import {
   Trash2,
   Truck,
   Undo2,
+  UserCheck,
   X,
 } from "lucide-react";
 
@@ -87,6 +95,8 @@ interface TalanganTabProps {
   onViewExpense?: (expense: Expense) => void;
   onDeleteExpense: (id: number) => void;
   onAddNewTalangan?: () => void;
+  onOpenActivityLog?: () => void;
+  defaultActorName?: string;
   canDelete?: boolean;
   canSettle?: boolean;
   userRole?: string;
@@ -184,6 +194,8 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
   onViewExpense,
   onDeleteExpense,
   onAddNewTalangan,
+  onOpenActivityLog,
+  defaultActorName,
   canDelete = false,
   canSettle = true,
   userRole,
@@ -227,9 +239,23 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
   const [isUsersExpanded, setIsUsersExpanded] = useState<boolean>(true);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
-  const [confirmUserGroup, setConfirmUserGroup] =
-    useState<ReimbursementUserSummary | null>(null);
-  const [userSettleBankId, setUserSettleBankId] = useState<string>("");
+  const [settleModalState, setSettleModalState] = useState<{
+    mode: "settle" | "edit";
+    items: Expense[];
+    title?: string;
+    subtitle?: string;
+    initialBankId?: string;
+  } | null>(null);
+  const [unmarkConfirmState, setUnmarkConfirmState] = useState<{
+    ids: number[];
+    label: string;
+  } | null>(null);
+  const [previewProof, setPreviewProof] = useState<{
+    url: string;
+    name?: string | null;
+    title?: string;
+  } | null>(null);
+  const [loadingUserSettleKey, setLoadingUserSettleKey] = useState<string | null>(null);
 
   const { data: bankAccounts = [] } = useQuery({
     queryKey: ["bank-accounts", "active"],
@@ -400,16 +426,19 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
     ? groupedData?.total_items || 0
     : expensesData?.total || 0;
 
-  // 3. Settle Mutation
+  // 3. Unmark Mutation (Pembatalan dengan konfirmasi eksplisit)
   const settleMutation = useMutation({
     mutationFn: settleReimbursements,
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["expenses-talangan"] });
       queryClient.invalidateQueries({ queryKey: ["expenses-talangan-grouped"] });
       queryClient.invalidateQueries({ queryKey: ["talangan-summary"] });
+      queryClient.invalidateQueries({ queryKey: ["reimbursements-summary"] });
       queryClient.invalidateQueries({ queryKey: ["report"] });
       queryClient.invalidateQueries({ queryKey: ["accounting-report"] });
       queryClient.invalidateQueries({ queryKey: ["bank-accounts"] });
+      queryClient.invalidateQueries({ queryKey: ["daily-cashflow"] });
+      queryClient.invalidateQueries({ queryKey: ["expense-logs"] });
       queryClient.invalidateQueries({ queryKey: ["expenses"] });
       queryClient.invalidateQueries({ queryKey: ["expenses-grouped"] });
       queryClient.invalidateQueries({ queryKey: ["expenses-unpaid-grouped"] });
@@ -426,67 +455,84 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
         toast.info(`Status penggantian ${data.updated_count} talangan dibatalkan.`);
       }
       setSelectedIds([]);
-      setConfirmUserGroup(null);
+      setUnmarkConfirmState(null);
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.detail || "Gagal memproses status talangan.");
     },
   });
 
-  const handleToggleReimbursed = (expense: Expense) => {
+  const openSettleModalForItems = (
+    itemsToProcess: Expense[],
+    mode: "settle" | "edit",
+    options?: { title?: string; subtitle?: string; initialBankId?: string }
+  ) => {
     if (!isSettleAllowed) {
       toast.error(
-        "Akses ditolak: Admin Input tidak memiliki izin untuk menyetujui penggantian talangan."
+        "Akses ditolak: Admin Input tidak memiliki izin untuk menyetujui atau mengubah detail penggantian talangan."
       );
       return;
     }
-    const isCurrentlyReimbursed = !!expense.reimbursed_at;
-    const action = isCurrentlyReimbursed ? "unmark" : "mark_reimbursed";
-    settleMutation.mutate({
-      expense_ids: [expense.id],
-      action,
-      bank_account_id:
-        action === "mark_reimbursed" && settleBankAccountId
-          ? Number(settleBankAccountId)
-          : undefined,
+    if (!itemsToProcess.length) return;
+    setSettleModalState({
+      mode,
+      items: itemsToProcess,
+      title: options?.title,
+      subtitle: options?.subtitle,
+      initialBankId: options?.initialBankId ?? settleBankAccountId,
     });
+  };
+
+  const openUnmarkConfirm = (ids: number[], label: string) => {
+    if (!isSettleAllowed) {
+      toast.error(
+        "Akses ditolak: Admin Input tidak memiliki izin untuk membatalkan penggantian talangan."
+      );
+      return;
+    }
+    if (!ids.length) return;
+    setUnmarkConfirmState({ ids, label });
+  };
+
+  const handleToggleReimbursed = (expense: Expense) => {
+    const isCurrentlyReimbursed = !!expense.reimbursed_at;
+    if (isCurrentlyReimbursed) {
+      openUnmarkConfirm([expense.id], expense.item_name);
+    } else {
+      openSettleModalForItems([expense], "settle");
+    }
   };
 
   const handleToggleGroupReimbursed = (group: ExpenseInvoiceGroup) => {
-    if (!isSettleAllowed) {
-      toast.error(
-        "Akses ditolak: Admin Input tidak memiliki izin untuk menyetujui penggantian talangan."
-      );
-      return;
-    }
     const pendingItems = group.items.filter((it) => !it.reimbursed_at);
     const isAllReimbursed = pendingItems.length === 0;
-    const targetIds = isAllReimbursed
-      ? group.items.map((it) => it.id)
-      : pendingItems.map((it) => it.id);
-    if (targetIds.length === 0) return;
-    const action = isAllReimbursed ? "unmark" : "mark_reimbursed";
-    settleMutation.mutate({
-      expense_ids: targetIds,
-      action,
-      bank_account_id:
-        action === "mark_reimbursed" && settleBankAccountId
-          ? Number(settleBankAccountId)
-          : undefined,
-    });
+    if (isAllReimbursed) {
+      openUnmarkConfirm(
+        group.items.map((it) => it.id),
+        `nota ${group.supplier || group.user_name || "talangan"} (${group.items.length} item)`
+      );
+    } else {
+      openSettleModalForItems(pendingItems, "settle", {
+        title: `Ganti Nota Talangan - ${group.user_name || "Karyawan"}`,
+        subtitle: `${pendingItems.length} item pada nota ${
+          group.invoice_number && group.invoice_number !== "-"
+            ? `#${group.invoice_number}`
+            : group.supplier || "talangan"
+        }`,
+      });
+    }
   };
 
-  const executeSettleUserPending = () => {
-    if (!confirmUserGroup || confirmUserGroup.pending_count === 0) return;
+  const handleOpenSettleUserPending = (userGroup: ReimbursementUserSummary) => {
+    if (userGroup.pending_count === 0) return;
     if (!isSettleAllowed) {
       toast.error(
         "Akses ditolak: Admin Input tidak memiliki izin untuk menyetujui penggantian talangan."
       );
-      setConfirmUserGroup(null);
       return;
     }
-    const userGroup = confirmUserGroup;
-    const chosenBankId = userSettleBankId || settleBankAccountId;
+    const uKey = String(userGroup.user_id ?? "null");
+    setLoadingUserSettleKey(uKey);
     const typeParam =
       talanganType !== "belanja"
         ? `&include_ongkir=true&talangan_type=${talanganType}`
@@ -499,20 +545,21 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
         }&per_page=100${typeParam}`
       )
       .then((res) => {
-        const ids = (res.data?.data || []).map((e: Expense) => e.id);
-        if (ids.length === 0) {
+        const fetchedItems: Expense[] = res.data?.data || [];
+        if (fetchedItems.length === 0) {
           toast.error("Tidak ada item talangan pending yang dapat diproses.");
-          setConfirmUserGroup(null);
           return;
         }
-        settleMutation.mutate({
-          expense_ids: ids,
-          action: "mark_reimbursed",
-          bank_account_id: chosenBankId ? Number(chosenBankId) : undefined,
+        openSettleModalForItems(fetchedItems, "settle", {
+          title: `Ganti Semua Talangan - ${userGroup.user_name}`,
+          subtitle: `Pelunasan gabungan ${fetchedItems.length} transaksi talangan milik ${userGroup.user_name}.`,
         });
       })
       .catch(() => {
         toast.error("Gagal mengambil data talangan karyawan.");
+      })
+      .finally(() => {
+        setLoadingUserSettleKey(null);
       });
   };
 
@@ -568,14 +615,34 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
       return;
     }
     if (selectedIds.length === 0) return;
-    settleMutation.mutate({
-      expense_ids: selectedIds,
-      action,
-      bank_account_id:
-        action === "mark_reimbursed" && settleBankAccountId
-          ? Number(settleBankAccountId)
-          : undefined,
-    });
+    const sourceItems = isGroupedMode
+      ? invoiceGroups.flatMap((grp) => grp.items)
+      : expenses;
+    const selectedSet = new Set(selectedIds);
+    const chosenItems = sourceItems.filter((e) => selectedSet.has(e.id));
+
+    if (action === "mark_reimbursed") {
+      const pendingChosen = chosenItems.filter((e) => !e.reimbursed_at);
+      if (pendingChosen.length === 0) {
+        toast.error("Item yang dipilih semuanya sudah berstatus Sudah Diganti.");
+        return;
+      }
+      openSettleModalForItems(pendingChosen, "settle", {
+        title: `Ganti ${pendingChosen.length} Talangan Terpilih`,
+        subtitle: "Catat detail transfer gabungan agar sinkron ke Arus Kas & Saldo Rekening.",
+        initialBankId: settleBankAccountId,
+      });
+    } else {
+      const doneChosen = chosenItems.filter((e) => !!e.reimbursed_at);
+      if (doneChosen.length === 0) {
+        toast.info("Tidak ada item berstatus Sudah Diganti dalam pilihan ini.");
+        return;
+      }
+      openUnmarkConfirm(
+        doneChosen.map((e) => e.id),
+        `${doneChosen.length} transaksi talangan terpilih`
+      );
+    }
   };
 
   const selectedNominal = useMemo(() => {
@@ -800,12 +867,12 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
       {
         accessorKey: "reimbursed_at",
         id: "reimbursed_at",
-        header: () => <span>Status Ganti</span>,
+        header: () => <span>Status &amp; Transfer</span>,
         cell: ({ row }) => {
           const e = row.original;
           const isReimbursed = !!e.reimbursed_at;
           return isReimbursed ? (
-            <div className="space-y-0.5 whitespace-nowrap">
+            <div className="space-y-1 py-0.5 min-w-[165px]">
               <Badge
                 variant="outline"
                 className="text-[10px] font-semibold text-emerald-800 border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800 gap-1"
@@ -814,10 +881,54 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                 <span>Sudah Diganti</span>
               </Badge>
               {e.reimbursed_at && (
-                <div className="text-[10px] text-[var(--ledger-muted)] tabular-nums">
-                  {formatDateId(e.reimbursed_at)}
+                <div className="text-[10px] text-[var(--ledger-ink)] font-mono-ledger tabular-nums">
+                  {formatDateTimeId(e.reimbursed_at)}
                 </div>
               )}
+              {(e.reimbursed_bank_account_name || e.reimbursed_by) && (
+                <div className="text-[10px] text-[var(--ledger-muted)] leading-tight truncate max-w-[185px]">
+                  {[e.reimbursed_bank_account_name, e.reimbursed_by ? `Oleh ${e.reimbursed_by}` : null]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
+              )}
+              <div className="flex items-center gap-2 flex-wrap">
+                {e.reimbursed_proof_url && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewProof({
+                        url: e.reimbursed_proof_url!,
+                        name: e.reimbursed_proof_name,
+                        title: `Bukti Transfer - ${e.item_name}`,
+                      })
+                    }
+                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[var(--signal-cleared)] hover:underline"
+                  >
+                    <FileImage className="w-3 h-3" />
+                    <span>Bukti</span>
+                  </button>
+                )}
+                {isSettleAllowed && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => openSettleModalForItems([e], "edit")}
+                      className="text-[10px] font-semibold text-[var(--signal-talangan)] hover:underline"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openUnmarkConfirm([e.id], e.item_name)}
+                      disabled={settleMutation.isPending}
+                      className="text-[10px] font-medium text-[var(--ledger-muted)] hover:text-rose-600 underline"
+                    >
+                      Batal
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           ) : (
             <div className="space-y-1 whitespace-nowrap">
@@ -841,7 +952,7 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
             </div>
           );
         },
-        size: 145,
+        size: 195,
       },
       {
         id: "actions",
@@ -1047,24 +1158,60 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                           </td>
                           <td className="py-1.5 px-2 whitespace-nowrap">
                             {isDone ? (
-                              <div className="flex items-center gap-2">
-                                <Badge
-                                  variant="outline"
-                                  className="text-[10px] font-semibold text-emerald-800 border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800 gap-1"
-                                >
-                                  <CheckCircle2 className="w-3 h-3" />
-                                  <span>Sudah Diganti</span>
-                                </Badge>
-                                {isSettleAllowed && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleToggleReimbursed(item)}
-                                    disabled={settleMutation.isPending}
-                                    className="text-[10px] font-medium text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)] underline"
+                              <div className="space-y-0.5">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <Badge
+                                    variant="outline"
+                                    className="text-[10px] font-semibold text-emerald-800 border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800 gap-1"
                                   >
-                                    Batal
-                                  </button>
-                                )}
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    <span>Sudah Diganti</span>
+                                  </Badge>
+                                  {item.reimbursed_proof_url && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPreviewProof({
+                                          url: item.reimbursed_proof_url!,
+                                          name: item.reimbursed_proof_name,
+                                          title: `Bukti Transfer - ${item.item_name}`,
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[var(--signal-cleared)] hover:underline"
+                                    >
+                                      <FileImage className="w-3 h-3" />
+                                      <span>Bukti</span>
+                                    </button>
+                                  )}
+                                  {isSettleAllowed && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => openSettleModalForItems([item], "edit")}
+                                        className="text-[10px] font-semibold text-[var(--signal-talangan)] hover:underline"
+                                      >
+                                        Edit
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => openUnmarkConfirm([item.id], item.item_name)}
+                                        disabled={settleMutation.isPending}
+                                        className="text-[10px] font-medium text-[var(--ledger-muted)] hover:text-rose-600 underline"
+                                      >
+                                        Batal
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-[var(--ledger-muted)] tabular-nums">
+                                  {[
+                                    item.reimbursed_at ? formatDateTimeId(item.reimbursed_at) : null,
+                                    item.reimbursed_bank_account_name,
+                                    item.reimbursed_by ? `Oleh ${item.reimbursed_by}` : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </div>
                               </div>
                             ) : (
                               <div className="flex items-center gap-2">
@@ -1367,8 +1514,10 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
             .slice(-1)[0];
 
           if (isAllReimbursed) {
+            const firstDone = doneItems[0];
+            const firstProof = doneItems.find((it) => !!it.reimbursed_proof_url);
             return (
-              <div className="space-y-0.5 whitespace-nowrap">
+              <div className="space-y-1 py-0.5 min-w-[165px]">
                 <Badge
                   variant="outline"
                   className="text-[10px] font-semibold text-emerald-800 border-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800 gap-1"
@@ -1377,10 +1526,52 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                   <span>Sudah Diganti</span>
                 </Badge>
                 {latestReimbursedAt && (
-                  <div className="text-[10px] text-[var(--ledger-muted)] tabular-nums">
-                    {formatDateId(latestReimbursedAt)}
+                  <div className="text-[10px] text-[var(--ledger-ink)] font-mono-ledger tabular-nums">
+                    {formatDateTimeId(latestReimbursedAt)}
                   </div>
                 )}
+                {(firstDone?.reimbursed_bank_account_name || firstDone?.reimbursed_by) && (
+                  <div className="text-[10px] text-[var(--ledger-muted)] leading-tight truncate max-w-[185px]">
+                    {[
+                      firstDone?.reimbursed_bank_account_name,
+                      firstDone?.reimbursed_by ? `Oleh ${firstDone.reimbursed_by}` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </div>
+                )}
+                <div className="flex items-center gap-2 flex-wrap">
+                  {firstProof?.reimbursed_proof_url && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewProof({
+                          url: firstProof.reimbursed_proof_url!,
+                          name: firstProof.reimbursed_proof_name,
+                          title: `Bukti Transfer - ${grp.user_name || grp.supplier || "Talangan"}`,
+                        })
+                      }
+                      className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[var(--signal-cleared)] hover:underline"
+                    >
+                      <FileImage className="w-3 h-3" />
+                      <span>Bukti</span>
+                    </button>
+                  )}
+                  {isSettleAllowed && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openSettleModalForItems(doneItems, "edit", {
+                          title: `Edit Detail Transfer - ${grp.user_name || "Karyawan"}`,
+                          subtitle: `Perbarui detail transfer untuk ${doneItems.length} item pada nota ini.`,
+                        })
+                      }
+                      className="text-[10px] font-semibold text-[var(--signal-talangan)] hover:underline"
+                    >
+                      Edit
+                    </button>
+                  )}
+                </div>
               </div>
             );
           }
@@ -1629,17 +1820,31 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
           </p>
         </div>
 
-        {onAddNewTalangan && (
-          <Button
-            type="button"
-            onClick={onAddNewTalangan}
-            size="sm"
-            className="min-h-[40px] sm:min-h-[36px] bg-[#5B3EAE] hover:bg-[#493091] text-white rounded-lg text-xs font-semibold px-3.5 gap-1.5 shrink-0 ledger-press"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Talangan Baru</span>
-          </Button>
-        )}
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {onOpenActivityLog && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onOpenActivityLog}
+              size="sm"
+              className="min-h-[40px] sm:min-h-[36px] rounded-lg text-xs font-semibold gap-1.5 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)] hover:bg-[var(--ledger-recessed)] ledger-press"
+            >
+              <History className="w-3.5 h-3.5 text-[var(--signal-talangan)]" />
+              <span>Log Perubahan</span>
+            </Button>
+          )}
+          {onAddNewTalangan && (
+            <Button
+              type="button"
+              onClick={onAddNewTalangan}
+              size="sm"
+              className="min-h-[40px] sm:min-h-[36px] bg-[#5B3EAE] hover:bg-[#493091] text-white rounded-lg text-xs font-semibold px-3.5 gap-1.5 shrink-0 ledger-press"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Talangan Baru</span>
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Role Read-Only Notice (Hairline Strip, Zero Card) */}
@@ -1890,15 +2095,19 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                           type="button"
                           size="sm"
                           variant="outline"
-                          onClick={() => {
-                            setUserSettleBankId(settleBankAccountId);
-                            setConfirmUserGroup(userGroup);
-                          }}
-                          disabled={settleMutation.isPending}
+                          onClick={() => handleOpenSettleUserPending(userGroup)}
+                          disabled={
+                            settleMutation.isPending ||
+                            loadingUserSettleKey === String(userGroup.user_id ?? "null")
+                          }
                           className="min-h-[44px] sm:min-h-[34px] px-3 text-xs font-semibold rounded-lg border-amber-300 text-amber-900 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-200 dark:hover:bg-amber-950/40 gap-1.5 ledger-press"
                         >
                           <CheckCheck className="w-3.5 h-3.5" />
-                          <span>Ganti Semua</span>
+                          <span>
+                            {loadingUserSettleKey === String(userGroup.user_id ?? "null")
+                              ? "Memuat..."
+                              : "Ganti Semua"}
+                          </span>
                         </Button>
                       )}
                     </div>
@@ -1968,7 +2177,7 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                         setSearch(e.target.value);
                         setPage(1);
                       }}
-                      placeholder="Cari nama barang, toko, catatan, atau no nota..."
+                      placeholder="Cari barang, toko, pelaku transfer, atau no nota..."
                       aria-label="Cari talangan"
                       className="h-9 text-xs"
                     />
@@ -2364,6 +2573,44 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                                   {isPartial ? "Lunasi Sisa" : "Tandai Diganti"}
                                 </Button>
                               )}
+                              {isSettleAllowed && isAllDone && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() =>
+                                    openSettleModalForItems(doneItems, "edit", {
+                                      title: `Edit Detail Transfer - ${grp.user_name || "Karyawan"}`,
+                                      subtitle: `Perbarui detail transfer untuk ${doneItems.length} item.`,
+                                    })
+                                  }
+                                  className="min-h-[44px] px-3 rounded-lg text-xs font-semibold text-[var(--signal-talangan)]"
+                                >
+                                  Edit Transfer
+                                </Button>
+                              )}
+                              {(() => {
+                                const grpProof = doneItems.find((it) => !!it.reimbursed_proof_url);
+                                if (!grpProof?.reimbursed_proof_url) return null;
+                                return (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() =>
+                                      setPreviewProof({
+                                        url: grpProof.reimbursed_proof_url!,
+                                        name: grpProof.reimbursed_proof_name,
+                                        title: `Bukti Transfer - ${grp.user_name || grp.supplier || "Talangan"}`,
+                                      })
+                                    }
+                                    className="min-h-[44px] px-2.5 rounded-lg text-xs font-semibold text-[var(--signal-cleared)] gap-1"
+                                  >
+                                    <FileImage className="w-3.5 h-3.5" />
+                                    <span>Bukti</span>
+                                  </Button>
+                                );
+                              })()}
                               {onViewExpense && firstItem && grp.items.length === 1 && (
                                 <Button
                                   type="button"
@@ -2438,18 +2685,82 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                                       </div>
                                     </div>
 
+                                      {isDone && (
+                                        <div className="text-[11px] text-[var(--ledger-muted)] flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-1">
+                                          {item.reimbursed_at && (
+                                            <span className="font-mono-ledger tabular-nums">
+                                              {formatDateTimeId(item.reimbursed_at)}
+                                            </span>
+                                          )}
+                                          {item.reimbursed_bank_account_name && (
+                                            <span className="inline-flex items-center gap-1">
+                                              <Building2 className="w-3 h-3" />
+                                              {item.reimbursed_bank_account_name}
+                                            </span>
+                                          )}
+                                          {item.reimbursed_by && (
+                                            <span className="inline-flex items-center gap-1">
+                                              <UserCheck className="w-3 h-3" />
+                                              {item.reimbursed_by}
+                                            </span>
+                                          )}
+                                          {item.reimbursed_proof_url && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setPreviewProof({
+                                                  url: item.reimbursed_proof_url!,
+                                                  name: item.reimbursed_proof_name,
+                                                  title: `Bukti Transfer - ${item.item_name}`,
+                                                })
+                                              }
+                                              className="inline-flex items-center gap-1 font-semibold text-[var(--signal-cleared)] underline"
+                                            >
+                                              <FileImage className="w-3 h-3" />
+                                              <span>Bukti</span>
+                                            </button>
+                                          )}
+                                        </div>
+                                      )}
+
                                     <div className="flex items-center justify-between gap-1.5 flex-wrap">
                                       {isSettleAllowed && (
-                                        <Button
-                                          type="button"
-                                          size="sm"
-                                          variant="outline"
-                                          onClick={() => handleToggleReimbursed(item)}
-                                          disabled={settleMutation.isPending}
-                                          className="min-h-[44px] px-3 rounded-lg text-xs font-semibold text-[var(--signal-talangan)]"
-                                        >
-                                          {isDone ? "Batal Ganti" : "Tandai Diganti"}
-                                        </Button>
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                          {isDone ? (
+                                            <>
+                                              <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => openSettleModalForItems([item], "edit")}
+                                                className="min-h-[44px] px-3 rounded-lg text-xs font-semibold text-[var(--signal-talangan)]"
+                                              >
+                                                Edit Transfer
+                                              </Button>
+                                              <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => openUnmarkConfirm([item.id], item.item_name)}
+                                                disabled={settleMutation.isPending}
+                                                className="min-h-[44px] px-3 rounded-lg text-xs font-semibold text-rose-700"
+                                              >
+                                                Batal
+                                              </Button>
+                                            </>
+                                          ) : (
+                                            <Button
+                                              type="button"
+                                              size="sm"
+                                              variant="outline"
+                                              onClick={() => handleToggleReimbursed(item)}
+                                              disabled={settleMutation.isPending}
+                                              className="min-h-[44px] px-3 rounded-lg text-xs font-semibold text-[var(--signal-talangan)]"
+                                            >
+                                              Tandai Diganti
+                                            </Button>
+                                          )}
+                                        </div>
                                       )}
                                       <div className="flex items-center gap-1.5 ml-auto">
                                         {onViewExpense && (
@@ -2559,6 +2870,46 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                             </div>
                           </div>
 
+                          {isReimbursed && (
+                            <div className="rounded-lg border border-[color:var(--ledger-hairline)] bg-[var(--ledger-recessed)] px-2.5 py-1.5 text-[11px] text-[var(--ledger-muted)] flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 min-w-0">
+                                {e.reimbursed_at && (
+                                  <span className="font-mono-ledger text-[var(--ledger-ink)] font-semibold tabular-nums">
+                                    {formatDateTimeId(e.reimbursed_at)}
+                                  </span>
+                                )}
+                                {e.reimbursed_bank_account_name && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <Building2 className="w-3 h-3" />
+                                    {e.reimbursed_bank_account_name}
+                                  </span>
+                                )}
+                                {e.reimbursed_by && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <UserCheck className="w-3 h-3" />
+                                    Oleh {e.reimbursed_by}
+                                  </span>
+                                )}
+                              </div>
+                              {e.reimbursed_proof_url && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewProof({
+                                      url: e.reimbursed_proof_url!,
+                                      name: e.reimbursed_proof_name,
+                                      title: `Bukti Transfer - ${e.item_name}`,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 font-semibold text-[var(--signal-cleared)] underline shrink-0"
+                                >
+                                  <FileImage className="w-3.5 h-3.5" />
+                                  <span>Bukti</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+
                           <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
                             {isReimbursed ? (
                               <Badge
@@ -2578,22 +2929,42 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                               </Badge>
                             )}
 
-                            <div className="flex items-center gap-1.5 ml-auto">
+                            <div className="flex items-center gap-1.5 ml-auto flex-wrap">
                               {isSettleAllowed && (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant={isReimbursed ? "outline" : "default"}
-                                  onClick={() => handleToggleReimbursed(e)}
-                                  disabled={settleMutation.isPending}
-                                  className={
-                                    isReimbursed
-                                      ? "min-h-[44px] px-3 rounded-lg text-xs"
-                                      : "min-h-[44px] px-3 rounded-lg text-xs bg-emerald-700 hover:bg-emerald-800 text-white ledger-press"
-                                  }
-                                >
-                                  {isReimbursed ? "Batal Ganti" : "Tandai Diganti"}
-                                </Button>
+                                isReimbursed ? (
+                                  <>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => openSettleModalForItems([e], "edit")}
+                                      className="min-h-[44px] px-3 rounded-lg text-xs font-semibold text-[var(--signal-talangan)]"
+                                    >
+                                      Edit Transfer
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => openUnmarkConfirm([e.id], e.item_name)}
+                                      disabled={settleMutation.isPending}
+                                      className="min-h-[44px] px-3 rounded-lg text-xs text-rose-700"
+                                    >
+                                      Batal Ganti
+                                    </Button>
+                                  </>
+                                ) : (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="default"
+                                    onClick={() => handleToggleReimbursed(e)}
+                                    disabled={settleMutation.isPending}
+                                    className="min-h-[44px] px-3 rounded-lg text-xs bg-emerald-700 hover:bg-emerald-800 text-white ledger-press"
+                                  >
+                                    Tandai Diganti
+                                  </Button>
+                                )
                               )}
                               {onViewExpense && (
                                 <Button
@@ -2671,27 +3042,57 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
         onClear={() => setSelectedIds([])}
       />
 
-      {/* 6. Accessible Confirmation Dialogs */}
-      <LedgerConfirmDialog
-        open={Boolean(confirmUserGroup)}
+      {/* 6. Transfer Operation Modal, Proof Preview & Confirmation Dialogs */}
+      {settleModalState && (
+        <ReimburseSettleModal
+          open={Boolean(settleModalState)}
+          onOpenChange={(open) => {
+            if (!open) setSettleModalState(null);
+          }}
+          mode={settleModalState.mode}
+          items={settleModalState.items}
+          bankAccounts={bankAccounts}
+          initialBankAccountId={settleModalState.initialBankId}
+          defaultActorName={defaultActorName}
+          titleOverride={settleModalState.title}
+          subtitleOverride={settleModalState.subtitle}
+          onCompleted={() => {
+            setSelectedIds([]);
+          }}
+        />
+      )}
+
+      <TransferProofPreviewDialog
+        open={Boolean(previewProof)}
         onOpenChange={(open) => {
-          if (!open) setConfirmUserGroup(null);
+          if (!open) setPreviewProof(null);
         }}
-        title="Ganti Seluruh Talangan Karyawan?"
+        url={previewProof?.url}
+        fileName={previewProof?.name}
+        title={previewProof?.title}
+      />
+
+      <LedgerConfirmDialog
+        open={Boolean(unmarkConfirmState)}
+        onOpenChange={(open) => {
+          if (!open) setUnmarkConfirmState(null);
+        }}
+        title="Batalkan Status Sudah Diganti?"
         description={
-          confirmUserGroup
-            ? `Ganti semua ${confirmUserGroup.pending_count} talangan milik ${
-                confirmUserGroup.user_name
-              } senilai ${formatRupiah(confirmUserGroup.pending_total)}?`
+          unmarkConfirmState
+            ? `Membatalkan penggantian untuk ${unmarkConfirmState.label} akan menghapus catatan transfer penggantian, mengembalikan saldo rekening sumber di Arus Kas, dan mencatatnya di Log Perubahan.`
             : ""
         }
-        confirmLabel="Ya, Tandai Diganti"
-        confirmVariant="cleared"
+        confirmLabel="Ya, Batalkan Penggantian"
+        confirmVariant="destructive"
         isPending={settleMutation.isPending}
-        bankAccounts={bankAccounts}
-        bankAccountId={userSettleBankId}
-        onBankAccountChange={setUserSettleBankId}
-        onConfirm={executeSettleUserPending}
+        onConfirm={() => {
+          if (!unmarkConfirmState) return;
+          settleMutation.mutate({
+            expense_ids: unmarkConfirmState.ids,
+            action: "unmark",
+          });
+        }}
       />
 
       <LedgerConfirmDialog

@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { ExpenseLog } from "@/types";
 import { getRecentExpenseLogs, exportExpenseLogsCsv, restoreDeletedExpense } from "@/lib/api";
-import { formatRupiah, formatDateId } from "@/lib/formatters";
+import { formatRupiah, formatDateId, formatDateTimeId } from "@/lib/formatters";
+import { TransferProofPreviewDialog } from "@/components/talangan/ReimburseSettleModal";
 import {
   Dialog,
   DialogContent,
@@ -22,9 +23,10 @@ import {
   Trash2,
   CheckCircle2,
   ArrowRight,
-  Filter,
+  ArrowRightLeft,
   Download,
   RotateCcw,
+  FileImage,
 } from "lucide-react";
 
 interface ExpenseActivityLogModalProps {
@@ -47,11 +49,17 @@ export const ExpenseActivityLogModal: React.FC<ExpenseActivityLogModalProps> = (
   const [restoreMessage, setRestoreMessage] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [filterAction, setFilterAction] = useState<string>("ALL");
+  const [entityType, setEntityType] = useState<string>("ALL");
+  const [previewProof, setPreviewProof] = useState<{
+    url: string;
+    name?: string | null;
+    title?: string;
+  } | null>(null);
 
   const fetchLogs = async () => {
     setIsLoading(true);
     try {
-      const data = await getRecentExpenseLogs(100);
+      const data = await getRecentExpenseLogs(100, { entity_type: entityType });
       setLogs(data || []);
     } catch (err) {
       console.error("Gagal memuat log aktivitas:", err);
@@ -63,7 +71,7 @@ export const ExpenseActivityLogModal: React.FC<ExpenseActivityLogModalProps> = (
   const handleExportCsv = async () => {
     setIsExporting(true);
     try {
-      await exportExpenseLogsCsv(filterAction, search);
+      await exportExpenseLogsCsv(filterAction, search, entityType);
     } catch (err) {
       console.error("Gagal mengekspor CSV:", err);
       alert("Gagal mengekspor log ke CSV. Pastikan koneksi aman.");
@@ -98,7 +106,7 @@ export const ExpenseActivityLogModal: React.FC<ExpenseActivityLogModalProps> = (
       fetchLogs();
       setRestoreMessage(null);
     }
-  }, [isOpen]);
+  }, [isOpen, entityType]);
 
   const formatActorLabel = (actor: string) => {
     if (!actor) return "Sistem";
@@ -128,16 +136,59 @@ export const ExpenseActivityLogModal: React.FC<ExpenseActivityLogModalProps> = (
       notes: "Catatan",
       invoice_number: "No. Invoice",
       is_reimbursement: "Status Reimburse",
-      reimbursed_at: "Waktu Ganti Talangan",
+      reimbursed_at: "Waktu Transfer Ganti",
+      reimbursed_bank_account_id: "ID Rekening Sumber",
+      reimbursed_by: "Ditransfer Oleh",
+      reimbursed_method: "Metode Penggantian",
+      reimbursed_ref: "No. Referensi",
+      reimbursed_to_account: "Rekening Penerima",
+      reimbursed_proof_url: "Bukti Transfer",
+      reimbursed_proof_name: "File Bukti",
+      reimbursed_notes: "Catatan Transfer",
+      reimbursed_admin_fee: "Biaya Admin Transfer",
+      transfer_date: "Tanggal Mutasi",
+      transferred_at: "Waktu Transfer",
+      from_account_id: "ID Rekening Asal",
+      from_account_name: "Dari Rekening",
+      to_account_id: "ID Rekening Tujuan",
+      to_account_name: "Ke Rekening",
+      amount: "Nominal Transfer",
+      admin_fee: "Biaya Admin Bank",
+      transfer_type: "Jenis Mutasi",
+      reference_no: "No. Referensi",
+      transferred_by: "Oleh Siapa",
+      proof_url: "Bukti Transfer",
+      proof_name: "File Bukti",
+      entry_type: "Jenis Pencatatan",
+      lender_name: "Kreditur / Pemberi Pinjaman",
+      employee_name: "Karyawan",
+      principal_amount: "Pokok Pinjaman",
+      interest_amount: "Bunga Pinjaman",
+      payment_type: "Jenis Pembayaran",
+      period_year: "Tahun Periode",
+      period_month: "Bulan Periode",
+      variance_value: "Nilai Selisih Opname",
+      total_debit: "Total Debit",
+      total_credit: "Total Kredit",
     };
     return map[field] || field;
   };
 
   const formatValue = (field: string, val: any) => {
     if (val === null || val === undefined || val === "") return "-";
-    if (field.includes("price") || field === "total_price" || field === "unit_price") {
+    if (
+      field.includes("price") ||
+      field === "total_price" ||
+      field === "unit_price" ||
+      field === "reimbursed_admin_fee" ||
+      field === "amount" ||
+      field === "admin_fee"
+    ) {
       const num = Number(val);
       return !isNaN(num) ? formatRupiah(num) : String(val);
+    }
+    if (field === "reimbursed_at" || field === "transferred_at") {
+      return formatDateTimeId(String(val));
     }
     if (field === "is_reimbursement") {
       return val === true || val === "true" ? "Ya (Ditalangi)" : "Tidak (Reguler)";
@@ -148,7 +199,25 @@ export const ExpenseActivityLogModal: React.FC<ExpenseActivityLogModalProps> = (
   const effectiveSearch = getEffectiveSearchQuery(search);
 
   const filteredLogs = logs.filter((log) => {
-    if (filterAction !== "ALL" && log.action !== filterAction) {
+    if (filterAction === "TRANSFER") {
+      if (!log.action.startsWith("TRANSFER_")) return false;
+    } else if (filterAction === "REIMBURSEMENT") {
+      const detailsLower = (log.details || "").toLowerCase();
+      if (!detailsLower.includes("reimburs")) return false;
+    } else if (filterAction === "CREATE") {
+      const isCreate =
+        log.action === "CREATE" ||
+        log.action.endsWith("_CREATE") ||
+        log.action === "LOAN_INSTALLMENT" ||
+        log.action === "EMPLOYEE_LOAN_PAYMENT" ||
+        log.action === "INCOMING_PAYMENT" ||
+        log.action === "PREPAID_AMORTIZATION";
+      if (!isCreate) return false;
+    } else if (filterAction === "UPDATE") {
+      if (log.action !== "UPDATE" && !log.action.endsWith("_UPDATE")) return false;
+    } else if (filterAction === "DELETE") {
+      if (log.action !== "DELETE" && !log.action.endsWith("_DELETE")) return false;
+    } else if (filterAction !== "ALL" && log.action !== filterAction) {
       return false;
     }
     if (!effectiveSearch) return true;
@@ -156,7 +225,9 @@ export const ExpenseActivityLogModal: React.FC<ExpenseActivityLogModalProps> = (
     const actorMatch = log.actor.toLowerCase().includes(query);
     const detailsMatch = log.details?.toLowerCase().includes(query) || false;
     const actionMatch = log.action.toLowerCase().includes(query);
-    const idMatch = log.expense_id ? String(log.expense_id).includes(query) : false;
+    const idMatch =
+      (log.expense_id ? String(log.expense_id).includes(query) : false) ||
+      (log.entity_id ? String(log.entity_id).includes(query) : false);
     return actorMatch || detailsMatch || actionMatch || idMatch;
   });
 
@@ -221,12 +292,32 @@ export const ExpenseActivityLogModal: React.FC<ExpenseActivityLogModalProps> = (
             </div>
             <SearchMinCharHint query={search} />
           </div>
-          <div className="flex items-center gap-1 overflow-x-auto pb-1 sm:pb-0">
+          <div className="flex flex-wrap items-center gap-1.5 pb-1 sm:pb-0">
+            <select
+              aria-label="Filter modul entitas log"
+              value={entityType}
+              onChange={(e) => setEntityType(e.target.value)}
+              className="h-8 rounded-xl border border-slate-200 bg-white px-2.5 text-xs text-slate-700 font-medium"
+            >
+              <option value="ALL">Semua Modul</option>
+              <option value="expense">Pengeluaran &amp; Talangan</option>
+              <option value="bank_transfer">Transfer Rekening</option>
+              <option value="accounting_entry">Modal, Prive &amp; Pajak</option>
+              <option value="loan">Pinjaman &amp; Angsuran</option>
+              <option value="employee_loan">Kasbon Karyawan</option>
+              <option value="incoming">Penjualan / DP / Piutang</option>
+              <option value="prepaid">Beban Dibayar Dimuka</option>
+              <option value="inventory_opname">Stock Opname &amp; Waste</option>
+              <option value="journal_adjustment">Jurnal Penyesuaian</option>
+              <option value="period_lock">Kunci Periode (Tutup Buku)</option>
+            </select>
             {[
               { id: "ALL", label: "Semua" },
               { id: "CREATE", label: "Dibuat" },
               { id: "UPDATE", label: "Diedit" },
               { id: "STATUS_CHANGE", label: "Status" },
+              { id: "REIMBURSEMENT", label: "Talangan" },
+              { id: "TRANSFER", label: "Pemindahan Dana" },
               { id: "DELETE", label: "Dihapus" },
               { id: "RESTORE", label: "Dipulihkan" },
             ].map((f) => (
@@ -266,40 +357,127 @@ export const ExpenseActivityLogModal: React.FC<ExpenseActivityLogModalProps> = (
                 parsed = log.details ? JSON.parse(log.details) : null;
               } catch {}
 
+              const isTransferAction = log.action.startsWith("TRANSFER_");
+              const subAction = parsed?.sub_action || "";
+              const isCreateAction =
+                log.action === "CREATE" ||
+                log.action.endsWith("_CREATE") ||
+                log.action === "LOAN_INSTALLMENT" ||
+                log.action === "EMPLOYEE_LOAN_PAYMENT" ||
+                log.action === "INCOMING_PAYMENT" ||
+                log.action === "PREPAID_AMORTIZATION" ||
+                log.action === "PERIOD_UNLOCK";
+              const isDeleteAction =
+                log.action === "DELETE" || log.action.endsWith("_DELETE");
+              const isPeriodAction = log.action === "PERIOD_LOCK" || log.action === "PERIOD_UNLOCK";
+
               const actionColor =
-                log.action === "CREATE"
+                isCreateAction
                   ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                  : log.action === "DELETE"
+                  : isDeleteAction
                   ? "bg-rose-50 text-rose-700 border-rose-200"
-                  : log.action === "STATUS_CHANGE"
+                  : isPeriodAction
+                  ? "bg-amber-50 text-amber-800 border-amber-200"
+                  : log.action === "STATUS_CHANGE" || subAction.startsWith("REIMBURSEMENT_")
                   ? "bg-purple-50 text-purple-700 border-purple-200"
                   : log.action === "RESTORE"
                   ? "bg-teal-50 text-teal-700 border-teal-200"
+                  : log.action === "TRANSFER_UPDATE"
+                  ? "bg-indigo-50 text-indigo-700 border-indigo-200"
                   : "bg-blue-50 text-blue-700 border-blue-200";
 
               const actionIcon =
-                log.action === "CREATE" ? (
+                isCreateAction ? (
                   <PlusCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                ) : log.action === "DELETE" ? (
+                ) : isDeleteAction ? (
                   <Trash2 className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                ) : log.action === "STATUS_CHANGE" ? (
+                ) : log.action === "STATUS_CHANGE" || subAction.startsWith("REIMBURSEMENT_") ? (
                   <CheckCircle2 className="w-3.5 h-3.5 text-purple-600 shrink-0" />
                 ) : log.action === "RESTORE" ? (
                   <RotateCcw className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                ) : isTransferAction ? (
+                  <ArrowRightLeft className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                 ) : (
                   <Edit className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                 );
 
+              const actionLabelMap: Record<string, string> = {
+                CREATE: "Pencatatan Baru",
+                DELETE: "Data Dihapus",
+                STATUS_CHANGE: "Status Bayar Diubah",
+                RESTORE: "Data Dipulihkan",
+                TRANSFER_CREATE: "Transfer Rekening Baru",
+                TRANSFER_UPDATE: "Ubah Transfer Rekening",
+                TRANSFER_DELETE: "Hapus Transfer Rekening",
+                ACCOUNTING_ENTRY_CREATE: "Catat Modal/Prive/Non-Op",
+                ACCOUNTING_ENTRY_UPDATE: "Edit Catatan Akuntansi",
+                ACCOUNTING_ENTRY_DELETE: "Hapus Catatan Akuntansi",
+                LOAN_CREATE: "Catat Pinjaman Baru",
+                LOAN_INSTALLMENT: "Bayar Angsuran Pinjaman",
+                LOAN_INSTALLMENT_DELETE: "Hapus Angsuran Pinjaman",
+                LOAN_DELETE: "Hapus Fasilitas Pinjaman",
+                EMPLOYEE_LOAN_CREATE: "Catat Kasbon Karyawan",
+                EMPLOYEE_LOAN_PAYMENT: "Bayar / Potong Kasbon",
+                EMPLOYEE_LOAN_PAYMENT_DELETE: "Hapus Cicilan Kasbon",
+                EMPLOYEE_LOAN_DELETE: "Hapus Kasbon Karyawan",
+                INCOMING_PAYMENT: "Pelunasan / DP Masuk",
+                INCOMING_REFUND: "Refund Penjualan",
+                INCOMING_PAYMENT_DELETE: "Hapus Pembayaran Masuk",
+                PREPAID_CREATE: "Catat Beban Dibayar Dimuka",
+                PREPAID_AMORTIZATION: "Amortisasi Prepaid",
+                PREPAID_DELETE: "Hapus Prepaid Expense",
+                INVENTORY_OPNAME_CREATE: "Stock Opname / Waste",
+                INVENTORY_OPNAME_DELETE: "Hapus Opname Persediaan",
+                JOURNAL_CREATE: "Jurnal Penyesuaian Baru",
+                JOURNAL_DELETE: "Hapus Jurnal Penyesuaian",
+                PERIOD_LOCK: "Kunci Periode (Tutup Buku)",
+                PERIOD_UNLOCK: "Buka Kunci Periode",
+              };
+
               const actionLabel =
-                log.action === "CREATE"
-                  ? "Pencatatan Baru"
-                  : log.action === "DELETE"
-                  ? "Data Dihapus"
-                  : log.action === "STATUS_CHANGE"
-                  ? "Status Bayar Diubah"
-                  : log.action === "RESTORE"
-                  ? "Data Dipulihkan"
-                  : "Perubahan Data";
+                actionLabelMap[log.action] ||
+                (subAction === "REIMBURSEMENT_SETTLE"
+                  ? "Talangan Diganti"
+                  : subAction === "REIMBURSEMENT_UPDATE"
+                  ? "Edit Transfer Talangan"
+                  : subAction === "REIMBURSEMENT_UNMARK"
+                  ? "Batal Ganti Talangan"
+                  : "Perubahan Data");
+
+              const entityLabelMap: Record<string, string> = {
+                bank_transfer: "Transfer",
+                accounting_entry: "Akuntansi",
+                loan: "Pinjaman",
+                employee_loan: "Kasbon",
+                incoming: "Penjualan/Piutang",
+                prepaid: "Prepaid",
+                inventory_opname: "Opname",
+                journal_adjustment: "Jurnal",
+                period_lock: "Tutup Buku",
+              };
+
+              const snapshotTitle =
+                parsed?.item_name ||
+                parsed?.receipt_no ||
+                parsed?.description ||
+                parsed?.lender_name ||
+                parsed?.employee_name ||
+                parsed?.title ||
+                parsed?.entry_type ||
+                (parsed?.period_year && parsed?.period_month
+                  ? `Periode ${parsed.period_month}/${parsed.period_year}`
+                  : null);
+
+              const proofFromSnapshot =
+                parsed?.proof_url ||
+                parsed?.changes?.reimbursed_proof_url?.new ||
+                parsed?.changes?.proof_url?.new ||
+                null;
+              const proofNameFromSnapshot =
+                parsed?.proof_name ||
+                parsed?.changes?.reimbursed_proof_name?.new ||
+                parsed?.changes?.proof_name?.new ||
+                null;
 
               return (
                 <div
@@ -312,24 +490,87 @@ export const ExpenseActivityLogModal: React.FC<ExpenseActivityLogModalProps> = (
                         {actionIcon}
                         <span>{actionLabel}</span>
                       </span>
-                      {log.expense_id && (
-                        <span className="font-mono text-[11px] text-slate-500 font-medium">
-                          ID #{log.expense_id}
+                      {log.expense_id ? (
+                        <button
+                          type="button"
+                          onClick={() => onSelectExpense?.(log.expense_id!)}
+                          className="font-mono text-[11px] text-slate-500 hover:text-indigo-700 font-medium underline"
+                        >
+                          Pengeluaran #{log.expense_id}
+                        </button>
+                      ) : log.entity_id ? (
+                        <span className="font-mono text-[11px] text-indigo-700 font-medium">
+                          {entityLabelMap[log.entity_type || ""] || "Entitas"} #{log.entity_id}
+                        </span>
+                      ) : log.entity_type ? (
+                        <span className="font-mono text-[11px] text-indigo-700 font-medium">
+                          {entityLabelMap[log.entity_type] || log.entity_type}
+                        </span>
+                      ) : null}
+                      {snapshotTitle && log.action !== "CREATE" && (
+                        <span className="text-[11px] font-semibold text-slate-700 truncate max-w-[220px]">
+                          · {snapshotTitle}
                         </span>
                       )}
                     </div>
                     <span className="text-[11px] text-slate-400 tabular-nums">
-                      {formatDateId(log.created_at, true)}
+                      {formatDateTimeId(log.created_at, true)}
                     </span>
                   </div>
 
                   {/* Actor tag */}
-                  <div className="text-[11px] text-slate-600 mb-1 flex items-center gap-1 font-medium">
-                    <span className="text-slate-400">Pelaksana:</span>
-                    <span className="text-slate-800 font-semibold">
-                      <HighlightText text={formatActorLabel(log.actor)} query={effectiveSearch} />
-                    </span>
+                  <div className="text-[11px] text-slate-600 mb-1 flex items-center justify-between gap-2 flex-wrap font-medium">
+                    <div className="flex items-center gap-1">
+                      <span className="text-slate-400">Pelaksana:</span>
+                      <span className="text-slate-800 font-semibold">
+                        <HighlightText text={formatActorLabel(log.actor)} query={effectiveSearch} />
+                      </span>
+                    </div>
+                    {proofFromSnapshot && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewProof({
+                            url: proofFromSnapshot,
+                            name: proofNameFromSnapshot,
+                            title: `Bukti Transfer (${actionLabel})`,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 underline"
+                      >
+                        <FileImage className="w-3 h-3" />
+                        <span>Lihat Bukti Transfer</span>
+                      </button>
+                    )}
                   </div>
+
+                  {/* Bank Transfer Create/Delete snapshot summary */}
+                  {(log.action === "TRANSFER_CREATE" || log.action === "TRANSFER_DELETE") && parsed && (() => {
+                    const snap = log.action === "TRANSFER_DELETE" ? (parsed.deleted_transfer || parsed) : parsed;
+                    return (
+                      <div className="mt-1.5 pt-1.5 border-t border-slate-100 text-[11px] text-slate-700 flex items-center justify-between flex-wrap gap-2">
+                        <div>
+                          <span className="font-semibold text-rose-700">{snap.from_account_name || "-"}</span>
+                          <span className="mx-1 text-slate-400">-&gt;</span>
+                          <span className="font-semibold text-emerald-700">{snap.to_account_name || "-"}</span>
+                          {snap.transferred_by && (
+                            <span className="text-slate-500"> · Oleh {snap.transferred_by}</span>
+                          )}
+                          {snap.reference_no && (
+                            <span className="text-slate-500"> · Ref {snap.reference_no}</span>
+                          )}
+                        </div>
+                        <div className="font-bold text-slate-900 tabular-nums">
+                          {formatRupiah(snap.amount || 0)}
+                          {Number(snap.admin_fee || 0) > 0 && (
+                            <span className="text-[10px] font-normal text-slate-500 ml-1">
+                              (+admin {formatRupiah(snap.admin_fee)})
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Diff details if available */}
                   {parsed?.changes && Object.keys(parsed.changes).length > 0 && (
@@ -428,6 +669,16 @@ export const ExpenseActivityLogModal: React.FC<ExpenseActivityLogModalProps> = (
           </Button>
         </div>
       </DialogContent>
+
+      <TransferProofPreviewDialog
+        open={Boolean(previewProof)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewProof(null);
+        }}
+        url={previewProof?.url}
+        fileName={previewProof?.name}
+        title={previewProof?.title}
+      />
     </Dialog>
   );
 };

@@ -2,7 +2,7 @@
 app/services/accounting_service.py — Layanan Laporan & Analisis Akuntansi Standar (SAK EMKM)
 Menyajikan laporan Laba Rugi, Posisi Keuangan (Neraca), Arus Kas, dan Analisis Rasio Finansial.
 """
-from datetime import datetime, date
+from datetime import datetime, date, time
 from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, or_, func, exists
@@ -12,6 +12,7 @@ from app.models.expense_payment import ExpensePayment
 from app.models.master_data import MasterDataOption
 from app.models.bank_account import BankAccount
 from app.models.incoming_transaction import IncomingTransaction, IncomingTransactionItem
+from app.models.incoming_payment import IncomingPayment
 from app.models.bank_transfer import BankTransfer
 from app.models.fixed_asset import FixedAsset
 from app.services.expense_service import (
@@ -22,6 +23,11 @@ from app.services.expense_service import (
 from app.services.master_data_service import get_category_accounting_map, get_master_options
 from app.services.bank_account_service import DEFAULT_COA_BY_TYPE, _parse_mappings, normalize_channel_key
 from app.services.asset_service import calculate_asset_depreciation
+from app.services.advanced_cash_sync_helper import collect_advanced_cash_events
+from app.services.accounting_extras_helper import (
+    compute_cumulative_state_as_of,
+    compute_period_accounting_deltas,
+)
 from app.services.menu_product_service import (
     load_all_menus_graph,
     build_master_price_history_map,
@@ -96,19 +102,12 @@ async def _compute_retained_earnings_before(
 ) -> float:
     """
     Hitung Laba Ditahan (Retained Earnings) kumulatif untuk seluruh periode sebelum start_date:
-    Pendapatan Bersih (< start_date) - Beban Akrual HPP & OPEX (< start_date)
+    Pendapatan Bersih Diakui (< start_date) - Beban Akrual HPP & OPEX (< start_date)
     - Akumulasi Penyusutan & Low-Value Asset (< start_date) - Biaya Admin Transfer (< start_date)
-    + Laba/Rugi Pelepasan Aset (< start_date).
+    + Laba/Rugi Pelepasan Aset + Pos Akuntansi Lanjutan (< start_date).
     """
-    rev_prior_res = await db.execute(
-        select(func.coalesce(func.sum(IncomingTransaction.net_received), 0.0)).where(
-            and_(
-                IncomingTransaction.transaction_date < start_date,
-                IncomingTransaction.status == "paid",
-            )
-        )
-    )
-    prior_revenue = float(rev_prior_res.scalar() or 0.0)
+    c_prior = await compute_cumulative_state_as_of(db, start_date)
+    prior_revenue = c_prior["cum_recognized_revenue"]
 
     exp_prior_res = await db.execute(
         select(
@@ -158,14 +157,43 @@ async def _compute_retained_earnings_before(
             else:
                 prior_asset_expense += float(calc_prior["accumulated_depreciation"] or 0.0)
 
+    start_dt = datetime.combine(start_date, time.min)
     tr_fee_prior_res = await db.execute(
         select(func.coalesce(func.sum(BankTransfer.admin_fee), 0.0)).where(
             BankTransfer.transfer_date < start_date
         )
     )
-    prior_transfer_fee = float(tr_fee_prior_res.scalar() or 0.0)
+    reimb_fee_prior_res = await db.execute(
+        select(func.coalesce(func.sum(Expense.reimbursed_admin_fee), 0.0)).where(
+            and_(
+                Expense.is_reimbursement == True,  # noqa: E712
+                Expense.reimbursed_at.is_not(None),
+                Expense.reimbursed_at < start_dt,
+                Expense.reimbursed_admin_fee > 0,
+            )
+        )
+    )
+    prior_transfer_fee = float(tr_fee_prior_res.scalar() or 0.0) + float(reimb_fee_prior_res.scalar() or 0.0)
 
-    return round(prior_revenue - prior_expense_total - prior_asset_expense - prior_transfer_fee, 2)
+    extras_profit_prior = (
+        c_prior["inventory_asset"]
+        + c_prior["purchase_return_cash_cum"]
+        + c_prior["other_income_cum"]
+        + c_prior["journal_rev_cum"]
+        - c_prior["prepaid_amortized_cum"]
+        - c_prior["unlinked_payroll_deduction_cum"]
+        - c_prior["loan_interest_fee_cum"]
+        - c_prior["other_expense_cum"]
+        - c_prior["cum_tax_expense"]
+        - c_prior["journal_hpp_cum"]
+        - c_prior["journal_opex_cum"]
+        - c_prior["journal_non_op_cum"]
+    )
+
+    return round(
+        prior_revenue - prior_expense_total - prior_asset_expense - prior_transfer_fee + extras_profit_prior,
+        2,
+    )
 
 
 async def _compute_theoretical_vs_actual_hpp(
@@ -530,13 +558,17 @@ async def get_accounting_report(
             "description": "Pembelian alat di bawah batas minimal kapitalisasi yang langsung dibebankan",
         })
 
-    # Biaya admin transfer antar rekening pada periode berjalan & periode pembanding
+    # Biaya admin transfer antar rekening & penggantian talangan pada periode berjalan & periode pembanding
     prev_start_date = date(prev_year, prev_month, 1)
     prev_end_date = (
         start_date
         if cur_month_end == cur_month
         else (date(prev_year + 1, 1, 1) if cur_month_end == 12 else date(prev_year, cur_month_end + 1, 1))
     )
+    cur_start_dt = datetime.combine(start_date, time.min)
+    cur_end_dt = datetime.combine(end_date, time.min)
+    prev_start_dt = datetime.combine(prev_start_date, time.min)
+    prev_end_dt = datetime.combine(prev_end_date, time.min)
 
     tr_fee_cur_res = await db.execute(
         select(
@@ -551,8 +583,31 @@ async def get_accounting_report(
         )
     )
     tr_fee_cur_row = tr_fee_cur_res.fetchone()
-    cur_transfer_fee_count = int(tr_fee_cur_row[0] or 0) if tr_fee_cur_row else 0
-    cur_transfer_fee = round(float(tr_fee_cur_row[1] or 0.0), 2) if tr_fee_cur_row else 0.0
+    reimb_fee_cur_res = await db.execute(
+        select(
+            func.count(Expense.id),
+            func.coalesce(func.sum(Expense.reimbursed_admin_fee), 0.0),
+        ).where(
+            and_(
+                Expense.is_reimbursement == True,  # noqa: E712
+                Expense.reimbursed_at.is_not(None),
+                Expense.reimbursed_at >= cur_start_dt,
+                Expense.reimbursed_at < cur_end_dt,
+                Expense.reimbursed_admin_fee > 0,
+            )
+        )
+    )
+    reimb_fee_cur_row = reimb_fee_cur_res.fetchone()
+
+    cur_transfer_fee_count = (
+        (int(tr_fee_cur_row[0] or 0) if tr_fee_cur_row else 0)
+        + (int(reimb_fee_cur_row[0] or 0) if reimb_fee_cur_row else 0)
+    )
+    cur_transfer_fee = round(
+        (float(tr_fee_cur_row[1] or 0.0) if tr_fee_cur_row else 0.0)
+        + (float(reimb_fee_cur_row[1] or 0.0) if reimb_fee_cur_row else 0.0),
+        2,
+    )
 
     tr_fee_prev_res = await db.execute(
         select(func.coalesce(func.sum(BankTransfer.admin_fee), 0.0)).where(
@@ -563,7 +618,21 @@ async def get_accounting_report(
             )
         )
     )
-    prev_transfer_fee = round(float(tr_fee_prev_res.scalar() or 0.0), 2)
+    reimb_fee_prev_res = await db.execute(
+        select(func.coalesce(func.sum(Expense.reimbursed_admin_fee), 0.0)).where(
+            and_(
+                Expense.is_reimbursement == True,  # noqa: E712
+                Expense.reimbursed_at.is_not(None),
+                Expense.reimbursed_at >= prev_start_dt,
+                Expense.reimbursed_at < prev_end_dt,
+                Expense.reimbursed_admin_fee > 0,
+            )
+        )
+    )
+    prev_transfer_fee = round(
+        float(tr_fee_prev_res.scalar() or 0.0) + float(reimb_fee_prev_res.scalar() or 0.0),
+        2,
+    )
 
     if cur_transfer_fee > 0 or prev_transfer_fee > 0:
         all_account_lines.append({
@@ -580,11 +649,141 @@ async def get_accounting_report(
             "description": "Biaya admin mutasi/transfer antar rekening bank",
         })
 
+    # Integrasi pos akuntansi lanjutan (Prepaid Amortisasi, Opname/Waste, Retur Beli, Non-Op, Bunga Pinjaman, Pajak, Jurnal)
+    ext = await compute_period_accounting_deltas(db, start_date, end_date)
+    ext_prev = await compute_period_accounting_deltas(db, prev_start_date, prev_end_date)
+
+    def _append_extra_line(
+        code: str,
+        name: str,
+        category: str,
+        group: str,
+        cur_val: float,
+        prev_val: float,
+        desc: str,
+    ) -> None:
+        if abs(cur_val) > 0.001 or abs(prev_val) > 0.001:
+            all_account_lines.append({
+                "account_code": code,
+                "account_name": name,
+                "category": category,
+                "account_group": group,
+                "report_type": "LABA_RUGI",
+                "total": round(cur_val, 2),
+                "prev_total": round(prev_val, 2),
+                "diff_nominal": round(cur_val - prev_val, 2),
+                "mom_change_pct": _calc_mom_pct(abs(cur_val), abs(prev_val)),
+                "transaction_count": 1 if abs(cur_val) > 0.001 else 0,
+                "description": desc,
+            })
+
+    _append_extra_line(
+        "5-1990",
+        "Retur Pembelian Supplier (Pengurang HPP)",
+        "Retur Pembelian",
+        "HPP",
+        -ext["purchase_return_period"],
+        -ext_prev["purchase_return_period"],
+        "Pengembalian dana retur bahan baku dari supplier",
+    )
+    _append_extra_line(
+        "5-1900",
+        "Beban Bahan Rusak / Kedaluwarsa (Waste)",
+        "Waste & Spoilage",
+        "HPP",
+        ext["waste_expense_recognized"],
+        ext_prev["waste_expense_recognized"],
+        "Nilai bahan baku rusak/kedaluwarsa yang mengurangi persediaan",
+    )
+    _append_extra_line(
+        "5-1950",
+        "Penyesuaian Persediaan Bahan (Stock Opname)",
+        "Penyesuaian Persediaan",
+        "HPP",
+        ext["inv_stock_adjustment"],
+        ext_prev["inv_stock_adjustment"],
+        "Selisih persediaan awal dikurangi persediaan akhir hasil Stock Opname",
+    )
+    _append_extra_line(
+        "5-9900",
+        "Penyesuaian HPP (Jurnal Penyesuaian)",
+        "Jurnal HPP",
+        "HPP",
+        ext["journal_hpp_period"],
+        ext_prev["journal_hpp_period"],
+        "Penyesuaian HPP dari Jurnal Penyesuaian manual",
+    )
+    _append_extra_line(
+        "6-2400",
+        "Amortisasi Beban Dibayar Dimuka (Prepaid)",
+        "Amortisasi Prepaid",
+        "OPEX",
+        ext["prepaid_amortization_period"],
+        ext_prev["prepaid_amortization_period"],
+        "Pembebanan porsi bulanan sewa/asuransi/kontrak dibayar dimuka",
+    )
+    _append_extra_line(
+        "6-2500",
+        "Potong Gaji Kasbon Karyawan (Tanpa Struk Gaji)",
+        "Potong Kasbon Gaji",
+        "OPEX",
+        ext["unlinked_payroll_deduction_period"],
+        ext_prev["unlinked_payroll_deduction_period"],
+        "Pelunasan kasbon lewat potongan gaji tanpa transaksi beban Gaji terpisah",
+    )
+    _append_extra_line(
+        "6-9900",
+        "Penyesuaian OPEX (Jurnal Penyesuaian)",
+        "Jurnal OPEX",
+        "OPEX",
+        ext["journal_opex_period"],
+        ext_prev["journal_opex_period"],
+        "Penyesuaian beban operasional dari Jurnal Penyesuaian manual",
+    )
+    _append_extra_line(
+        "6-1200",
+        "Beban Bunga & Admin Pinjaman",
+        "Bunga Pinjaman",
+        "NON_OP",
+        ext["loan_interest_fee_period"],
+        ext_prev["loan_interest_fee_period"],
+        "Porsi bunga dan biaya administrasi cicilan pinjaman/leasing",
+    )
+    _append_extra_line(
+        "6-1000",
+        "Beban Non-Operasional & Selisih Kas Kurang",
+        "Beban Non-Op",
+        "NON_OP",
+        ext["other_expense_period"],
+        ext_prev["other_expense_period"],
+        "Beban non-operasional, denda bank, dan selisih kas fisik kurang",
+    )
+    _append_extra_line(
+        "6-2000",
+        "Beban Pajak Usaha",
+        "Pajak Usaha",
+        "NON_OP",
+        ext["tax_expense_period"],
+        ext_prev["tax_expense_period"],
+        "Akumulasi beban PPh UMKM / pajak terutang atau setor pajak periode berjalan",
+    )
+    _append_extra_line(
+        "6-9950",
+        "Penyesuaian Non-Operasional (Jurnal)",
+        "Jurnal Non-Op",
+        "NON_OP",
+        ext["journal_non_op_period"],
+        ext_prev["journal_non_op_period"],
+        "Penyesuaian pos non-operasional dari Jurnal Penyesuaian manual",
+    )
+
     all_account_lines.sort(key=lambda x: (x["account_code"], x["category"]))
 
     # ─────────────────────────────────────────────────────────────
     # 1. LAPORAN LABA RUGI (PENDAPATAN USAHA & BEBAN USAHA)
     # ─────────────────────────────────────────────────────────────
+    rec_date_expr = func.coalesce(IncomingTransaction.delivery_date, IncomingTransaction.transaction_date)
+    active_rev_statuses = ["paid", "dp", "receivable"]
     rev_cur_res = await db.execute(
         select(
             func.count(IncomingTransaction.id),
@@ -594,9 +793,9 @@ async def get_accounting_report(
             func.coalesce(func.sum(IncomingTransaction.net_received), 0.0),
         ).where(
             and_(
-                IncomingTransaction.transaction_date >= start_date,
-                IncomingTransaction.transaction_date < end_date,
-                IncomingTransaction.status == "paid",
+                rec_date_expr >= start_date,
+                rec_date_expr < end_date,
+                IncomingTransaction.status.in_(active_rev_statuses),
             )
         )
     )
@@ -605,18 +804,9 @@ async def get_accounting_report(
     revenue_gross = float(rev_cur_row[1] or 0.0) if rev_cur_row else 0.0
     revenue_discount = float(rev_cur_row[2] or 0.0) if rev_cur_row else 0.0
     revenue_platform_fee = float(rev_cur_row[3] or 0.0) if rev_cur_row else 0.0
-    revenue_net = float(rev_cur_row[4] or 0.0) if rev_cur_row else 0.0
-
-    rev_prev_res = await db.execute(
-        select(func.coalesce(func.sum(IncomingTransaction.net_received), 0.0)).where(
-            and_(
-                IncomingTransaction.transaction_date >= prev_start_date,
-                IncomingTransaction.transaction_date < prev_end_date,
-                IncomingTransaction.status == "paid",
-            )
-        )
-    )
-    prev_revenue_net = float(rev_prev_res.scalar() or 0.0)
+    revenue_refunds = ext["refunds_in_period"]
+    revenue_net = round(ext["recognized_revenue_period"] + ext["journal_rev_period"], 2)
+    prev_revenue_net = round(ext_prev["recognized_revenue_period"] + ext_prev["journal_rev_period"], 2)
     mom_revenue_pct = _calc_mom_pct(revenue_net, prev_revenue_net)
 
     rev_channel_res = await db.execute(
@@ -629,9 +819,9 @@ async def get_accounting_report(
         )
         .where(
             and_(
-                IncomingTransaction.transaction_date >= start_date,
-                IncomingTransaction.transaction_date < end_date,
-                IncomingTransaction.status == "paid",
+                rec_date_expr >= start_date,
+                rec_date_expr < end_date,
+                IncomingTransaction.status.in_(active_rev_statuses),
             )
         )
         .group_by(IncomingTransaction.order_type)
@@ -665,13 +855,28 @@ async def get_accounting_report(
     prev_subtotal_opex = round(sum(item["prev_total"] for item in opex_items), 2)
     mom_opex_pct = _calc_mom_pct(subtotal_opex, prev_subtotal_opex)
 
+    non_op_items: list[dict[str, Any]] = [
+        item for item in all_account_lines
+        if item["account_group"] == "NON_OP"
+    ]
+    non_op_income = ext["other_income_period"]
+    prev_non_op_income = ext_prev["other_income_period"]
+    non_op_expense = round(sum(item["total"] for item in non_op_items), 2)
+    prev_non_op_expense = round(sum(item["prev_total"] for item in non_op_items), 2)
+
     total_beban = round(subtotal_hpp + subtotal_opex, 2)
     prev_total_beban = round(prev_subtotal_hpp + prev_subtotal_opex, 2)
     mom_beban_pct = _calc_mom_pct(total_beban, prev_total_beban)
 
     gross_profit = round(revenue_net - subtotal_hpp, 2)
-    net_profit = round(revenue_net - total_beban + round(cur_disposal_gain_loss, 2), 2)
-    prev_net_profit = round(prev_revenue_net - prev_total_beban + round(prev_disposal_gain_loss, 2), 2)
+    net_profit = round(
+        revenue_net - total_beban + round(cur_disposal_gain_loss, 2) + non_op_income - non_op_expense,
+        2,
+    )
+    prev_net_profit = round(
+        prev_revenue_net - prev_total_beban + round(prev_disposal_gain_loss, 2) + prev_non_op_income - prev_non_op_expense,
+        2,
+    )
 
     gross_margin_pct = round((gross_profit / revenue_net) * 100.0, 1) if revenue_net > 0 else None
     net_margin_pct = round((net_profit / revenue_net) * 100.0, 1) if revenue_net > 0 else None
@@ -692,6 +897,7 @@ async def get_accounting_report(
         "revenue_gross": revenue_gross,
         "revenue_discount": revenue_discount,
         "revenue_platform_fee": revenue_platform_fee,
+        "revenue_refunds": revenue_refunds,
         "revenue_net": revenue_net,
         "prev_revenue_net": prev_revenue_net,
         "mom_revenue_change_pct": mom_revenue_pct,
@@ -703,6 +909,9 @@ async def get_accounting_report(
         "disposal_gain_loss": round(cur_disposal_gain_loss, 2),
         "depreciation_expense": cur_dep_expense,
         "low_value_asset_expense": cur_low_value_expense,
+        "non_op_income": non_op_income,
+        "non_op_expense": non_op_expense,
+        "non_op_items": non_op_items,
         "revenue_by_channel": revenue_by_channel,
         "hpp_items": hpp_items,
         "subtotal_hpp": subtotal_hpp,
@@ -760,7 +969,15 @@ async def get_accounting_report(
                     return aid
         return default_acc_id
 
-    # A. Uang masuk lunas bulan ini & kumulatif s/d akhir periode (< end_date)
+    # A. Uang masuk lunas (non-termin DP/piutang) bulan ini & kumulatif s/d akhir periode (< end_date)
+    has_inc_payment_subq = exists(
+        select(IncomingPayment.id).where(
+            and_(
+                IncomingPayment.incoming_transaction_id == IncomingTransaction.id,
+                IncomingPayment.payment_type != "refund",
+            )
+        )
+    )
     inc_month_res = await db.execute(
         select(
             IncomingTransaction.bank_account_id,
@@ -772,6 +989,7 @@ async def get_accounting_report(
                 IncomingTransaction.transaction_date < end_date,
                 IncomingTransaction.status == "paid",
                 IncomingTransaction.bank_account_id.is_not(None),
+                ~has_inc_payment_subq,
             )
         )
         .group_by(IncomingTransaction.bank_account_id)
@@ -788,6 +1006,7 @@ async def get_accounting_report(
                 IncomingTransaction.transaction_date < end_date,
                 IncomingTransaction.status == "paid",
                 IncomingTransaction.bank_account_id.is_not(None),
+                ~has_inc_payment_subq,
             )
         )
         .group_by(IncomingTransaction.bank_account_id)
@@ -806,6 +1025,7 @@ async def get_accounting_report(
                 IncomingTransaction.transaction_date < end_date,
                 IncomingTransaction.status == "paid",
                 IncomingTransaction.bank_account_id.is_(None),
+                ~has_inc_payment_subq,
             )
         )
         .group_by(IncomingTransaction.payment_method, IncomingTransaction.order_type)
@@ -826,6 +1046,7 @@ async def get_accounting_report(
                 IncomingTransaction.transaction_date < end_date,
                 IncomingTransaction.status == "paid",
                 IncomingTransaction.bank_account_id.is_(None),
+                ~has_inc_payment_subq,
             )
         )
         .group_by(IncomingTransaction.payment_method, IncomingTransaction.order_type)
@@ -839,7 +1060,7 @@ async def get_accounting_report(
         select(ExpensePayment.id).where(ExpensePayment.expense_id == Expense.id)
     )
 
-    # B. Pengeluaran kas keluar bulan ini per rekening
+    # B. Pengeluaran kas keluar bulan ini per rekening (non-talangan langsung + payment + talangan fallback + admin fee)
     exp_direct_res = await db.execute(
         select(
             Expense.bank_account_id,
@@ -851,15 +1072,19 @@ async def get_accounting_report(
                 Expense.expense_date < end_date,
                 Expense.pay_status == "Lunas",
                 Expense.bank_account_id.is_not(None),
+                Expense.is_reimbursement == False,  # noqa: E712
                 ~has_payment_subq,
-                ~and_(Expense.is_reimbursement == True, Expense.reimbursed_at.is_(None)),  # noqa: E712
             )
         )
         .group_by(Expense.bank_account_id)
     )
     out_month_map: dict[int, float] = {int(r[0]): float(r[1] or 0.0) for r in exp_direct_res.fetchall()}
 
-    effective_ep_month_id = func.coalesce(ExpensePayment.bank_account_id, Expense.bank_account_id)
+    effective_ep_month_id = func.coalesce(
+        ExpensePayment.bank_account_id,
+        Expense.reimbursed_bank_account_id,
+        Expense.bank_account_id,
+    )
     ep_month_res = await db.execute(
         select(
             effective_ep_month_id,
@@ -880,7 +1105,7 @@ async def get_accounting_report(
 
     ep_month_unassigned_res = await db.execute(
         select(
-            func.coalesce(ExpensePayment.pay_method, Expense.pay_method),
+            func.coalesce(ExpensePayment.pay_method, Expense.reimbursed_method, Expense.pay_method),
             func.coalesce(func.sum(ExpensePayment.amount), 0.0),
         )
         .join(Expense, ExpensePayment.expense_id == Expense.id, isouter=True)
@@ -891,7 +1116,7 @@ async def get_accounting_report(
                 effective_ep_month_id.is_(None),
             )
         )
-        .group_by(func.coalesce(ExpensePayment.pay_method, Expense.pay_method))
+        .group_by(func.coalesce(ExpensePayment.pay_method, Expense.reimbursed_method, Expense.pay_method))
     )
     for m_name, amt in ep_month_unassigned_res.fetchall():
         matched_id = match_account_by_method(m_name)
@@ -909,8 +1134,8 @@ async def get_accounting_report(
                 Expense.expense_date < end_date,
                 Expense.pay_status == "Lunas",
                 Expense.bank_account_id.is_(None),
+                Expense.is_reimbursement == False,  # noqa: E712
                 ~has_payment_subq,
-                ~and_(Expense.is_reimbursement == True, Expense.reimbursed_at.is_(None)),  # noqa: E712
             )
         )
         .group_by(Expense.pay_method)
@@ -919,6 +1144,47 @@ async def get_accounting_report(
         matched_id = match_account_by_method(m_name)
         if matched_id is not None:
             out_month_map[matched_id] = out_month_map.get(matched_id, 0.0) + float(m_total or 0.0)
+
+    effective_reimb_acc_expr = func.coalesce(Expense.reimbursed_bank_account_id, Expense.bank_account_id)
+    reimb_legacy_month_res = await db.execute(
+        select(
+            effective_reimb_acc_expr,
+            func.coalesce(Expense.reimbursed_method, Expense.pay_method),
+            Expense.total_price,
+        ).where(
+            and_(
+                Expense.is_reimbursement == True,  # noqa: E712
+                Expense.reimbursed_at.is_not(None),
+                Expense.reimbursed_at >= cur_start_dt,
+                Expense.reimbursed_at < cur_end_dt,
+                ~has_payment_subq,
+            )
+        )
+    )
+    for aid, m_name, amt in reimb_legacy_month_res.fetchall():
+        resolved_id = int(aid) if aid is not None else match_account_by_method(m_name)
+        if resolved_id is not None:
+            out_month_map[resolved_id] = out_month_map.get(resolved_id, 0.0) + float(amt or 0.0)
+
+    reimb_fee_month_res = await db.execute(
+        select(
+            effective_reimb_acc_expr,
+            func.coalesce(Expense.reimbursed_method, Expense.pay_method),
+            Expense.reimbursed_admin_fee,
+        ).where(
+            and_(
+                Expense.is_reimbursement == True,  # noqa: E712
+                Expense.reimbursed_at.is_not(None),
+                Expense.reimbursed_at >= cur_start_dt,
+                Expense.reimbursed_at < cur_end_dt,
+                Expense.reimbursed_admin_fee > 0,
+            )
+        )
+    )
+    for aid, m_name, fee_amt in reimb_fee_month_res.fetchall():
+        resolved_id = int(aid) if aid is not None else match_account_by_method(m_name)
+        if resolved_id is not None:
+            out_month_map[resolved_id] = out_month_map.get(resolved_id, 0.0) + float(fee_amt or 0.0)
 
     # C. Transfer antar rekening kumulatif s/d akhir periode (< end_date)
     tr_in_cutoff_res = await db.execute(
@@ -946,8 +1212,8 @@ async def get_accounting_report(
                 Expense.expense_date < end_date,
                 Expense.bank_account_id.is_not(None),
                 Expense.pay_status == "Lunas",
+                Expense.is_reimbursement == False,  # noqa: E712
                 ~has_payment_subq,
-                ~and_(Expense.is_reimbursement == True, Expense.reimbursed_at.is_(None)),  # noqa: E712
             )
         )
         .group_by(Expense.bank_account_id)
@@ -964,8 +1230,8 @@ async def get_accounting_report(
                 Expense.expense_date < end_date,
                 Expense.bank_account_id.is_(None),
                 Expense.pay_status == "Lunas",
+                Expense.is_reimbursement == False,  # noqa: E712
                 ~has_payment_subq,
-                ~and_(Expense.is_reimbursement == True, Expense.reimbursed_at.is_(None)),  # noqa: E712
             )
         )
         .group_by(Expense.pay_method)
@@ -975,7 +1241,11 @@ async def get_accounting_report(
         if matched_id is not None:
             exp_cutoff_map[matched_id] = exp_cutoff_map.get(matched_id, 0.0) + float(amt or 0.0)
 
-    effective_ep_cutoff_id = func.coalesce(ExpensePayment.bank_account_id, Expense.bank_account_id)
+    effective_ep_cutoff_id = func.coalesce(
+        ExpensePayment.bank_account_id,
+        Expense.reimbursed_bank_account_id,
+        Expense.bank_account_id,
+    )
     ep_cutoff_res = await db.execute(
         select(
             effective_ep_cutoff_id,
@@ -995,7 +1265,7 @@ async def get_accounting_report(
 
     ep_cutoff_unassigned_res = await db.execute(
         select(
-            func.coalesce(ExpensePayment.pay_method, Expense.pay_method),
+            func.coalesce(ExpensePayment.pay_method, Expense.reimbursed_method, Expense.pay_method),
             func.coalesce(func.sum(ExpensePayment.amount), 0.0),
         )
         .join(Expense, ExpensePayment.expense_id == Expense.id, isouter=True)
@@ -1005,12 +1275,75 @@ async def get_accounting_report(
                 effective_ep_cutoff_id.is_(None),
             )
         )
-        .group_by(func.coalesce(ExpensePayment.pay_method, Expense.pay_method))
+        .group_by(func.coalesce(ExpensePayment.pay_method, Expense.reimbursed_method, Expense.pay_method))
     )
     for m_name, amt in ep_cutoff_unassigned_res.fetchall():
         matched_id = match_account_by_method(m_name)
         if matched_id is not None:
             exp_cutoff_map[matched_id] = exp_cutoff_map.get(matched_id, 0.0) + float(amt or 0.0)
+
+    reimb_legacy_cutoff_res = await db.execute(
+        select(
+            effective_reimb_acc_expr,
+            func.coalesce(Expense.reimbursed_method, Expense.pay_method),
+            Expense.total_price,
+        ).where(
+            and_(
+                Expense.is_reimbursement == True,  # noqa: E712
+                Expense.reimbursed_at.is_not(None),
+                Expense.reimbursed_at < cur_end_dt,
+                ~has_payment_subq,
+            )
+        )
+    )
+    for aid, m_name, amt in reimb_legacy_cutoff_res.fetchall():
+        resolved_id = int(aid) if aid is not None else match_account_by_method(m_name)
+        if resolved_id is not None:
+            exp_cutoff_map[resolved_id] = exp_cutoff_map.get(resolved_id, 0.0) + float(amt or 0.0)
+
+    reimb_fee_cutoff_res = await db.execute(
+        select(
+            effective_reimb_acc_expr,
+            func.coalesce(Expense.reimbursed_method, Expense.pay_method),
+            Expense.reimbursed_admin_fee,
+        ).where(
+            and_(
+                Expense.is_reimbursement == True,  # noqa: E712
+                Expense.reimbursed_at.is_not(None),
+                Expense.reimbursed_at < cur_end_dt,
+                Expense.reimbursed_admin_fee > 0,
+            )
+        )
+    )
+    for aid, m_name, fee_amt in reimb_fee_cutoff_res.fetchall():
+        resolved_id = int(aid) if aid is not None else match_account_by_method(m_name)
+        if resolved_id is not None:
+            exp_cutoff_map[resolved_id] = exp_cutoff_map.get(resolved_id, 0.0) + float(fee_amt or 0.0)
+
+    adv_cash_events_cutoff = await collect_advanced_cash_events(
+        db,
+        default_acc_id=default_acc_id,
+        match_account_fn=match_account_by_method,
+        cutoff_end_excl=end_date,
+    )
+    adv_cash_fallback_net = 0.0
+    for evt in adv_cash_events_cutoff:
+        evt_amt = float(evt.get("amount") or 0.0)
+        if evt_amt <= 0:
+            continue
+        adv_cash_fallback_net += evt_amt if evt["direction"] == "in" else -evt_amt
+        aid = evt.get("bank_account_id")
+        if aid is None:
+            continue
+        evt_d = evt.get("date")
+        if evt["direction"] == "in":
+            inc_cutoff_map[aid] = inc_cutoff_map.get(aid, 0.0) + evt_amt
+            if evt_d and start_date <= evt_d < end_date:
+                inc_month_map[aid] = inc_month_map.get(aid, 0.0) + evt_amt
+        else:
+            exp_cutoff_map[aid] = exp_cutoff_map.get(aid, 0.0) + evt_amt
+            if evt_d and start_date <= evt_d < end_date:
+                out_month_map[aid] = out_month_map.get(aid, 0.0) + evt_amt
 
     rekening_positions: list[dict[str, Any]] = []
     coa_balance_buckets: dict[str, dict[str, Any]] = {}
@@ -1071,6 +1404,7 @@ async def get_accounting_report(
                     and_(
                         IncomingTransaction.transaction_date < end_date,
                         IncomingTransaction.status == "paid",
+                        ~has_inc_payment_subq,
                     )
                 )
             )
@@ -1101,7 +1435,7 @@ async def get_accounting_report(
             + float(raw_ep_cut.scalar() or 0.0)
             + float(raw_fee_cut.scalar() or 0.0)
         )
-        fallback_cash_bal = round(total_inc_cut - total_out_cut, 2)
+        fallback_cash_bal = round(total_inc_cut + adv_cash_fallback_net - total_out_cut, 2)
         aset_lancar.append({
             "account_code": "1-1110",
             "account_name": "Kas & Bank Operasional (Kumulatif)",
@@ -1109,6 +1443,24 @@ async def get_accounting_report(
             "nominal": fallback_cash_bal,
             "description": f"Estimasi posisi kas/bank bersih s/d akhir {cur_month_name} {cur_year}",
         })
+
+    c_end = ext["c_end"]
+    for acc_code, acc_label, val, desc in (
+        ("1-1210", "Piutang Usaha (DP / Tempo Pelanggan)", c_end["accounts_receivable"], "Sisa tagihan penjualan pelanggan yang sudah diakui dan belum dilunasi"),
+        ("1-1250", "Piutang Karyawan (Kasbon)", c_end["employee_loan_receivable"], "Saldo kasbon karyawan yang masih aktif s/d akhir periode"),
+        ("1-1300", "Persediaan Bahan Baku (Stock Opname)", c_end["inventory_asset"], "Nilai fisik persediaan bahan baku akhir periode"),
+        ("1-1400", "Beban Dibayar Dimuka (Prepaid)", c_end["prepaid_asset"], "Sisa manfaat sewa/asuransi/kontrak dibayar dimuka yang belum diamortisasi"),
+        ("1-2300", "Uang Jaminan / Security Deposit", c_end["security_deposit_asset"], "Saldo deposit/jaminan sewa & supplier yang akan kembali"),
+        ("1-9900", "Penyesuaian Aset (Jurnal Penyesuaian)", c_end["journal_asset_non_bank"], "Koreksi aset non-kas dari Jurnal Penyesuaian"),
+    ):
+        if abs(val) > 0.001:
+            aset_lancar.append({
+                "account_code": acc_code,
+                "account_name": acc_label,
+                "group": "ASET_LANCAR",
+                "nominal": round(val, 2),
+                "description": desc,
+            })
 
     subtotal_aset_lancar = round(sum(i["nominal"] for i in aset_lancar), 2)
 
@@ -1260,7 +1612,6 @@ async def get_accounting_report(
     reimb_count = int(reimb_row[0] or 0) if reimb_row else 0
     subtotal_hutang_talangan = round(float(reimb_row[1] or 0.0), 2) if reimb_row else 0.0
 
-    subtotal_kewajiban = round(subtotal_hutang_usaha + subtotal_hutang_talangan, 2)
     kewajiban_lancar = [
         {
             "account_code": "2-1110",
@@ -1277,8 +1628,23 @@ async def get_accounting_report(
             "description": f"{reimb_count} transaksi talangan staf/owner yang belum diganti s/d {cur_month_name} {cur_year}",
         },
     ]
+    for acc_code, acc_label, val, desc in (
+        ("2-1300", "Uang Muka Pelanggan (Pre-Order Belum Diserahkan)", c_end["customer_dp_liability"], "DP pelanggan untuk pesanan dengan tanggal kirim setelah akhir periode"),
+        ("2-1400", "Hutang Pajak Usaha", c_end["tax_liability"], "Pajak terutang yang belum disetor s/d akhir periode"),
+        ("2-2100", "Hutang Pinjaman Usaha & Leasing", c_end["loan_liability"], "Sisa pokok fasilitas pinjaman bank/leasing s/d akhir periode"),
+        ("2-9900", "Penyesuaian Kewajiban (Jurnal Penyesuaian)", c_end["journal_liability"], "Koreksi kewajiban dari Jurnal Penyesuaian"),
+    ):
+        if abs(val) > 0.001:
+            kewajiban_lancar.append({
+                "account_code": acc_code,
+                "account_name": acc_label,
+                "group": "KEWAJIBAN",
+                "nominal": round(val, 2),
+                "description": desc,
+            })
+    subtotal_kewajiban = round(sum(i["nominal"] for i in kewajiban_lancar), 2)
 
-    # Ekuitas (Modal Awal Rekening + Laba Ditahan Periode Sebelumnya + Laba/Rugi Bersih Berjalan)
+    # Ekuitas (Modal Awal Rekening + Modal Disetor + Laba Ditahan + Laba/Rugi Bersih Berjalan - Prive)
     modal_awal_rekening = round(sum(float(acc.opening_balance or 0.0) for acc in bank_accounts), 2)
     retained_earnings_prior = await _compute_retained_earnings_before(
         db, start_date, all_fixed_assets, coa_map
@@ -1304,10 +1670,34 @@ async def get_accounting_report(
             "account_name": f"Laba / Rugi Bersih ({cur_month_name} {cur_year})",
             "group": "EKUITAS",
             "nominal": net_profit,
-            "description": "Pendapatan bersih dikurangi total beban usaha (HPP + OPEX) periode berjalan",
+            "description": "Pendapatan bersih dikurangi total beban usaha & pos non-operasional periode berjalan",
         },
     ]
-    subtotal_ekuitas = round(modal_awal_rekening + retained_earnings_prior + net_profit, 2)
+    if abs(c_end["modal_disetor"]) > 0.001:
+        ekuitas.append({
+            "account_code": "3-1200",
+            "account_name": "Modal Disetor Tambahan Pemilik",
+            "group": "EKUITAS",
+            "nominal": round(c_end["modal_disetor"], 2),
+            "description": "Akumulasi setoran modal pemilik ke rekening usaha s/d akhir periode",
+        })
+    if abs(c_end["prive_drawn"]) > 0.001:
+        ekuitas.append({
+            "account_code": "3-3000",
+            "account_name": "Prive / Penarikan Pemilik",
+            "group": "EKUITAS",
+            "nominal": round(-c_end["prive_drawn"], 2),
+            "description": "Akumulasi penarikan dana pribadi oleh pemilik (pengurang ekuitas)",
+        })
+    if abs(c_end["journal_equity"]) > 0.001:
+        ekuitas.append({
+            "account_code": "3-9900",
+            "account_name": "Penyesuaian Ekuitas (Jurnal Penyesuaian)",
+            "group": "EKUITAS",
+            "nominal": round(c_end["journal_equity"], 2),
+            "description": "Koreksi ekuitas dari Jurnal Penyesuaian manual",
+        })
+    subtotal_ekuitas = round(sum(i["nominal"] for i in ekuitas), 2)
 
     neraca = {
         "aset_lancar": aset_lancar,
@@ -1421,12 +1811,45 @@ async def get_accounting_report(
     if cur_transfer_fee > 0:
         _add_cash_out("OPEX", None, cur_transfer_fee, "Transfer")
 
+    # 4. Kas masuk operasi dari POS langsung (non-DP/receivable), termin IncomingPayment, Non-Op, & retur/deposit/pajak/prepaid/kasbon
+    direct_inc_cash_res = await db.execute(
+        select(func.coalesce(func.sum(IncomingTransaction.net_received), 0.0)).where(
+            and_(
+                IncomingTransaction.transaction_date >= start_date,
+                IncomingTransaction.transaction_date < end_date,
+                IncomingTransaction.status == "paid",
+                ~has_inc_payment_subq,
+            )
+        )
+    )
+    direct_inc_cash = float(direct_inc_cash_res.scalar() or 0.0)
+    total_kas_masuk_operasi = round(
+        direct_inc_cash
+        + ext["inc_cash_from_payments"]
+        + ext["other_income_period"]
+        + ext["purchase_return_period"]
+        + ext["kasbon_in"]
+        + ext["kasbon_payroll_offset"]
+        + ext["deposit_cash_in"],
+        2,
+    )
+
     cash_out_hpp = round(cash_out_hpp, 2)
     cash_out_opex = round(cash_out_opex, 2)
     cash_out_capex = round(cash_out_capex, 2)
     cash_out_kliring = round(cash_out_kliring, 2)
+    cash_out_other_op = round(
+        ext["refunds_in_period"]
+        + ext["loan_interest_fee_period"]
+        + ext["other_expense_period"]
+        + ext["tax_cash_out"]
+        + ext["prepaid_cash_out"]
+        + ext["kasbon_out"],
+        2,
+    )
+    cash_out_deposit = round(ext["deposit_cash_out"], 2)
 
-    cash_total_operasi = round(cash_out_hpp + cash_out_opex, 2)
+    cash_total_operasi = round(cash_out_hpp + cash_out_opex + cash_out_other_op, 2)
     arus_operasi = [
         {
             "activity": "Pengeluaran Kas untuk Pembelian Bahan Baku & HPP",
@@ -1441,6 +1864,20 @@ async def get_accounting_report(
             "percentage": round((cash_out_opex / cash_total_operasi) * 100.0, 1) if cash_total_operasi > 0 else 0.0,
         },
     ]
+    for label_act, acc_nm, val_op in (
+        ("Pembayaran Sewa/Asuransi Dibayar Dimuka (Prepaid)", "Beban Dibayar Dimuka", ext["prepaid_cash_out"]),
+        ("Pencairan Kasbon Karyawan", "Piutang Karyawan (Kasbon)", ext["kasbon_out"]),
+        ("Pembayaran Bunga & Admin Pinjaman", "Beban Bunga Pinjaman", ext["loan_interest_fee_period"]),
+        ("Setoran Pajak Usaha", "Pembayaran Pajak", ext["tax_cash_out"]),
+        ("Refund Pelanggan & Beban Non-Operasional / Selisih Kas", "Refund & Non-Op Kas", round(ext["refunds_in_period"] + ext["other_expense_period"], 2)),
+    ):
+        if val_op > 0:
+            arus_operasi.append({
+                "activity": label_act,
+                "account_name": acc_nm,
+                "nominal": round(val_op, 2),
+                "percentage": round((val_op / cash_total_operasi) * 100.0, 1) if cash_total_operasi > 0 else 0.0,
+            })
     subtotal_arus_operasi = cash_total_operasi
 
     arus_investasi = [
@@ -1448,10 +1885,17 @@ async def get_accounting_report(
             "activity": "Pengeluaran Kas untuk Pembelian Aset Tetap & Peralatan (Capex Bulan Ini)",
             "account_name": "Belanja Modal (Capex)",
             "nominal": cash_out_capex,
-            "percentage": 100.0 if cash_out_capex > 0 else 0.0,
+            "percentage": 100.0 if (cash_out_capex + cash_out_deposit) > 0 else 0.0,
         }
     ]
-    subtotal_arus_investasi = cash_out_capex
+    if cash_out_deposit > 0:
+        arus_investasi.append({
+            "activity": "Penyerahan Uang Jaminan / Security Deposit",
+            "account_name": "Uang Jaminan (Deposit)",
+            "nominal": cash_out_deposit,
+            "percentage": round((cash_out_deposit / (cash_out_capex + cash_out_deposit)) * 100.0, 1),
+        })
+    subtotal_arus_investasi = round(cash_out_capex + cash_out_deposit, 2)
 
     arus_kliring = [
         {
@@ -1462,6 +1906,43 @@ async def get_accounting_report(
         }
     ]
     subtotal_arus_kliring = cash_out_kliring
+
+    arus_pendanaan: list[dict[str, Any]] = []
+    if ext["modal_in_period"] > 0:
+        arus_pendanaan.append({
+            "activity": "Setor Modal Tambahan dari Pemilik",
+            "account_name": "Modal Disetor (3-1200)",
+            "nominal": ext["modal_in_period"],
+            "direction": "in",
+        })
+    if ext["loan_in_period"] > 0:
+        arus_pendanaan.append({
+            "activity": "Pencairan Pinjaman Usaha / Kredit Leasing",
+            "account_name": "Hutang Pinjaman (2-2100)",
+            "nominal": ext["loan_in_period"],
+            "direction": "in",
+        })
+    if ext["prive_out_period"] > 0:
+        arus_pendanaan.append({
+            "activity": "Prive / Penarikan Dana Pemilik",
+            "account_name": "Prive Pemilik (3-3000)",
+            "nominal": -ext["prive_out_period"],
+            "direction": "out",
+        })
+    if ext["loan_principal_out_period"] > 0:
+        arus_pendanaan.append({
+            "activity": "Pembayaran Pokok Cicilan Pinjaman",
+            "account_name": "Cicilan Pokok Pinjaman (2-2100)",
+            "nominal": -ext["loan_principal_out_period"],
+            "direction": "out",
+        })
+    subtotal_arus_pendanaan = round(
+        ext["modal_in_period"]
+        + ext["loan_in_period"]
+        - ext["prive_out_period"]
+        - ext["loan_principal_out_period"],
+        2,
+    )
 
     total_kas_keluar_riil = round(
         subtotal_arus_operasi + subtotal_arus_investasi + subtotal_arus_kliring, 2
@@ -1478,14 +1959,16 @@ async def get_accounting_report(
     metode_distribution.sort(key=lambda x: -x["nominal"])
 
     arus_kas = {
-        "total_kas_masuk": revenue_net,
-        "net_cash_flow": round(revenue_net - total_kas_keluar_riil, 2),
+        "total_kas_masuk": total_kas_masuk_operasi,
+        "net_cash_flow": round((total_kas_masuk_operasi - total_kas_keluar_riil) + subtotal_arus_pendanaan, 2),
         "aktivitas_operasi": arus_operasi,
         "subtotal_operasi": subtotal_arus_operasi,
         "aktivitas_investasi": arus_investasi,
         "subtotal_investasi": subtotal_arus_investasi,
         "aktivitas_kliring": arus_kliring,
         "subtotal_kliring": subtotal_arus_kliring,
+        "aktivitas_pendanaan": arus_pendanaan,
+        "subtotal_pendanaan": subtotal_arus_pendanaan,
         "total_kas_keluar_riil": total_kas_keluar_riil,
         "metode_bayar_distribution": metode_distribution,
     }

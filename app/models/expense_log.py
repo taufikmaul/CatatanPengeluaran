@@ -13,6 +13,10 @@ class ExpenseLog(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     expense_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    entity_type: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="expense", server_default=text("'expense'"), index=True
+    )
+    entity_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     action: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     actor: Mapped[str] = mapped_column(
         String(100), nullable=False, default="system", server_default=text("'system'")

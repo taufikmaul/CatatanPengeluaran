@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from app.models.master_item import MasterItem
     from app.models.supplier import Supplier
     from app.models.expense_payment import ExpensePayment
+    from app.models.bank_account import BankAccount
 
 
 class Expense(Base):
@@ -53,8 +54,24 @@ class Expense(Base):
     is_reimbursement: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), index=True)
     invoice_number: Mapped[str] = mapped_column(String(100), default="-", server_default="-", nullable=True)
     invoice_group_id: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None, index=True)
-    # Waktu talangan diganti oleh admin/owner (NULL = belum diganti)
+    # Waktu & detail transfer penggantian talangan (NULL = belum diganti)
     reimbursed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
+    reimbursed_bank_account_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("bank_accounts.id", name="fk_expenses_reimbursed_bank_account_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    reimbursed_by: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
+    reimbursed_method: Mapped[str | None] = mapped_column(String(50), nullable=True, default=None)
+    reimbursed_ref: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
+    reimbursed_to_account: Mapped[str | None] = mapped_column(String(160), nullable=True, default=None)
+    reimbursed_proof_url: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    reimbursed_proof_name: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    reimbursed_notes: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    reimbursed_admin_fee: Mapped[Decimal] = mapped_column(
+        Numeric(15, 2), default=Decimal("0"), server_default=text("0"), nullable=False
+    )
     
     # Relasi user
     user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), nullable=True, index=True)
@@ -97,6 +114,9 @@ class Expense(Base):
     )
     reconciled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     reconciled_ref: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
+    reimbursed_bank_account: Mapped["BankAccount | None"] = relationship(
+        "BankAccount", foreign_keys=[reimbursed_bank_account_id], lazy="selectin"
+    )
     
     # Untuk Google Sheets sync
     sheets_synced: Mapped[bool] = mapped_column(Boolean, default=False)

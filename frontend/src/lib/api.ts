@@ -178,13 +178,26 @@ export async function getExpenseLogs(expenseId: number): Promise<ExpenseLog[]> {
   return res.data;
 }
 
-export async function getRecentExpenseLogs(limit: number = 50): Promise<ExpenseLog[]> {
-  const res = await api.get(`/expenses/logs/recent?limit=${limit}`);
+export async function getRecentExpenseLogs(
+  limit: number = 50,
+  params?: { entity_type?: string; action?: string; search?: string }
+): Promise<ExpenseLog[]> {
+  const q = new URLSearchParams();
+  q.set("limit", String(limit));
+  if (params?.entity_type && params.entity_type !== "ALL") q.set("entity_type", params.entity_type);
+  if (params?.action && params.action !== "ALL") q.set("action", params.action);
+  if (params?.search?.trim()) q.set("search", params.search.trim());
+  const res = await api.get(`/expenses/logs/recent?${q.toString()}`);
   return res.data;
 }
 
-export async function exportExpenseLogsCsv(action?: string, search?: string): Promise<void> {
+export async function exportExpenseLogsCsv(
+  action?: string,
+  search?: string,
+  entityType?: string
+): Promise<void> {
   const params = new URLSearchParams();
+  if (entityType && entityType !== "ALL") params.append("entity_type", entityType);
   if (action && action !== "ALL") params.append("action", action);
   if (search?.trim()) params.append("search", search.trim());
   params.append("limit", "2000");
@@ -584,12 +597,31 @@ export async function getReimbursementSummary(params?: {
   return res.data;
 }
 
-export async function settleReimbursements(payload: {
-  expense_ids: number[];
-  action: "mark_reimbursed" | "unmark";
-  bank_account_id?: number | null;
-}): Promise<{ ok: boolean; action: string; updated_count: number; updated_ids: number[] }> {
+export async function uploadTransferProof(
+  file: File
+): Promise<import("@/types").TransferProofInfo> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const res = await api.post("/transfer-proofs", formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return res.data.proof;
+}
+
+export async function settleReimbursements(
+  payload: import("@/types").ReimbursementSettlePayload
+): Promise<{ ok: boolean; action: string; updated_count: number; updated_ids: number[] }> {
   const res = await api.post("/expenses/reimbursements/settle", payload);
+  return res.data;
+}
+
+export async function updateReimbursementDetails(
+  payload: Omit<import("@/types").ReimbursementSettlePayload, "action">
+): Promise<{ ok: boolean; action: string; updated_count: number; updated_ids: number[] }> {
+  const res = await api.put("/expenses/reimbursements/details", {
+    ...payload,
+    action: "update_details",
+  });
   return res.data;
 }
 
@@ -1091,17 +1123,56 @@ export async function getBankTransfers(params?: {
 }
 
 export async function createBankTransfer(data: {
-  transfer_date: string;
+  transfer_date?: string;
+  transferred_at?: string;
   from_account_id: number;
   to_account_id: number;
   amount: number;
   admin_fee?: number;
   transfer_type: "setor_tunai" | "pencairan_platform" | "antar_rekening";
   reference_no?: string;
+  transferred_by?: string;
+  proof_url?: string;
+  proof_name?: string;
   notes?: string;
 }): Promise<import("@/types").BankTransfer> {
   const res = await api.post("/bank-transfers", data);
   return res.data.transfer;
+}
+
+export async function updateBankTransfer(
+  id: number,
+  data: {
+    transfer_date?: string;
+    transferred_at?: string;
+    from_account_id?: number;
+    to_account_id?: number;
+    amount?: number;
+    admin_fee?: number;
+    transfer_type?: "setor_tunai" | "pencairan_platform" | "antar_rekening";
+    reference_no?: string;
+    transferred_by?: string;
+    proof_url?: string;
+    proof_name?: string;
+    notes?: string;
+  }
+): Promise<import("@/types").BankTransfer> {
+  const res = await api.put(`/bank-transfers/${id}`, data);
+  return res.data.transfer;
+}
+
+export async function getBankTransferLogs(params?: {
+  limit?: number;
+}): Promise<import("@/types").ExpenseLog[]> {
+  const res = await api.get("/bank-transfers/logs", { params });
+  return res.data;
+}
+
+export async function getSingleBankTransferLogs(
+  transferId: number
+): Promise<import("@/types").ExpenseLog[]> {
+  const res = await api.get(`/bank-transfers/${transferId}/logs`);
+  return res.data;
 }
 
 export async function deleteBankTransfer(id: number): Promise<void> {
@@ -1807,6 +1878,201 @@ export async function exportHppCsv(params?: GeneralReportQueryParams): Promise<v
     `/reports/general/hpp/export${qs ? `?${qs}` : ""}`,
     buildGeneralCsvFilename("laporan_hpp", params)
   );
+}
+
+// ─────────────────────────────────────────────────────────────
+// Transaksi Akuntansi Lanjutan & Governance APIs (Step 8)
+// ─────────────────────────────────────────────────────────────
+
+export async function getAccountingPeriodLocks(): Promise<import("@/types").AccountingPeriodLock[]> {
+  const res = await api.get("/accounting/period-locks");
+  return res.data.locks || [];
+}
+
+export async function checkAccountingPeriodLock(params: {
+  year?: number;
+  month?: number;
+  target_date?: string;
+}): Promise<{ ok: boolean; period_year: number; period_month: number; is_locked: boolean }> {
+  const q = new URLSearchParams();
+  if (params.year !== undefined) q.set("year", String(params.year));
+  if (params.month !== undefined) q.set("month", String(params.month));
+  if (params.target_date) q.set("target_date", params.target_date);
+  const res = await api.get(`/accounting/period-locks/check?${q.toString()}`);
+  return res.data;
+}
+
+export async function lockAccountingPeriod(payload: {
+  period_year: number;
+  period_month: number;
+  notes?: string;
+}): Promise<import("@/types").AccountingPeriodLock> {
+  const res = await api.post("/accounting/period-locks/lock", payload);
+  return res.data.lock;
+}
+
+export async function unlockAccountingPeriod(payload: {
+  period_year: number;
+  period_month: number;
+  notes?: string;
+}): Promise<import("@/types").AccountingPeriodLock> {
+  const res = await api.post("/accounting/period-locks/unlock", payload);
+  return res.data.lock;
+}
+
+export async function getAccountingEntries(params?: {
+  entry_type?: string;
+  start_date?: string;
+  end_date?: string;
+  bank_account_id?: number;
+}): Promise<import("@/types").AccountingEntry[]> {
+  const q = new URLSearchParams();
+  if (params?.entry_type && params.entry_type !== "ALL") q.set("entry_type", params.entry_type);
+  if (params?.start_date) q.set("start_date", params.start_date);
+  if (params?.end_date) q.set("end_date", params.end_date);
+  if (params?.bank_account_id !== undefined) q.set("bank_account_id", String(params.bank_account_id));
+  const res = await api.get(`/accounting-entries${q.toString() ? `?${q.toString()}` : ""}`);
+  return res.data.entries || [];
+}
+
+export async function createAccountingEntry(payload: Record<string, any>): Promise<import("@/types").AccountingEntry> {
+  const res = await api.post("/accounting-entries", payload);
+  return res.data.entry;
+}
+
+export async function updateAccountingEntry(id: number, payload: Record<string, any>): Promise<import("@/types").AccountingEntry> {
+  const res = await api.put(`/accounting-entries/${id}`, payload);
+  return res.data.entry;
+}
+
+export async function deleteAccountingEntry(id: number): Promise<void> {
+  await api.delete(`/accounting-entries/${id}`);
+}
+
+export async function getLoans(statusFilter?: string): Promise<import("@/types").LoanFacility[]> {
+  const qs = statusFilter && statusFilter !== "all" ? `?status=${encodeURIComponent(statusFilter)}` : "";
+  const res = await api.get(`/loans${qs}`);
+  return res.data.loans || [];
+}
+
+export async function createLoan(payload: Record<string, any>): Promise<import("@/types").LoanFacility> {
+  const res = await api.post("/loans", payload);
+  return res.data.loan;
+}
+
+export async function addLoanInstallment(loanId: number, payload: Record<string, any>): Promise<import("@/types").LoanFacility> {
+  const res = await api.post(`/loans/${loanId}/installments`, payload);
+  return res.data.loan;
+}
+
+export async function deleteLoanInstallment(loanId: number, installmentId: number): Promise<import("@/types").LoanFacility> {
+  const res = await api.delete(`/loans/${loanId}/installments/${installmentId}`);
+  return res.data.loan;
+}
+
+export async function deleteLoan(loanId: number): Promise<void> {
+  await api.delete(`/loans/${loanId}`);
+}
+
+export async function getEmployeeLoans(params?: {
+  status?: string;
+  employee_name?: string;
+}): Promise<import("@/types").EmployeeLoan[]> {
+  const q = new URLSearchParams();
+  if (params?.status && params.status !== "all") q.set("status", params.status);
+  if (params?.employee_name) q.set("employee_name", params.employee_name);
+  const res = await api.get(`/employee-loans${q.toString() ? `?${q.toString()}` : ""}`);
+  return res.data.loans || [];
+}
+
+export async function createEmployeeLoan(payload: Record<string, any>): Promise<import("@/types").EmployeeLoan> {
+  const res = await api.post("/employee-loans", payload);
+  return res.data.loan;
+}
+
+export async function addEmployeeLoanPayment(loanId: number, payload: Record<string, any>): Promise<import("@/types").EmployeeLoan> {
+  const res = await api.post(`/employee-loans/${loanId}/payments`, payload);
+  return res.data.loan;
+}
+
+export async function deleteEmployeeLoanPayment(loanId: number, paymentId: number): Promise<import("@/types").EmployeeLoan> {
+  const res = await api.delete(`/employee-loans/${loanId}/payments/${paymentId}`);
+  return res.data.loan;
+}
+
+export async function deleteEmployeeLoan(loanId: number): Promise<void> {
+  await api.delete(`/employee-loans/${loanId}`);
+}
+
+export async function getIncomingReceivablesAging(): Promise<import("@/types").IncomingReceivablesAgingResponse> {
+  const res = await api.get("/incoming-transactions/receivables/aging");
+  return res.data;
+}
+
+export async function addIncomingPayment(txId: number, payload: Record<string, any>): Promise<import("@/types").IncomingTransaction> {
+  const res = await api.post(`/incoming-transactions/${txId}/payments`, payload);
+  return res.data.transaction;
+}
+
+export async function deleteIncomingPayment(txId: number, paymentId: number): Promise<import("@/types").IncomingTransaction> {
+  const res = await api.delete(`/incoming-transactions/${txId}/payments/${paymentId}`);
+  return res.data.transaction;
+}
+
+export async function getPrepaidExpenses(statusFilter?: string): Promise<import("@/types").PrepaidExpense[]> {
+  const qs = statusFilter && statusFilter !== "all" ? `?status=${encodeURIComponent(statusFilter)}` : "";
+  const res = await api.get(`/prepaid-expenses${qs}`);
+  return res.data.prepaid_expenses || [];
+}
+
+export async function createPrepaidExpense(payload: Record<string, any>): Promise<import("@/types").PrepaidExpense> {
+  const res = await api.post("/prepaid-expenses", payload);
+  return res.data.prepaid;
+}
+
+export async function generatePrepaidAmortization(year: number, month: number): Promise<{ generated_count: number }> {
+  const res = await api.post(`/prepaid-expenses/amortize?year=${year}&month=${month}`);
+  return res.data;
+}
+
+export async function deletePrepaidExpense(id: number): Promise<void> {
+  await api.delete(`/prepaid-expenses/${id}`);
+}
+
+export async function getInventoryAdjustments(params?: {
+  adjustment_type?: string;
+  start_date?: string;
+  end_date?: string;
+}): Promise<import("@/types").InventoryOpname[]> {
+  const q = new URLSearchParams();
+  if (params?.adjustment_type && params.adjustment_type !== "all") q.set("adjustment_type", params.adjustment_type);
+  if (params?.start_date) q.set("start_date", params.start_date);
+  if (params?.end_date) q.set("end_date", params.end_date);
+  const res = await api.get(`/inventory-adjustments${q.toString() ? `?${q.toString()}` : ""}`);
+  return res.data.adjustments || [];
+}
+
+export async function createInventoryAdjustment(payload: Record<string, any>): Promise<import("@/types").InventoryOpname> {
+  const res = await api.post("/inventory-adjustments", payload);
+  return res.data.adjustment;
+}
+
+export async function deleteInventoryAdjustment(id: number): Promise<void> {
+  await api.delete(`/inventory-adjustments/${id}`);
+}
+
+export async function getJournalAdjustments(): Promise<import("@/types").JournalAdjustment[]> {
+  const res = await api.get("/journal-adjustments");
+  return res.data.journals || [];
+}
+
+export async function createJournalAdjustment(payload: Record<string, any>): Promise<import("@/types").JournalAdjustment> {
+  const res = await api.post("/journal-adjustments", payload);
+  return res.data.journal;
+}
+
+export async function deleteJournalAdjustment(id: number): Promise<void> {
+  await api.delete(`/journal-adjustments/${id}`);
 }
 
 

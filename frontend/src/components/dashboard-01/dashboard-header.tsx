@@ -40,7 +40,7 @@ import { formatRupiah } from "@/lib/formatters";
 import { BackgroundQueuePopover } from "@/components/common/BackgroundQueuePopover";
 
 export interface DashboardHeaderProps {
-  activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "config" | "ai-chat";
+  activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "config" | "ai-chat";
   month: number;
   monthEnd?: number;
   year: number;
@@ -137,6 +137,8 @@ export function DashboardHeader({
     "supplier-detail": "Detail Toko & Histori Belanja",
     inventaris: "Inventaris Aset Tetap & Penyusutan",
     "tukar-cash-ongkir": "Tukar Cash & Ongkir Kurir",
+    "bank-transfers": "Pemindahan Dana Antar Rekening",
+    "transaksi-lanjutan": "Modal, Pinjaman, Kasbon & Non-Rutin",
     talangan: "Daftar Talangan (Reimbursement)",
     unpaid: "Daftar Tagihan Belum Lunas (Tempo)",
     requests: "Pengajuan Belanja",
@@ -153,6 +155,8 @@ export function DashboardHeader({
     unpaid: { hub: "Kas & Pengeluaran", sub: "Tagihan Belum Lunas" },
     talangan: { hub: "Kas & Pengeluaran", sub: "Talangan Staff" },
     "tukar-cash-ongkir": { hub: "Kas & Pengeluaran", sub: "Kurir & Kasir" },
+    "bank-transfers": { hub: "Kas & Pengeluaran", sub: "Pemindahan Dana" },
+    "transaksi-lanjutan": { hub: "Kas & Pengeluaran", sub: "Modal, Pinjaman & Kasbon" },
     incoming: { hub: "Kas & Pengeluaran", sub: "Uang Masuk POS" },
     requests: { hub: "Alur Pengadaan", sub: "Pengajuan Belanja" },
     approval: { hub: "Alur Pengadaan", sub: "Approval Owner" },

@@ -15,9 +15,11 @@ from sqlalchemy import select, func, and_, or_
 from sqlalchemy.orm import selectinload
 from app.models.expense import Expense
 from app.models.expense_payment import ExpensePayment
+from app.models.bank_account import BankAccount
 from app.models.user import User
 from app.models.expense_log import ExpenseLog
 from app.utils.formatters import parse_due_date
+from app.utils.transfer_helpers import parse_transfer_datetime, validate_safe_proof_url
 
 
 def is_paid_status(status: str | None) -> bool:
@@ -95,15 +97,22 @@ async def record_expense_log(
     action: str,
     actor: str = "system",
     details: dict | str | None = None,
+    *,
+    entity_type: str = "expense",
+    entity_id: int | None = None,
 ) -> ExpenseLog:
     """
-    Catat log aksi / riwayat perubahan pada data belanja.
-    Action: CREATE, UPDATE, DELETE, STATUS_CHANGE
+    Catat log aksi / riwayat perubahan pada data belanja atau pemindahan rekening.
+    Action: CREATE, UPDATE, DELETE, STATUS_CHANGE, TRANSFER_CREATE, TRANSFER_UPDATE, TRANSFER_DELETE
     Actor: telegram:<id>, dashboard:admin, dashboard:admin_input, import:csv, sync:sheets, system
     """
     details_str = json.dumps(details, default=str) if isinstance(details, dict) else (details or "")
+    resolved_entity_type = (entity_type or "expense").strip() or "expense"
+    resolved_entity_id = entity_id if entity_id is not None else expense_id
     log_entry = ExpenseLog(
         expense_id=expense_id,
+        entity_type=resolved_entity_type,
+        entity_id=resolved_entity_id,
         action=action.upper(),
         actor=actor,
         details=details_str,
@@ -171,6 +180,9 @@ async def save_expenses(
             expense_date = date.fromisoformat(str(raw_date)[:10])
         except (ValueError, TypeError):
             expense_date = today
+
+        from app.services.accounting_lock_service import ensure_period_open
+        await ensure_period_open(db, expense_date)
 
         is_reimb = bool(item.get("is_reimbursement", False))
         ket = str(item.get("keterangan", ""))
@@ -1889,6 +1901,8 @@ def _build_expense_filter_query(
                 Expense.supplier.ilike(search_term),
                 Expense.notes.ilike(search_term),
                 Expense.invoice_number.ilike(search_term),
+                Expense.reimbursed_by.ilike(search_term),
+                Expense.reimbursed_ref.ilike(search_term),
                 User.name.ilike(search_term),
             )
         )
@@ -2325,12 +2339,28 @@ async def update_expense(
     if not expense:
         return None
 
+    from app.services.accounting_lock_service import ensure_period_open
+    await ensure_period_open(db, expense.expense_date)
+
     # Catat status, pembayaran, dan master_item_id awal sebelum updates diaplikasikan
     old_pay_status = expense.pay_status
     old_paid_amount = Decimal(str(expense.paid_amount or 0))
     old_master_item_id = expense.master_item_id
     was_lunas = is_paid_status(old_pay_status)
     was_dp = is_dp_status(old_pay_status)
+
+    reimb_touch_keys = {
+        "reimbursed_at",
+        "reimbursed_bank_account_id",
+        "reimbursed_by",
+        "reimbursed_method",
+        "reimbursed_ref",
+        "reimbursed_to_account",
+        "reimbursed_proof_url",
+        "reimbursed_proof_name",
+        "reimbursed_notes",
+        "reimbursed_admin_fee",
+    }
 
     changes = {}
     for field, val in updates.items():
@@ -2339,21 +2369,44 @@ async def update_expense(
             # Khusus konversi jika perlu
             if field in ("qty", "unit_price", "shipping_fee", "tax", "other_fee", "discount", "total_price", "paid_amount", "dp_percent", "retail_qty", "base_qty", "base_unit_price") and val is not None:
                 val = Decimal(str(val))
+            elif field == "reimbursed_admin_fee":
+                val = Decimal(str(round(max(0.0, float(val or 0.0)), 2)))
             elif field == "expense_date" and isinstance(val, str):
                 try:
                     val = date.fromisoformat(val[:10])
                 except (ValueError, TypeError):
                     continue
+            if field == "expense_date" and val is not None:
+                await ensure_period_open(db, val)
             elif field == "due_date" and val is not None:
                 parsed_d = parse_due_date(str(val))
                 if parsed_d:
                     val = parsed_d.isoformat()
+            elif field == "reimbursed_at":
+                val = parse_transfer_datetime(val) if val not in (None, "") else None
+            elif field == "reimbursed_proof_url":
+                val = validate_safe_proof_url(val)
+            elif field == "reimbursed_bank_account_id" and val is not None:
+                from fastapi import HTTPException, status as http_status
+                val = int(val)
+                acc_obj = await db.get(BankAccount, val)
+                if not acc_obj:
+                    raise HTTPException(
+                        status_code=http_status.HTTP_404_NOT_FOUND,
+                        detail=f"Rekening sumber penggantian #{val} tidak ditemukan.",
+                    )
+            elif field in ("reimbursed_by", "reimbursed_method", "reimbursed_ref", "reimbursed_to_account", "reimbursed_proof_name", "reimbursed_notes"):
+                val = val.strip() if isinstance(val, str) and val.strip() else None
 
             # Deteksi perubahan nilai
-            if str(old_val) != str(val):
+            if isinstance(old_val, Decimal) and isinstance(val, Decimal):
+                is_diff = old_val != val
+            else:
+                is_diff = str(old_val) != str(val)
+            if is_diff:
                 changes[field] = {
-                    "old": float(old_val) if isinstance(old_val, Decimal) else str(old_val),
-                    "new": float(val) if isinstance(val, Decimal) else str(val),
+                    "old": float(old_val) if isinstance(old_val, Decimal) else (str(old_val) if old_val is not None else None),
+                    "new": float(val) if isinstance(val, Decimal) else (str(val) if val is not None else None),
                 }
             setattr(expense, field, val)
 
@@ -2389,10 +2442,10 @@ async def update_expense(
         sum_non_settlement = sum(
             Decimal(str(p.amount or 0))
             for p in existing_payments
-            if p.payment_type != "settlement"
+            if p.payment_type not in ("settlement", "reimbursement")
         )
-        # Jika transaksi sebelumnya berstatus DP atau ada paid_amount awal tetapi belum tercatat di ExpensePayment (data legacy)
-        if (was_dp or old_paid_amount > 0) and not any(p.payment_type == "dp" for p in existing_payments):
+        # Jika transaksi sebelumnya berstatus DP atau ada paid_amount awal (belum Lunas) tanpa baris ExpensePayment (data legacy)
+        if (was_dp or (not was_lunas and old_paid_amount > 0)) and not any(p.payment_type == "dp" for p in existing_payments):
             dp_base_amt = old_paid_amount if old_paid_amount > 0 else Decimal(
                 str(round(float(total_dec) * (float(expense.dp_percent or 0) / 100.0), 2))
             )
@@ -2418,7 +2471,8 @@ async def update_expense(
                 sum_non_settlement += dp_base_amt
 
         remaining_dec = total_dec - sum_non_settlement
-        if remaining_dec > 0 and (was_dp or old_paid_amount > 0 or len(existing_payments) > 0 or not was_lunas):
+        non_reimb_payments = [p for p in existing_payments if p.payment_type != "reimbursement"]
+        if remaining_dec > 0 and (was_dp or (not was_lunas and old_paid_amount > 0) or len(non_reimb_payments) > 0 or not was_lunas):
             existing_settlement = next((p for p in existing_payments if p.payment_type == "settlement"), None)
             is_cod = (expense.pay_method or "").strip().upper() == "COD" or "cod" in (expense.notes or "").lower() or (updates.get("pay_method") == "COD")
             has_inst = any(p.payment_type == "installment" for p in existing_payments)
@@ -2524,6 +2578,52 @@ async def update_expense(
             expense.paid_amount = Decimal("0")
             expense.dp_type = None
             expense.dp_percent = None
+
+    # Sinkronisasi payment & metadata reimbursement saat field reimbursed_* / total_price berubah via PUT
+    if expense.is_reimbursement and ((reimb_touch_keys & set(updates.keys())) or "total_price" in changes):
+        if expense.reimbursed_at is None:
+            for p in list(existing_payments):
+                if p.payment_type == "reimbursement":
+                    await db.delete(p)
+                    existing_payments.remove(p)
+            if "reimbursed_at" in updates:
+                expense.reimbursed_bank_account_id = None
+                expense.reimbursed_by = None
+                expense.reimbursed_method = None
+                expense.reimbursed_ref = None
+                expense.reimbursed_to_account = None
+                expense.reimbursed_proof_url = None
+                expense.reimbursed_proof_name = None
+                expense.reimbursed_notes = None
+                expense.reimbursed_admin_fee = Decimal("0")
+        elif (reimb_touch_keys & set(updates.keys())) or any(p.payment_type == "reimbursement" for p in existing_payments):
+            target_reimb_acc = await _resolve_account_for_expense_payment(
+                db,
+                expense.reimbursed_bank_account_id or expense.bank_account_id,
+                expense.reimbursed_method or "Transfer",
+                expense.bank_account_id,
+            )
+            if expense.reimbursed_bank_account_id is None and target_reimb_acc is not None:
+                expense.reimbursed_bank_account_id = target_reimb_acc
+            if "reimbursed_bank_account_id" in updates and updates["reimbursed_bank_account_id"] is not None:
+                expense.bank_account_id = expense.reimbursed_bank_account_id
+            elif expense.bank_account_id is None and target_reimb_acc is not None:
+                expense.bank_account_id = target_reimb_acc
+            if not expense.reimbursed_method:
+                expense.reimbursed_method = "Transfer"
+            await _sync_reimbursement_payment(
+                db,
+                expense,
+                transfer_dt=expense.reimbursed_at,
+                bank_account_id=target_reimb_acc,
+                pay_method=expense.reimbursed_method or "Transfer",
+                reference_no=expense.reimbursed_ref,
+                proof_url=expense.reimbursed_proof_url,
+                proof_name=expense.reimbursed_proof_name,
+                paid_by=expense.reimbursed_by,
+                notes=expense.reimbursed_notes,
+                actor=actor,
+            )
 
     # Deteksi perubahan field
     item_name_changed = "item_name" in changes
@@ -2741,6 +2841,9 @@ async def confirm_expense_unit(
     if not expense:
         return None
 
+    from app.services.accounting_lock_service import ensure_period_open
+    await ensure_period_open(db, expense.expense_date)
+
     from app.models.master_item import MasterItem
     from app.services.master_data_service import normalize_unit_to_master
     from app.services.master_item_service import resolve_packaging_conversion
@@ -2824,6 +2927,9 @@ async def delete_expense(
     if not expense:
         return False
 
+    from app.services.accounting_lock_service import ensure_period_open
+    await ensure_period_open(db, expense.expense_date)
+
     total_price_val = float(expense.total_price or 0)
     item_name_val = expense.item_name
     supplier_val = expense.supplier
@@ -2852,8 +2958,18 @@ async def delete_expense(
                 "category": expense.category,
                 "pay_status": expense.pay_status,
                 "pay_method": getattr(expense, "pay_method", "Tunai"),
+                "bank_account_id": getattr(expense, "bank_account_id", None),
                 "is_reimbursement": bool(expense.is_reimbursement),
                 "reimbursed_at": str(expense.reimbursed_at) if getattr(expense, "reimbursed_at", None) else None,
+                "reimbursed_bank_account_id": getattr(expense, "reimbursed_bank_account_id", None),
+                "reimbursed_by": getattr(expense, "reimbursed_by", None),
+                "reimbursed_method": getattr(expense, "reimbursed_method", None),
+                "reimbursed_ref": getattr(expense, "reimbursed_ref", None),
+                "reimbursed_to_account": getattr(expense, "reimbursed_to_account", None),
+                "reimbursed_proof_url": getattr(expense, "reimbursed_proof_url", None),
+                "reimbursed_proof_name": getattr(expense, "reimbursed_proof_name", None),
+                "reimbursed_notes": getattr(expense, "reimbursed_notes", None),
+                "reimbursed_admin_fee": float(getattr(expense, "reimbursed_admin_fee", 0) or 0),
                 "notes": expense.notes,
                 "invoice_number": expense.invoice_number,
                 "invoice_group_id": getattr(expense, "invoice_group_id", None),
@@ -3306,6 +3422,9 @@ async def batch_insert_expenses(
         else:
             expense_date = today
 
+        from app.services.accounting_lock_service import ensure_period_open
+        await ensure_period_open(db, expense_date)
+
         raw_cat = item.get("category") or "Operasional"
         cat_lower = raw_cat.strip().lower()
         item_raw_name = item.get("item_name") or "Barang"
@@ -3557,65 +3676,120 @@ async def group_reimbursements_by_user(
     return sorted(groups.values(), key=lambda g: -g["total"])
 
 
+async def _sync_reimbursement_payment(
+    db: AsyncSession,
+    expense: Expense,
+    *,
+    transfer_dt: datetime,
+    bank_account_id: int | None,
+    pay_method: str,
+    reference_no: str | None = None,
+    proof_url: str | None = None,
+    proof_name: str | None = None,
+    paid_by: str | None = None,
+    notes: str | None = None,
+    actor: str = "system",
+) -> ExpensePayment:
+    """Pastikan ExpensePayment(payment_type='reimbursement') selalu sinkron dengan detail penggantian talangan."""
+    existing_payments = await get_expense_payments(db, expense.id)
+    reimb_pay = next((p for p in existing_payments if p.payment_type == "reimbursement"), None)
+
+    user_name = None
+    if expense.user_id:
+        user_obj = await db.get(User, expense.user_id)
+        if user_obj and user_obj.name:
+            user_name = user_obj.name
+    user_label = user_name or "karyawan"
+    resolved_notes = (notes or "").strip() or f"Penggantian uang talangan kepada {user_label}"
+
+    if reimb_pay is not None:
+        reimb_pay.amount = Decimal(str(expense.total_price or 0))
+        reimb_pay.payment_date = transfer_dt.date()
+        reimb_pay.pay_method = pay_method or "Transfer"
+        reimb_pay.bank_account_id = bank_account_id
+        reimb_pay.reference_no = reference_no
+        reimb_pay.proof_url = proof_url
+        reimb_pay.proof_name = proof_name
+        reimb_pay.paid_by = paid_by
+        reimb_pay.notes = resolved_notes
+        reimb_pay.actor = actor
+        return reimb_pay
+
+    reimb_pay = ExpensePayment(
+        expense_id=expense.id,
+        payment_type="reimbursement",
+        amount=Decimal(str(expense.total_price or 0)),
+        payment_date=transfer_dt.date(),
+        pay_method=pay_method or "Transfer",
+        bank_account_id=bank_account_id,
+        reference_no=reference_no,
+        proof_url=proof_url,
+        proof_name=proof_name,
+        paid_by=paid_by,
+        notes=resolved_notes,
+        actor=actor,
+    )
+    db.add(reimb_pay)
+    return reimb_pay
+
+
+def _snapshot_reimbursement_fields(e: Expense) -> dict[str, Any]:
+    return {
+        "reimbursed_at": str(e.reimbursed_at) if e.reimbursed_at else None,
+        "reimbursed_bank_account_id": getattr(e, "reimbursed_bank_account_id", None),
+        "reimbursed_by": getattr(e, "reimbursed_by", None),
+        "reimbursed_method": getattr(e, "reimbursed_method", None),
+        "reimbursed_ref": getattr(e, "reimbursed_ref", None),
+        "reimbursed_to_account": getattr(e, "reimbursed_to_account", None),
+        "reimbursed_proof_url": getattr(e, "reimbursed_proof_url", None),
+        "reimbursed_proof_name": getattr(e, "reimbursed_proof_name", None),
+        "reimbursed_notes": getattr(e, "reimbursed_notes", None),
+        "reimbursed_admin_fee": float(getattr(e, "reimbursed_admin_fee", 0) or 0),
+    }
+
+
+def _diff_reimbursement_snapshots(old_snap: dict[str, Any], new_snap: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    changes: dict[str, dict[str, Any]] = {}
+    for key, new_val in new_snap.items():
+        old_val = old_snap.get(key)
+        if old_val != new_val:
+            changes[key] = {"old": old_val, "new": new_val}
+    return changes
+
+
 async def mark_reimbursed(
     db: AsyncSession,
     expense_ids: list[int],
     actor: str = "system",
+    *,
+    bank_account_id: int | None = None,
+    reimbursed_at: datetime | str | None = None,
+    reimbursed_by: str | None = None,
+    pay_method: str | None = None,
+    reference_no: str | None = None,
+    to_account: str | None = None,
+    proof_url: str | None = None,
+    proof_name: str | None = None,
+    notes: str | None = None,
+    admin_fee: float = 0.0,
 ) -> list[Expense]:
     """Tandai talangan sudah diganti. Hanya memproses item reimbursement yang belum diganti."""
-    if not expense_ids:
-        return []
-    res = await db.execute(
-        select(Expense)
-        .where(Expense.id.in_(expense_ids))
-        .where(Expense.is_reimbursement == True)  # noqa: E712
-        .where(Expense.reimbursed_at.is_(None))
+    return await settle_reimbursements(
+        db,
+        expense_ids=expense_ids,
+        action="mark_reimbursed",
+        actor=actor,
+        bank_account_id=bank_account_id,
+        reimbursed_at=reimbursed_at,
+        reimbursed_by=reimbursed_by,
+        pay_method=pay_method,
+        reference_no=reference_no,
+        to_account=to_account,
+        proof_url=proof_url,
+        proof_name=proof_name,
+        notes=notes,
+        admin_fee=admin_fee,
     )
-    items = list(res.scalars().all())
-    now = datetime.utcnow()
-    for e in items:
-        e.reimbursed_at = now
-        e.sheets_synced = False
-        user_name = None
-        if e.user_id:
-            user_obj = await db.get(User, e.user_id)
-            if user_obj and user_obj.name:
-                user_name = user_obj.name
-        user_label = user_name or "karyawan"
-        target_acc = await _resolve_account_for_expense_payment(
-            db, e.bank_account_id, "Transfer", e.bank_account_id
-        )
-        if e.bank_account_id is None and target_acc is not None:
-            e.bank_account_id = target_acc
-        db.add(
-            ExpensePayment(
-                expense_id=e.id,
-                payment_type="reimbursement",
-                amount=Decimal(str(e.total_price or 0)),
-                payment_date=now.date(),
-                pay_method="Transfer",
-                bank_account_id=target_acc,
-                notes=f"Penggantian uang talangan kepada {user_label}",
-                actor=actor,
-            )
-        )
-        await record_expense_log(
-            db,
-            expense_id=e.id,
-            action="UPDATE",
-            actor=actor,
-            details={
-                "item_name": e.item_name,
-                "changes": {
-                    "reimbursed_at": {
-                        "old": None,
-                        "new": str(now),
-                    }
-                },
-            },
-        )
-    await db.flush()
-    return items
 
 
 async def settle_reimbursements(
@@ -3624,78 +3798,229 @@ async def settle_reimbursements(
     action: str = "mark_reimbursed",
     actor: str = "system",
     bank_account_id: int | None = None,
+    reimbursed_at: datetime | str | None = None,
+    reimbursed_by: str | None = None,
+    pay_method: str | None = None,
+    reference_no: str | None = None,
+    to_account: str | None = None,
+    proof_url: str | None = None,
+    proof_name: str | None = None,
+    notes: str | None = None,
+    admin_fee: float | None = 0.0,
 ) -> list[Expense]:
-    """Tandai talangan sebagai sudah diganti atau batalkan status penggantian."""
+    """Tandai talangan sebagai sudah diganti, perbarui detail transfer, atau batalkan status penggantian."""
+    from fastapi import HTTPException, status as http_status
+
     if not expense_ids:
         return []
+
+    if action not in ("mark_reimbursed", "update_details", "unmark"):
+        raise HTTPException(
+            status_code=http_status.HTTP_400_BAD_REQUEST,
+            detail=f"Aksi penggantian talangan tidak valid: '{action}'.",
+        )
+
+    acc_name_cache: dict[int, str] = {}
+    if bank_account_id is not None:
+        acc_obj = await db.get(BankAccount, bank_account_id)
+        if not acc_obj:
+            raise HTTPException(
+                status_code=http_status.HTTP_404_NOT_FOUND,
+                detail=f"Rekening sumber dana #{bank_account_id} tidak ditemukan.",
+            )
+        acc_name_cache[acc_obj.id] = acc_obj.name
+
+    clean_proof_url = validate_safe_proof_url(proof_url) if proof_url is not None else None
+    clean_by = reimbursed_by.strip() if isinstance(reimbursed_by, str) and reimbursed_by.strip() else None
+    clean_method = pay_method.strip() if isinstance(pay_method, str) and pay_method.strip() else None
+    clean_ref = reference_no.strip() if isinstance(reference_no, str) and reference_no.strip() else None
+    clean_to_acc = to_account.strip() if isinstance(to_account, str) and to_account.strip() else None
+    clean_proof_name = proof_name.strip() if isinstance(proof_name, str) and proof_name.strip() else None
+    clean_notes = notes.strip() if isinstance(notes, str) and notes.strip() else None
+    fee_dec = Decimal(str(round(max(0.0, float(admin_fee or 0.0)), 2))) if admin_fee is not None else None
 
     res = await db.execute(
         select(Expense)
         .where(Expense.id.in_(expense_ids))
         .where(Expense.is_reimbursement == True)  # noqa: E712
+        .order_by(Expense.id.asc())
     )
     items = list(res.scalars().all())
-    now = datetime.utcnow()
-    updated = []
+    parsed_transfer_dt = (
+        parse_transfer_datetime(reimbursed_at)
+        if action == "mark_reimbursed" or (action == "update_details" and reimbursed_at is not None)
+        else None
+    )
+    updated: list[Expense] = []
+    settled_idx = 0
+    updated_idx = 0
+
+    async def _get_acc_name(acc_id: int | None) -> str | None:
+        if acc_id is None:
+            return None
+        if acc_id not in acc_name_cache:
+            acc = await db.get(BankAccount, acc_id)
+            if acc:
+                acc_name_cache[acc_id] = acc.name
+        return acc_name_cache.get(acc_id)
 
     for e in items:
-        old_val = e.reimbursed_at
         if action == "mark_reimbursed":
             if e.reimbursed_at is None:
-                e.reimbursed_at = now
+                from app.services.accounting_lock_service import ensure_period_open
+                await ensure_period_open(db, parsed_transfer_dt)
+                old_snap = _snapshot_reimbursement_fields(e)
+                target_acc = await _resolve_account_for_expense_payment(
+                    db, bank_account_id, clean_method or "Transfer", e.bank_account_id
+                )
+                item_method = clean_method or "Transfer"
+                item_fee = (fee_dec if fee_dec is not None else Decimal("0")) if settled_idx == 0 else Decimal("0")
+
+                e.reimbursed_at = parsed_transfer_dt
+                e.reimbursed_bank_account_id = target_acc
                 if bank_account_id is not None:
                     e.bank_account_id = bank_account_id
+                elif e.bank_account_id is None and target_acc is not None:
+                    e.bank_account_id = target_acc
+                e.reimbursed_by = clean_by
+                e.reimbursed_method = item_method
+                e.reimbursed_ref = clean_ref
+                e.reimbursed_to_account = clean_to_acc
+                e.reimbursed_proof_url = clean_proof_url
+                e.reimbursed_proof_name = clean_proof_name
+                e.reimbursed_notes = clean_notes
+                e.reimbursed_admin_fee = item_fee
                 e.sheets_synced = False
 
-                user_name = None
-                if e.user_id:
-                    user_obj = await db.get(User, e.user_id)
-                    if user_obj and user_obj.name:
-                        user_name = user_obj.name
-                user_label = user_name or "karyawan"
-
-                existing_payments = list(getattr(e, "payments", None) or [])
-                target_acc = await _resolve_account_for_expense_payment(
-                    db, bank_account_id, "Transfer", e.bank_account_id
+                await _sync_reimbursement_payment(
+                    db,
+                    e,
+                    transfer_dt=parsed_transfer_dt,
+                    bank_account_id=target_acc,
+                    pay_method=item_method,
+                    reference_no=clean_ref,
+                    proof_url=clean_proof_url,
+                    proof_name=clean_proof_name,
+                    paid_by=clean_by,
+                    notes=clean_notes,
+                    actor=actor,
                 )
+
+                new_snap = _snapshot_reimbursement_fields(e)
+                changes = _diff_reimbursement_snapshots(old_snap, new_snap)
+                acc_name = await _get_acc_name(target_acc)
+                await record_expense_log(
+                    db,
+                    expense_id=e.id,
+                    entity_type="expense",
+                    entity_id=e.id,
+                    action="UPDATE",
+                    actor=actor,
+                    details={
+                        "item_name": e.item_name,
+                        "supplier": e.supplier,
+                        "total_price": float(e.total_price or 0),
+                        "sub_action": "REIMBURSEMENT_SETTLE",
+                        "reimbursed_bank_account_name": acc_name,
+                        "changes": changes,
+                    },
+                )
+                settled_idx += 1
+                updated.append(e)
+
+        elif action == "update_details":
+            if e.reimbursed_at is not None:
+                from app.services.accounting_lock_service import ensure_period_open
+                await ensure_period_open(db, e.reimbursed_at)
+                if parsed_transfer_dt is not None:
+                    await ensure_period_open(db, parsed_transfer_dt)
+                old_snap = _snapshot_reimbursement_fields(e)
+                item_dt = parsed_transfer_dt if parsed_transfer_dt is not None else e.reimbursed_at
+                item_method = clean_method if pay_method is not None else (e.reimbursed_method or "Transfer")
+                preferred_acc = bank_account_id if bank_account_id is not None else e.reimbursed_bank_account_id
+                target_acc = await _resolve_account_for_expense_payment(
+                    db, preferred_acc, item_method, e.bank_account_id
+                )
+
+                e.reimbursed_at = item_dt
+                e.reimbursed_bank_account_id = target_acc
                 if bank_account_id is not None:
                     e.bank_account_id = bank_account_id
                 elif e.bank_account_id is None and target_acc is not None:
                     e.bank_account_id = target_acc
 
-                if not any(p.payment_type == "reimbursement" for p in existing_payments):
-                    db.add(
-                        ExpensePayment(
-                            expense_id=e.id,
-                            payment_type="reimbursement",
-                            amount=Decimal(str(e.total_price or 0)),
-                            payment_date=now.date(),
-                            pay_method="Transfer",
-                            bank_account_id=target_acc,
-                            notes=f"Penggantian uang talangan kepada {user_label}",
-                            actor=actor,
-                        )
-                    )
+                if reimbursed_by is not None:
+                    e.reimbursed_by = clean_by
+                if pay_method is not None:
+                    e.reimbursed_method = item_method
+                elif not e.reimbursed_method:
+                    e.reimbursed_method = item_method
+                if reference_no is not None:
+                    e.reimbursed_ref = clean_ref
+                if to_account is not None:
+                    e.reimbursed_to_account = clean_to_acc
+                if proof_url is not None:
+                    e.reimbursed_proof_url = clean_proof_url
+                if proof_name is not None:
+                    e.reimbursed_proof_name = clean_proof_name
+                if notes is not None:
+                    e.reimbursed_notes = clean_notes
+                if fee_dec is not None:
+                    e.reimbursed_admin_fee = fee_dec if updated_idx == 0 else Decimal("0")
+                e.sheets_synced = False
 
-                await record_expense_log(
+                await _sync_reimbursement_payment(
                     db,
-                    expense_id=e.id,
-                    action="UPDATE",
+                    e,
+                    transfer_dt=item_dt,
+                    bank_account_id=target_acc,
+                    pay_method=e.reimbursed_method or "Transfer",
+                    reference_no=e.reimbursed_ref,
+                    proof_url=e.reimbursed_proof_url,
+                    proof_name=e.reimbursed_proof_name,
+                    paid_by=e.reimbursed_by,
+                    notes=e.reimbursed_notes,
                     actor=actor,
-                    details={
-                        "item_name": e.item_name,
-                        "changes": {
-                            "reimbursed_at": {
-                                "old": None,
-                                "new": str(now),
-                            }
-                        },
-                    },
                 )
+
+                new_snap = _snapshot_reimbursement_fields(e)
+                changes = _diff_reimbursement_snapshots(old_snap, new_snap)
+                if changes:
+                    acc_name = await _get_acc_name(target_acc)
+                    await record_expense_log(
+                        db,
+                        expense_id=e.id,
+                        entity_type="expense",
+                        entity_id=e.id,
+                        action="UPDATE",
+                        actor=actor,
+                        details={
+                            "item_name": e.item_name,
+                            "supplier": e.supplier,
+                            "total_price": float(e.total_price or 0),
+                            "sub_action": "REIMBURSEMENT_UPDATE",
+                            "reimbursed_bank_account_name": acc_name,
+                            "changes": changes,
+                        },
+                    )
+                updated_idx += 1
                 updated.append(e)
+
         elif action == "unmark":
             if e.reimbursed_at is not None:
+                from app.services.accounting_lock_service import ensure_period_open
+                await ensure_period_open(db, e.reimbursed_at)
+                old_snap = _snapshot_reimbursement_fields(e)
                 e.reimbursed_at = None
+                e.reimbursed_bank_account_id = None
+                e.reimbursed_by = None
+                e.reimbursed_method = None
+                e.reimbursed_ref = None
+                e.reimbursed_to_account = None
+                e.reimbursed_proof_url = None
+                e.reimbursed_proof_name = None
+                e.reimbursed_notes = None
+                e.reimbursed_admin_fee = Decimal("0")
                 e.sheets_synced = False
 
                 existing_payments = list(getattr(e, "payments", None) or [])
@@ -3705,19 +4030,21 @@ async def settle_reimbursements(
                     if p.payment_type == "reimbursement":
                         await db.delete(p)
 
+                new_snap = _snapshot_reimbursement_fields(e)
+                changes = _diff_reimbursement_snapshots(old_snap, new_snap)
                 await record_expense_log(
                     db,
                     expense_id=e.id,
+                    entity_type="expense",
+                    entity_id=e.id,
                     action="UPDATE",
                     actor=actor,
                     details={
                         "item_name": e.item_name,
-                        "changes": {
-                            "reimbursed_at": {
-                                "old": str(old_val),
-                                "new": None,
-                            }
-                        },
+                        "supplier": e.supplier,
+                        "total_price": float(e.total_price or 0),
+                        "sub_action": "REIMBURSEMENT_UNMARK",
+                        "changes": changes,
                     },
                 )
                 updated.append(e)
@@ -4294,6 +4621,9 @@ async def record_expense_payment(
     pay_method: str = "Transfer",
     bank_account_id: int | None = None,
     reference_no: str | None = None,
+    proof_url: str | None = None,
+    proof_name: str | None = None,
+    paid_by: str | None = None,
     notes: str = "-",
     due_date: str | None = None,
     settle_full: bool = False,
@@ -4308,6 +4638,9 @@ async def record_expense_payment(
             status_code=http_status.HTTP_404_NOT_FOUND,
             detail="Data tagihan tidak ditemukan.",
         )
+
+    from app.services.accounting_lock_service import ensure_period_open
+    await ensure_period_open(db, payment_date or date.today())
 
     total_val, old_paid, remaining_val, _ = get_expense_payment_breakdown(expense)
     if is_paid_status(expense.pay_status) or remaining_val <= 0:
@@ -4398,6 +4731,10 @@ async def record_expense_payment(
         db, bank_account_id, effective_pay_method, expense.bank_account_id
     )
 
+    clean_proof_url = validate_safe_proof_url(proof_url) if proof_url is not None else None
+    clean_proof_name = proof_name.strip() if isinstance(proof_name, str) and proof_name.strip() else None
+    clean_paid_by = paid_by.strip() if isinstance(paid_by, str) and paid_by.strip() else None
+
     payment = ExpensePayment(
         expense_id=expense.id,
         payment_type=resolved_type,
@@ -4407,6 +4744,9 @@ async def record_expense_payment(
         pay_method=effective_pay_method,
         bank_account_id=target_bank_id,
         reference_no=reference_no.strip() if reference_no and reference_no.strip() else None,
+        proof_url=clean_proof_url,
+        proof_name=clean_proof_name,
+        paid_by=clean_paid_by,
         notes=resolved_notes,
         actor=actor,
     )
@@ -4477,6 +4817,9 @@ async def record_invoice_payment(
     pay_method: str = "Transfer",
     bank_account_id: int | None = None,
     reference_no: str | None = None,
+    proof_url: str | None = None,
+    proof_name: str | None = None,
+    paid_by: str | None = None,
     notes: str = "-",
     due_date: str | None = None,
     settle_full: bool = False,
@@ -4585,6 +4928,9 @@ async def record_invoice_payment(
             pay_method=pay_method,
             bank_account_id=bank_account_id,
             reference_no=reference_no,
+            proof_url=proof_url,
+            proof_name=proof_name,
+            paid_by=paid_by,
             notes=notes,
             due_date=due_date,
             settle_full=item_full,
@@ -4617,6 +4963,9 @@ async def delete_expense_payment(
             status_code=http_status.HTTP_404_NOT_FOUND,
             detail="Riwayat pembayaran tidak ditemukan.",
         )
+
+    from app.services.accounting_lock_service import ensure_period_open
+    await ensure_period_open(db, payment.payment_date)
 
     deleted_amount = float(payment.amount or 0)
     deleted_type = payment.payment_type
@@ -4682,12 +5031,40 @@ async def get_expense_logs(
 async def get_recent_expense_logs(
     db: AsyncSession,
     limit: int = 50,
+    *,
+    entity_type: str | None = None,
+    action: str | None = None,
+    search: str | None = None,
 ) -> list[ExpenseLog]:
-    """Ambil log aktivitas perubahan belanja terkini secara global."""
+    """Ambil log aktivitas perubahan transaksi terkini secara global."""
+    query = select(ExpenseLog)
+    if entity_type and entity_type.strip().upper() != "ALL":
+        query = query.where(ExpenseLog.entity_type == entity_type.strip().lower())
+    if action and action.strip().upper() != "ALL":
+        act_up = action.strip().upper()
+        if act_up == "TRANSFER":
+            query = query.where(ExpenseLog.action.ilike("TRANSFER_%"))
+        elif act_up == "REIMBURSEMENT":
+            query = query.where(
+                or_(
+                    ExpenseLog.details.ilike("%REIMBURSEMENT_%"),
+                    ExpenseLog.details.ilike("%reimbursed_%"),
+                )
+            )
+        else:
+            query = query.where(ExpenseLog.action == act_up)
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        query = query.where(
+            or_(
+                ExpenseLog.actor.ilike(term),
+                ExpenseLog.action.ilike(term),
+                ExpenseLog.entity_type.ilike(term),
+                ExpenseLog.details.ilike(term),
+            )
+        )
     result = await db.execute(
-        select(ExpenseLog)
-        .order_by(ExpenseLog.created_at.desc(), ExpenseLog.id.desc())
-        .limit(limit)
+        query.order_by(ExpenseLog.created_at.desc(), ExpenseLog.id.desc()).limit(limit)
     )
     return list(result.scalars().all())
 
@@ -4729,6 +5106,27 @@ async def restore_deleted_expense(
         except Exception:
             pass
 
+    from app.services.accounting_lock_service import ensure_period_open
+    await ensure_period_open(db, exp_date)
+
+    restored_bank_id = snap.get("bank_account_id")
+    if restored_bank_id is not None:
+        if not await db.get(BankAccount, int(restored_bank_id)):
+            restored_bank_id = None
+
+    restored_reimb_at = None
+    restored_reimb_bank_id = None
+    if snap.get("is_reimbursement") and snap.get("reimbursed_at"):
+        try:
+            restored_reimb_at = parse_transfer_datetime(snap["reimbursed_at"])
+        except Exception:
+            restored_reimb_at = None
+        raw_r_bank = snap.get("reimbursed_bank_account_id")
+        if raw_r_bank is not None and await db.get(BankAccount, int(raw_r_bank)):
+            restored_reimb_bank_id = int(raw_r_bank)
+        elif restored_bank_id is not None:
+            restored_reimb_bank_id = int(restored_bank_id)
+
     expense = Expense(
         expense_date=exp_date,
         supplier=snap.get("supplier") or "-",
@@ -4744,7 +5142,23 @@ async def restore_deleted_expense(
         total_price=Decimal(str(snap.get("total_price") or 0)),
         pay_method=snap.get("pay_method") or snap.get("payment_method") or "Tunai",
         pay_status=snap.get("pay_status") or "Lunas",
+        paid_amount=Decimal(str(snap.get("total_price") or 0)) if is_paid_status(snap.get("pay_status") or "Lunas") else Decimal("0"),
+        bank_account_id=int(restored_bank_id) if restored_bank_id is not None else None,
         is_reimbursement=bool(snap.get("is_reimbursement", False)),
+        reimbursed_at=restored_reimb_at,
+        reimbursed_bank_account_id=restored_reimb_bank_id,
+        reimbursed_by=snap.get("reimbursed_by") if restored_reimb_at else None,
+        reimbursed_method=snap.get("reimbursed_method") if restored_reimb_at else None,
+        reimbursed_ref=snap.get("reimbursed_ref") if restored_reimb_at else None,
+        reimbursed_to_account=snap.get("reimbursed_to_account") if restored_reimb_at else None,
+        reimbursed_proof_url=snap.get("reimbursed_proof_url") if restored_reimb_at else None,
+        reimbursed_proof_name=snap.get("reimbursed_proof_name") if restored_reimb_at else None,
+        reimbursed_notes=snap.get("reimbursed_notes") if restored_reimb_at else None,
+        reimbursed_admin_fee=(
+            Decimal(str(round(max(0.0, float(snap.get("reimbursed_admin_fee") or 0)), 2)))
+            if restored_reimb_at
+            else Decimal("0")
+        ),
         notes=snap.get("notes") or "-",
         invoice_number=snap.get("invoice_number") or "-",
         invoice_group_id=snap.get("invoice_group_id"),
@@ -4755,6 +5169,29 @@ async def restore_deleted_expense(
     )
     db.add(expense)
     await db.flush()
+
+    if expense.is_reimbursement and restored_reimb_at is not None:
+        target_reimb_acc = await _resolve_account_for_expense_payment(
+            db,
+            restored_reimb_bank_id or expense.bank_account_id,
+            expense.reimbursed_method or "Transfer",
+            expense.bank_account_id,
+        )
+        if expense.reimbursed_bank_account_id is None and target_reimb_acc is not None:
+            expense.reimbursed_bank_account_id = target_reimb_acc
+        await _sync_reimbursement_payment(
+            db,
+            expense,
+            transfer_dt=restored_reimb_at,
+            bank_account_id=target_reimb_acc,
+            pay_method=expense.reimbursed_method or "Transfer",
+            reference_no=expense.reimbursed_ref,
+            proof_url=expense.reimbursed_proof_url,
+            proof_name=expense.reimbursed_proof_name,
+            paid_by=expense.reimbursed_by,
+            notes=expense.reimbursed_notes,
+            actor=actor,
+        )
 
     await record_expense_log(
         db,

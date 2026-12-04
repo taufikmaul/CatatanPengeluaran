@@ -87,9 +87,23 @@ def build_paid_notification(items: list) -> str:
     lines = "\n".join(
         f"• #{e.id} {e.item_name} — {fmt_rupiah(float(e.total_price or 0))}" for e in items[:15]
     )
+    meta_lines = []
+    if items:
+        first = items[0]
+        if getattr(first, "reimbursed_at", None):
+            meta_lines.append(f"🕒 Waktu Transfer: `{first.reimbursed_at.strftime('%d/%m/%Y %H:%M')}`")
+        bank_acc = getattr(first, "reimbursed_bank_account", None)
+        if bank_acc and getattr(bank_acc, "name", None):
+            meta_lines.append(f"🏦 Dari Rekening: *{bank_acc.name}*")
+        if getattr(first, "reimbursed_by", None):
+            meta_lines.append(f"👤 Ditransfer oleh: *{first.reimbursed_by}*")
+        if getattr(first, "reimbursed_ref", None):
+            meta_lines.append(f"🧾 No. Referensi: `{first.reimbursed_ref}`")
+    meta_block = ("\n" + "\n".join(meta_lines) + "\n") if meta_lines else ""
     return (
         "💸 *Talangan Anda Sudah Diganti!*\n\n"
         f"{lines}\n\n"
         f"Total: *{fmt_rupiah(total)}*\n"
+        f"{meta_block}"
         "_Dikonfirmasi oleh admin/owner._"
     )

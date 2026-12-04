@@ -55,6 +55,63 @@ export function formatDateId(dateStr: string | null | undefined, includeDay: boo
 }
 
 /**
+ * Format tanggal dan waktu ISO ke format bahasa Indonesia (3 Des 2026, 14:30)
+ */
+export function formatDateTimeId(dateStr: string | null | undefined, includeDay: boolean = false): string {
+  if (!dateStr) return "-";
+  const cleaned = String(dateStr).trim();
+  if (!cleaned || cleaned === "-") return "-";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) {
+    return formatDateId(cleaned, includeDay);
+  }
+  try {
+    const normalized = cleaned.includes(" ") && !cleaned.includes("T") ? cleaned.replace(" ", "T") : cleaned;
+    const d = new Date(normalized);
+    if (isNaN(d.getTime())) return dateStr;
+    const datePart = new Intl.DateTimeFormat("id-ID", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      ...(includeDay ? { weekday: "short" } : {}),
+    }).format(d);
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    return `${datePart}, ${hh}:${mm}`;
+  } catch {
+    return dateStr;
+  }
+}
+
+/**
+ * Konversi Date/string ISO menjadi nilai <input type="datetime-local"> (YYYY-MM-DDTHH:mm)
+ */
+export function toLocalDateTimeInputValue(raw?: Date | string | null): string {
+  if (typeof raw === "string" && raw.trim()) {
+    const cleaned = raw.trim().replace(" ", "T");
+    const m = cleaned.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/);
+    if (m && !cleaned.endsWith("Z") && !/[+-]\d{2}:?\d{2}$/.test(cleaned)) {
+      return m[1];
+    }
+    const parsed = new Date(cleaned);
+    if (!isNaN(parsed.getTime())) {
+      const y = parsed.getFullYear();
+      const mo = String(parsed.getMonth() + 1).padStart(2, "0");
+      const day = String(parsed.getDate()).padStart(2, "0");
+      const hh = String(parsed.getHours()).padStart(2, "0");
+      const mm = String(parsed.getMinutes()).padStart(2, "0");
+      return `${y}-${mo}-${day}T${hh}:${mm}`;
+    }
+  }
+  const d = raw instanceof Date && !isNaN(raw.getTime()) ? raw : new Date();
+  const y = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${y}-${mo}-${day}T${hh}:${mm}`;
+}
+
+/**
  * Format Date object ke string ISO format YYYY-MM-DD
  */
 export function toIsoDate(d: Date): string {

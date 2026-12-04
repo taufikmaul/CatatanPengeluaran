@@ -2,6 +2,7 @@
 app/models/incoming_transaction.py — Transaksi Masuk (Penjualan POS, GoFood, GrabFood, ShopeeFood, dll.)
 """
 from datetime import datetime, date
+from typing import TYPE_CHECKING
 from sqlalchemy import (
     String,
     Integer,
@@ -12,9 +13,13 @@ from sqlalchemy import (
     ForeignKey,
     UniqueConstraint,
     Index,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database.connection import Base
+
+if TYPE_CHECKING:
+    from app.models.incoming_payment import IncomingPayment
 
 
 class IncomingTransaction(Base):
@@ -48,7 +53,11 @@ class IncomingTransaction(Base):
     cancellation_total: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
 
     promo_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    status: Mapped[str] = mapped_column(String(20), default="paid", nullable=False, index=True)  # paid | void | cancelled
+    status: Mapped[str] = mapped_column(String(20), default="paid", nullable=False, index=True)  # paid | dp | receivable | void | cancelled
+    paid_amount: Mapped[float] = mapped_column(Float, default=0.0, server_default=text("0"), nullable=False)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    customer_phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    delivery_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     void_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     reconciled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
@@ -61,6 +70,13 @@ class IncomingTransaction(Base):
         "IncomingTransactionItem",
         back_populates="transaction",
         cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+    payments: Mapped[list["IncomingPayment"]] = relationship(
+        "IncomingPayment",
+        back_populates="incoming_transaction",
+        cascade="all, delete-orphan",
+        order_by="IncomingPayment.payment_date.asc(), IncomingPayment.id.asc()",
         lazy="selectin",
     )
     bank_account = relationship("BankAccount", lazy="joined")

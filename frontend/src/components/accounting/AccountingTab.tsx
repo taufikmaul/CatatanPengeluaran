@@ -1,8 +1,10 @@
 import React, { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { getAccountingReport, getDailyCashflow, exportDailyCashflowCsv, api } from "@/lib/api";
+import { getAccountingReport, getDailyCashflow, exportDailyCashflowCsv, getAccountingPeriodLocks, api } from "@/lib/api";
 import { AccountingReportData, AccountLineItem, Expense, DailyCashflowResponse } from "@/types";
-import { formatRupiah, formatDateId, getCategoryColor } from "@/lib/formatters";
+import { formatRupiah, formatDateId, formatDateTimeId, getCategoryColor } from "@/lib/formatters";
+import { TransferProofPreviewDialog } from "@/components/talangan/ReimburseSettleModal";
+import { AdvancedAccountingGovernancePanel } from "./AdvancedAccountingGovernancePanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -43,7 +45,9 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   Eye,
+  FileImage,
   Info,
+  Lock,
 } from "lucide-react";
 
 interface AccountingTabProps {
@@ -53,6 +57,7 @@ interface AccountingTabProps {
   onMonthChange: (m: number) => void;
   onYearChange: (y: number) => void;
   onViewExpense?: (expense: Expense) => void;
+  isAdmin?: boolean;
 }
 
 const MONTH_NAMES = [
@@ -67,6 +72,7 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
   onMonthChange,
   onYearChange,
   onViewExpense,
+  isAdmin = true,
 }) => {
   const effectiveMonthEnd = currentMonthEnd || currentMonth;
   const periodLabel = currentMonthEnd && currentMonthEnd !== currentMonth
@@ -75,8 +81,18 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
 
   // Sub-tabs dalam halaman akuntansi
   const [activeSubTab, setActiveSubTab] = useState<
-    "laba_rugi" | "neraca" | "arus_kas" | "analisis" | "buku_besar"
+    "laba_rugi" | "neraca" | "arus_kas" | "analisis" | "buku_besar" | "governance"
   >("laba_rugi");
+
+  const { data: periodLocks = [] } = useQuery({
+    queryKey: ["accounting-period-locks"],
+    queryFn: getAccountingPeriodLocks,
+    staleTime: 60 * 1000,
+  });
+
+  const activePeriodLock = periodLocks.find(
+    (l) => l.period_year === currentYear && l.period_month === currentMonth && l.is_locked
+  );
 
   // State untuk Buku Besar (Drill-Down Akun)
   const [selectedLedgerAccount, setSelectedLedgerAccount] = useState<string>("5-1100");
@@ -85,6 +101,11 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
   // State & Query untuk Arus Kas Harian (Daily Cashflow)
   const [selectedCashflowAccount, setSelectedCashflowAccount] = useState<number | null>(null);
   const [isExportingCashflow, setIsExportingCashflow] = useState(false);
+  const [previewMutationProof, setPreviewMutationProof] = useState<{
+    url: string;
+    name?: string | null;
+    title?: string;
+  } | null>(null);
 
   // Query Data Akuntansi
   const {
@@ -863,6 +884,15 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
             >
               SAK EMKM
             </Badge>
+            {activePeriodLock && (
+              <Badge
+                variant="outline"
+                className="text-[10px] font-semibold px-2 py-0.5 rounded-md border-amber-300 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300 gap-1"
+              >
+                <Lock className="w-3 h-3" aria-hidden="true" />
+                Periode Terkunci
+              </Badge>
+            )}
           </div>
           <p className="text-xs text-[var(--ledger-muted)]">
             Periode {periodLabel} • Laba Rugi, Neraca, Arus Kas &amp; Buku Besar
@@ -1106,6 +1136,7 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
                 { value: "arus_kas", label: "3. Laporan Arus Kas" },
                 { value: "analisis", label: "4. Analisis & Rasio Finansial" },
                 { value: "buku_besar", label: "5. Buku Besar & Rincian Akun" },
+                { value: "governance", label: "6. Tutup Buku, Prepaid & Jurnal" },
               ]}
               value={activeSubTab}
               onChange={(next) => setActiveSubTab(next)}
@@ -1191,6 +1222,37 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
                     </div>
                   </div>
                 </div>
+
+                {((accountingData.laba_rugi.non_op_income || 0) !== 0 ||
+                  (accountingData.laba_rugi.non_op_expense || 0) !== 0 ||
+                  (accountingData.laba_rugi.revenue_refunds || 0) !== 0) && (
+                  <div className="px-4 py-2 border-t border-[color:var(--ledger-hairline)] bg-[var(--ledger-recessed)]/40 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs tabular-nums">
+                    {(accountingData.laba_rugi.revenue_refunds || 0) !== 0 && (
+                      <span className="text-[var(--ledger-muted)]">
+                        Retur/Refund Penjualan:{" "}
+                        <strong className="text-[var(--signal-unpaid)]">
+                          -{formatRupiah(accountingData.laba_rugi.revenue_refunds || 0)}
+                        </strong>
+                      </span>
+                    )}
+                    {(accountingData.laba_rugi.non_op_income || 0) !== 0 && (
+                      <span className="text-[var(--ledger-muted)]">
+                        Pendapatan Non-Operasional:{" "}
+                        <strong className="text-[var(--signal-cleared)]">
+                          +{formatRupiah(accountingData.laba_rugi.non_op_income || 0)}
+                        </strong>
+                      </span>
+                    )}
+                    {(accountingData.laba_rugi.non_op_expense || 0) !== 0 && (
+                      <span className="text-[var(--ledger-muted)]">
+                        Beban Non-Op &amp; Bunga/Pajak:{" "}
+                        <strong className="text-[var(--signal-unpaid)]">
+                          -{formatRupiah(accountingData.laba_rugi.non_op_expense || 0)}
+                        </strong>
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {accountingData.laba_rugi.revenue_by_channel &&
                   accountingData.laba_rugi.revenue_by_channel.length > 0 && (
@@ -1667,8 +1729,8 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
                 </div>
               </div>
 
-              {/* 3 Aktivitas Arus Kas (Unified 3-Column Hairline Panel) */}
-              <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[color:var(--ledger-hairline)]">
+              {/* 4 Aktivitas Arus Kas (Unified 4-Column Hairline Panel) */}
+              <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-[color:var(--ledger-hairline)]">
                 {/* 1. Aktivitas Operasi */}
                 <div className="flex flex-col justify-between">
                   <div className="px-4 py-2.5 border-b border-[color:var(--ledger-hairline)] ledger-recessed-subtle">
@@ -1748,6 +1810,55 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
                       <span className="text-[var(--ledger-ink)]">Kas Kliring:</span>
                       <span className="text-[var(--ledger-ink)] tabular-nums">
                         ({formatRupiah(accountingData.arus_kas.subtotal_kliring)})
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4. Aktivitas Pendanaan */}
+                <div className="flex flex-col justify-between">
+                  <div className="px-4 py-2.5 border-b border-[color:var(--ledger-hairline)] ledger-recessed-subtle">
+                    <span className="text-xs font-bold text-[var(--ledger-ink)] block">
+                      Aktivitas Pendanaan
+                    </span>
+                    <span className="text-[11px] text-[var(--ledger-muted)]">Modal pemilik, prive &amp; cicilan utang</span>
+                  </div>
+                  <div className="p-4 space-y-2.5 flex-1 flex flex-col justify-between">
+                    <div className="space-y-2">
+                      {(accountingData.arus_kas.aktivitas_pendanaan || []).length === 0 ? (
+                        <p className="text-xs text-[var(--ledger-muted)]">Tidak ada mutasi pendanaan.</p>
+                      ) : (
+                        (accountingData.arus_kas.aktivitas_pendanaan || []).map((item, idx) => {
+                          const isOut = item.direction ? item.direction === "out" : item.nominal < 0;
+                          return (
+                            <div key={idx} className="flex justify-between items-center text-xs">
+                              <span className="text-[var(--ledger-muted)] max-w-[65%]">{item.activity}</span>
+                              <span
+                                className={`font-bold tabular-nums ${
+                                  !isOut
+                                    ? "text-[var(--signal-cleared)]"
+                                    : "text-[var(--signal-unpaid)]"
+                                }`}
+                              >
+                                {!isOut ? `+${formatRupiah(Math.abs(item.nominal))}` : `(${formatRupiah(Math.abs(item.nominal))})`}
+                              </span>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                    <div className="pt-2 border-t border-[color:var(--ledger-hairline)] flex justify-between items-center font-bold text-xs">
+                      <span className="text-[var(--ledger-ink)]">Kas Bersih Pendanaan:</span>
+                      <span
+                        className={`tabular-nums ${
+                          (accountingData.arus_kas.subtotal_pendanaan || 0) >= 0
+                            ? "text-[var(--signal-cleared)]"
+                            : "text-[var(--signal-unpaid)]"
+                        }`}
+                      >
+                        {(accountingData.arus_kas.subtotal_pendanaan || 0) >= 0
+                          ? formatRupiah(accountingData.arus_kas.subtotal_pendanaan || 0)
+                          : `(${formatRupiah(Math.abs(accountingData.arus_kas.subtotal_pendanaan || 0))})`}
                       </span>
                     </div>
                   </div>
@@ -1873,6 +1984,47 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
                   </div>
                 )}
 
+                {dailyCashflowData &&
+                  ((dailyCashflowData.total_reimbursement_out || 0) > 0 ||
+                    (dailyCashflowData.total_transfer_in || 0) > 0 ||
+                    (dailyCashflowData.total_transfer_out || 0) > 0 ||
+                    (dailyCashflowData.total_transfer_admin_fee || 0) > 0) && (
+                    <div className="px-4 py-2 border-b border-[color:var(--ledger-hairline)] bg-[var(--ledger-recessed)] flex flex-wrap items-center gap-x-5 gap-y-1 text-[11px] text-[var(--ledger-muted)]">
+                      {(dailyCashflowData.total_reimbursement_out || 0) > 0 && (
+                        <span>
+                          Ganti Talangan:{" "}
+                          <strong className="text-purple-700 dark:text-purple-300 tabular-nums">
+                            {formatRupiah(dailyCashflowData.total_reimbursement_out || 0)}
+                          </strong>
+                        </span>
+                      )}
+                      {(dailyCashflowData.total_transfer_in || 0) > 0 && (
+                        <span>
+                          Transfer Masuk:{" "}
+                          <strong className="text-[var(--signal-cleared)] tabular-nums">
+                            +{formatRupiah(dailyCashflowData.total_transfer_in || 0)}
+                          </strong>
+                        </span>
+                      )}
+                      {(dailyCashflowData.total_transfer_out || 0) > 0 && (
+                        <span>
+                          Transfer Keluar:{" "}
+                          <strong className="text-[var(--signal-unpaid)] tabular-nums">
+                            -{formatRupiah(dailyCashflowData.total_transfer_out || 0)}
+                          </strong>
+                        </span>
+                      )}
+                      {(dailyCashflowData.total_transfer_admin_fee || 0) > 0 && (
+                        <span>
+                          Biaya Admin Transfer:{" "}
+                          <strong className="text-[var(--ledger-ink)] tabular-nums">
+                            {formatRupiah(dailyCashflowData.total_transfer_admin_fee || 0)}
+                          </strong>
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                 <div className="overflow-x-auto">
                   {isLoadingCashflow ? (
                     <div className="p-6 space-y-2">
@@ -1939,6 +2091,93 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
                     />
                   )}
                 </div>
+
+                {dailyCashflowData?.recent_mutations && dailyCashflowData.recent_mutations.length > 0 && (
+                  <div className="border-t border-[color:var(--ledger-hairline)]">
+                    <div className="px-4 py-2.5 ledger-recessed-subtle border-b border-[color:var(--ledger-hairline)] flex items-center justify-between gap-2 flex-wrap">
+                      <div>
+                        <h5 className="text-xs font-bold text-[var(--ledger-ink)]">
+                          Rincian Mutasi Talangan Diganti &amp; Pemindahan Dana Rekening
+                        </h5>
+                        <p className="text-[11px] text-[var(--ledger-muted)]">
+                          Seluruh transfer talangan dan pemindahan dana yang masuk dalam perhitungan cashflow di atas.
+                        </p>
+                      </div>
+                      <Badge variant="outline" className="text-[10px] font-semibold">
+                        {dailyCashflowData.recent_mutations.length} mutasi
+                      </Badge>
+                    </div>
+                    <div className="divide-y divide-[color:var(--ledger-hairline)] max-h-72 overflow-y-auto">
+                      {dailyCashflowData.recent_mutations.map((m) => (
+                        <div
+                          key={`${m.kind}-${m.id}`}
+                          className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-[var(--ledger-recessed)]/50 transition-colors"
+                        >
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <Badge
+                                variant="outline"
+                                className={`text-[10px] font-semibold ${
+                                  m.kind === "talangan_reimbursement"
+                                    ? "bg-purple-50 text-purple-800 border-purple-200 dark:bg-purple-950/40 dark:text-purple-200 dark:border-purple-800"
+                                    : "bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-200 dark:border-indigo-800"
+                                }`}
+                              >
+                                {m.kind === "talangan_reimbursement"
+                                  ? "Ganti Talangan"
+                                  : "Pemindahan Dana"}
+                              </Badge>
+                              <span className="font-semibold text-[var(--ledger-ink)] truncate">
+                                {m.title}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-[var(--ledger-muted)] flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                              <span className="font-mono-ledger tabular-nums">
+                                {formatDateTimeId(m.timestamp || m.date)}
+                              </span>
+                              <span>
+                                {m.from_account_name} -&gt; {m.to_account_name}
+                              </span>
+                              <span>Oleh: {m.actor_name}</span>
+                              {m.reference_no && (
+                                <span className="font-mono-ledger">Ref: {m.reference_no}</span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-3 shrink-0 justify-between sm:justify-end">
+                            {m.proof_url && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewMutationProof({
+                                    url: m.proof_url!,
+                                    name: m.proof_name,
+                                    title: `Bukti Mutasi - ${m.title}`,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--signal-cleared)] underline"
+                              >
+                                <FileImage className="w-3.5 h-3.5" />
+                                <span>Bukti</span>
+                              </button>
+                            )}
+                            <div className="text-right tabular-nums">
+                              <div className="font-bold text-[var(--ledger-ink)]">
+                                {formatRupiah(m.amount)}
+                              </div>
+                              {m.admin_fee > 0 && (
+                                <div className="text-[10px] text-[var(--ledger-muted)]">
+                                  Admin {formatRupiah(m.admin_fee)}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -2359,8 +2598,26 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
               </div>
             </div>
           )}
+
+          {activeSubTab === "governance" && (
+            <AdvancedAccountingGovernancePanel
+              currentMonth={currentMonth}
+              currentYear={currentYear}
+              isAdmin={isAdmin}
+            />
+          )}
         </>
       )}
+
+      <TransferProofPreviewDialog
+        open={Boolean(previewMutationProof)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewMutationProof(null);
+        }}
+        url={previewMutationProof?.url}
+        fileName={previewMutationProof?.name}
+        title={previewMutationProof?.title}
+      />
     </div>
   );
 };

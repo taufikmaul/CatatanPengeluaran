@@ -19,6 +19,14 @@ from app.api.reconciliation import router as reconciliation_router
 from app.api.menus import router as menus_router, public_menus_router
 from app.api.assets import router as assets_router
 from app.api.ai_chat import router as ai_chat_router
+from app.api.transfer_proofs import router as transfer_proofs_router
+from app.api.accounting_locks import router as accounting_locks_router
+from app.api.accounting_entries import router as accounting_entries_router
+from app.api.loans import router as loans_router
+from app.api.employee_loans import router as employee_loans_router
+from app.api.prepaid_expenses import router as prepaid_expenses_router
+from app.api.inventory_adjustments import router as inventory_adjustments_router
+from app.api.journal_adjustments import router as journal_adjustments_router
 
 api_router = APIRouter(prefix="/api/v1")
 
@@ -40,4 +48,12 @@ api_router.include_router(menus_router)
 api_router.include_router(public_menus_router)
 api_router.include_router(assets_router)
 api_router.include_router(ai_chat_router)
+api_router.include_router(transfer_proofs_router)
+api_router.include_router(accounting_locks_router)
+api_router.include_router(accounting_entries_router)
+api_router.include_router(loans_router)
+api_router.include_router(employee_loans_router)
+api_router.include_router(prepaid_expenses_router)
+api_router.include_router(inventory_adjustments_router)
+api_router.include_router(journal_adjustments_router)
 
