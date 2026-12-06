@@ -7,6 +7,11 @@ import re
 import httpx
 from datetime import date
 from app.config import settings
+from app.services.ai_error_log_service import (
+    ai_operation_context,
+    get_current_ai_operation,
+    record_ai_error,
+)
 
 
 # ──────────────────────────────────────────────
@@ -120,11 +125,33 @@ WAJIB HANYA KELUARKAN JSON VALID. Format Wajib:
 # Core fetch ke Sumopod API
 # ──────────────────────────────────────────────
 
+async def _log_sumopod_error(
+    operation: str,
+    error_type: str,
+    message: str,
+    *,
+    status_code: int | None = None,
+    details: str | None = None,
+) -> dict:
+    await record_ai_error(
+        provider="sumopod",
+        operation=operation,
+        error_type=error_type,
+        status_code=status_code,
+        model_name=settings.sumopod_model,
+        endpoint_url=settings.sumopod_url,
+        error_message=message,
+        details=details,
+    )
+    return {"error": True, "message": message}
+
+
 async def _execute_fetch(messages: list[dict]) -> dict:
     """
     Core async HTTP call ke Sumopod.
     Return parsed dict dengan key 'items' atau 'error'.
     """
+    operation = get_current_ai_operation("extract")
     payload = {
         "model": settings.sumopod_model,
         "messages": messages,
@@ -138,10 +165,33 @@ async def _execute_fetch(messages: list[dict]) -> dict:
     try:
         async with httpx.AsyncClient(timeout=60) as client:
             res = await client.post(settings.sumopod_url, json=payload, headers=headers)
-            data = res.json()
 
-        if "error" in data:
-            raise ValueError(str(data["error"]))
+        raw_status = getattr(res, "status_code", None)
+        status_code = raw_status if isinstance(raw_status, int) else None
+        if status_code is not None and status_code >= 400:
+            raw_text = getattr(res, "text", "") or ""
+            err_detail = raw_text
+            try:
+                err_json = res.json()
+                if isinstance(err_json, dict) and err_json.get("error"):
+                    err_detail = str(err_json["error"])
+            except Exception:
+                pass
+            err_msg = f"HTTP {status_code}: {err_detail}" if err_detail else f"HTTP {status_code} dari Sumopod"
+            return await _log_sumopod_error(
+                operation, "http_error", err_msg, status_code=status_code, details=raw_text or err_detail
+            )
+
+        data = res.json()
+
+        if isinstance(data, dict) and "error" in data and data["error"]:
+            return await _log_sumopod_error(
+                operation,
+                "upstream_error",
+                str(data["error"]),
+                status_code=status_code,
+                details=json.dumps(data, ensure_ascii=False),
+            )
 
         raw = data["choices"][0]["message"]["content"]
 
@@ -316,8 +366,18 @@ async def _execute_fetch(messages: list[dict]) -> dict:
 
         return parsed
 
+    except httpx.TimeoutException as e:
+        return await _log_sumopod_error(operation, "timeout", f"Koneksi ke Sumopod timeout: {e}", details=str(e))
+    except httpx.HTTPError as e:
+        return await _log_sumopod_error(operation, "network_error", f"Gagal terhubung ke Sumopod: {e}", details=str(e))
+    except (json.JSONDecodeError, KeyError, IndexError, TypeError) as e:
+        return await _log_sumopod_error(
+            operation, "invalid_response", f"Format respons Sumopod tidak valid: {e}", details=str(e)
+        )
     except Exception as e:
-        return {"error": True, "message": str(e)}
+        return await _log_sumopod_error(
+            operation, "runtime_error", str(e), details=f"{type(e).__name__}: {e}"
+        )
 
 
 # ──────────────────────────────────────────────
@@ -330,7 +390,8 @@ async def call_ai_text(text: str) -> dict:
         {"role": "system", "content": get_system_prompt()},
         {"role": "user", "content": f'Input: "{text}"'},
     ]
-    return await _execute_fetch(messages)
+    with ai_operation_context("extract_text"):
+        return await _execute_fetch(messages)
 
 
 async def call_ai_image(base64_image: str, caption: str = "") -> dict:
@@ -348,7 +409,8 @@ async def call_ai_image(base64_image: str, caption: str = "") -> dict:
             ],
         },
     ]
-    return await _execute_fetch(messages)
+    with ai_operation_context("extract_image"):
+        return await _execute_fetch(messages)
 
 
 async def call_ai_voice(base64_audio: str) -> dict:
@@ -368,7 +430,8 @@ async def call_ai_voice(base64_audio: str) -> dict:
             ],
         },
     ]
-    return await _execute_fetch(messages)
+    with ai_operation_context("extract_voice"):
+        return await _execute_fetch(messages)
 
 
 async def call_ai_fix_categories(items_to_fix: list[dict]) -> dict:
@@ -393,4 +456,5 @@ async def call_ai_fix_categories(items_to_fix: list[dict]) -> dict:
         {"role": "system", "content": "Anda auditor data keuangan."},
         {"role": "user", "content": prompt},
     ]
-    return await _execute_fetch(messages)
+    with ai_operation_context("autofix_categories"):
+        return await _execute_fetch(messages)

@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 import hmac
 import os
 from fastapi import FastAPI, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from app.config import settings
@@ -78,6 +79,39 @@ app = FastAPI(
 )
 
 
+class SafeGZipMiddleware:
+    """Compress JSON and static responses while leaving SSE streams unbuffered."""
+
+    def __init__(self, app, minimum_size: int = 500, compresslevel: int = 6):
+        self.app = app
+        self.gzip = GZipMiddleware(
+            app, minimum_size=minimum_size, compresslevel=compresslevel
+        )
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            headers = dict(scope.get("headers") or [])
+            accept = headers.get(b"accept", b"").decode("latin1").lower()
+            if "text/event-stream" in accept or path.endswith("/messages"):
+                await self.app(scope, receive, send)
+                return
+        await self.gzip(scope, receive, send)
+
+
+class CachedStaticFiles(StaticFiles):
+    """Serve content-hashed Vite bundles with immutable long-term caching."""
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code == 200 and "cache-control" not in response.headers:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
+app.add_middleware(SafeGZipMiddleware, minimum_size=500, compresslevel=6)
+
+
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
     response = await call_next(request)
@@ -109,15 +143,18 @@ async def redirect_legacy_dashboard(full_path: str = ""):
 # Serve React SPA jika build dist sudah tersedia
 frontend_dist = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend", "dist")
 if os.path.exists(os.path.join(frontend_dist, "assets")):
-    app.mount("/app/assets", StaticFiles(directory=os.path.join(frontend_dist, "assets")), name="app_assets")
-    app.mount("/assets", StaticFiles(directory=os.path.join(frontend_dist, "assets")), name="assets")
+    app.mount("/app/assets", CachedStaticFiles(directory=os.path.join(frontend_dist, "assets")), name="app_assets")
+    app.mount("/assets", CachedStaticFiles(directory=os.path.join(frontend_dist, "assets")), name="assets")
 
 @app.get("/app", response_class=FileResponse)
 @app.get("/app/{full_path:path}", response_class=FileResponse)
 async def serve_react_app(full_path: str = ""):
     index_file = os.path.join(frontend_dist, "index.html")
     if os.path.exists(index_file):
-        return FileResponse(index_file)
+        return FileResponse(
+            index_file,
+            headers={"Cache-Control": "no-cache, must-revalidate"},
+        )
     return JSONResponse(
         {"status": "building", "message": "Frontend React sedang disiapkan. Silakan jalankan build di folder frontend."},
         status_code=503,

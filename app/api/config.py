@@ -13,6 +13,7 @@ from app.config import settings
 from app.models.expense import Expense
 from app.api.deps import require_admin_role, require_auth, validate_upload_file
 from app.api.schemas import (
+    AiProviderConfigTestRequest,
     SystemConfigUpdate,
     MasterDataOptionCreate,
     MasterDataOptionUpdate,
@@ -24,6 +25,16 @@ from app.services.master_data_service import (
     update_master_option,
     delete_master_option,
     reset_master_data_defaults,
+)
+from app.services.ai_config_test_service import (
+    get_ai_providers_config_status,
+    test_ai_provider_connection,
+)
+from app.services.ai_error_log_service import (
+    ai_error_db_context,
+    clear_ai_error_logs,
+    get_ai_error_summary,
+    list_ai_error_logs,
 )
 from app.services.ai_service import call_ai_text, get_system_prompt
 from app.services.sheets_service import (
@@ -129,19 +140,31 @@ async def get_system_config(
     )
     unsynced_count = unsynced_res.scalar() or 0
 
+    def _mask_secret(raw_key: str | None, configured: bool) -> str:
+        cleaned = (raw_key or "").strip()
+        if not configured or not cleaned:
+            return "Belum diatur"
+        if len(cleaned) > 12:
+            return f"{cleaned[:7]}...{cleaned[-4:]}"
+        return "Terkonfigurasi"
+
     tg_token = settings.telegram_token
     tg_masked = f"{tg_token[:6]}...{tg_token[-4:]}" if len(tg_token) > 10 else "Terkonfigurasi"
 
-    ai_key = settings.sumopod_api_key
-    ai_masked = f"{ai_key[:7]}...{ai_key[-4:]}" if len(ai_key) > 12 else "Terkonfigurasi"
+    provider_status = get_ai_providers_config_status()
+    ai_key = settings.sumopod_api_key or ""
+    ai_masked = _mask_secret(ai_key, provider_status["sumopod"]["api_key_configured"])
 
     analysis_key = settings.ai_analysis_api_key or ""
-    if len(analysis_key) > 12:
-        analysis_masked = f"{analysis_key[:7]}...{analysis_key[-4:]}"
-    elif analysis_key:
-        analysis_masked = "Terkonfigurasi"
-    else:
-        analysis_masked = "Belum diatur"
+    analysis_masked = _mask_secret(analysis_key, provider_status["openrouter"]["api_key_configured"])
+
+    try:
+        ai_error_summary = await get_ai_error_summary(db)
+    except Exception:
+        ai_error_summary = {
+            "sumopod": {"error_count": 0, "latest_error": None},
+            "openrouter": {"error_count": 0, "latest_error": None},
+        }
 
     creds_p = resolve_credentials_path(settings.google_credentials_json)
     creds_exist = creds_p.is_file()
@@ -179,7 +202,11 @@ async def get_system_config(
         "telegram_token_masked": tg_masked,
         "telegram_token_configured": bool(tg_token and tg_token != "123456:TEST_BOT_TOKEN"),
         "ai_key_masked": ai_masked,
-        "sumopod_api_key_configured": bool(ai_key and ai_key != "sk-test-sumopod-key"),
+        "sumopod_api_key_configured": provider_status["sumopod"]["api_key_configured"],
+        "sumopod_url_configured": provider_status["sumopod"]["url_configured"],
+        "sumopod_model_configured": provider_status["sumopod"]["model_configured"],
+        "sumopod_configured": provider_status["sumopod"]["configured"],
+        "sumopod_missing_fields": provider_status["sumopod"]["missing_fields"],
         "dashboard_pin_chat_id": settings.dashboard_pin_chat_id or "",
         "dashboard_pin_thread_id": settings.dashboard_pin_thread_id,
         "allowed_thread_id": settings.allowed_thread_id,
@@ -201,9 +228,14 @@ async def get_system_config(
         "ai_url": settings.sumopod_url,
         "ai_model": settings.sumopod_model,
         "ai_analysis_key_masked": analysis_masked,
-        "ai_analysis_api_key_configured": settings._is_api_key_configured(analysis_key),
+        "ai_analysis_api_key_configured": provider_status["openrouter"]["api_key_configured"],
+        "openrouter_url_configured": provider_status["openrouter"]["url_configured"],
+        "openrouter_model_configured": provider_status["openrouter"]["model_configured"],
+        "openrouter_configured": provider_status["openrouter"]["configured"],
+        "openrouter_missing_fields": provider_status["openrouter"]["missing_fields"],
         "ai_analysis_url": settings.ai_analysis_url,
         "ai_analysis_model": settings.ai_analysis_model,
+        "ai_error_summary": ai_error_summary,
         "ai_chat_default_provider": settings.normalize_ai_provider(settings.ai_chat_default_provider),
         "ai_chat_default_model": settings.ai_chat_default_model,
         "ai_chat_openrouter_models": settings.ai_chat_openrouter_models,
@@ -372,9 +404,70 @@ async def upload_google_credentials(
 @router.post("/test-ai", dependencies=[Depends(require_admin_role)])
 async def api_test_ai(
     text: str = Body(..., embed=True),
+    db: AsyncSession = Depends(get_db),
 ):
-    result = await call_ai_text(text.strip())
+    with ai_error_db_context(db):
+        result = await call_ai_text(text.strip())
     return {"ok": not result.get("error"), "result": result}
+
+
+@router.post("/test-ai-provider", dependencies=[Depends(require_admin_role)])
+async def api_test_ai_provider(
+    payload: AiProviderConfigTestRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Uji konfigurasi dan koneksi langsung ke provider AI (Sumopod / OpenRouter)."""
+    try:
+        return await test_ai_provider_connection(
+            provider=payload.provider,
+            api_key=payload.api_key,
+            url=payload.url,
+            model=payload.model,
+            db=db,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        )
+
+
+def _validate_ai_provider_filter(provider: str | None) -> str | None:
+    clean_provider = (provider or "").strip().lower() or None
+    if clean_provider and clean_provider not in ("sumopod", "openrouter", "classai"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Filter provider harus 'sumopod' atau 'openrouter'.",
+        )
+    return clean_provider
+
+
+@router.get("/ai-errors", dependencies=[Depends(require_admin_role)])
+async def api_list_ai_errors(
+    provider: str | None = None,
+    limit: int = 50,
+    db: AsyncSession = Depends(get_db),
+):
+    """Ambil log error penggunaan provider AI (Hermes AI & Sumopod serta OpenRouter)."""
+    clean_provider = _validate_ai_provider_filter(provider)
+    logs = await list_ai_error_logs(db, provider=clean_provider, limit=limit)
+    summary = await get_ai_error_summary(db)
+    return {"ok": True, "summary": summary, "logs": logs}
+
+
+@router.delete("/ai-errors", dependencies=[Depends(require_admin_role)])
+async def api_clear_ai_errors(
+    provider: str | None = None,
+    db: AsyncSession = Depends(get_db),
+):
+    """Hapus log error penggunaan AI (semua atau per provider)."""
+    clean_provider = _validate_ai_provider_filter(provider)
+    deleted_count = await clear_ai_error_logs(db, provider=clean_provider)
+    return {
+        "ok": True,
+        "deleted_count": deleted_count,
+        "message": f"{deleted_count} log error AI berhasil dibersihkan.",
+    }
 
 
 @router.post("/sync-sheets", dependencies=[Depends(require_admin_role)])

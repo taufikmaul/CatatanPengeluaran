@@ -2,7 +2,6 @@ import React from "react";
 import { formatRupiah } from "@/lib/formatters";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { motion } from "framer-motion";
 import { AccountingBreakdownItem, AccountingInflation } from "@/types";
 import {
   Wallet,
@@ -235,12 +234,9 @@ export const StatCards: React.FC<StatCardsProps> = ({
     <div className="space-y-3">
       {/* Banner Notifikasi Reimbursement / Talangan Pending */}
       {reimbursePendingCount > 0 && (
-        <motion.div
-          initial={{ opacity: 0, y: -10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3 }}
+        <div
           onClick={onFilterReimburse}
-          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-purple-50/90 border border-purple-200 rounded-2xl cursor-pointer hover:border-purple-300 transition-all shadow-xs"
+          className="animate-in fade-in slide-in-from-top-2 duration-200 motion-reduce:animate-none flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-purple-50/90 border border-purple-200 rounded-2xl cursor-pointer hover:border-purple-300 transition-all shadow-xs"
         >
           <div className="flex items-center gap-3">
             <div className="p-2 bg-white rounded-xl shadow-2xs text-purple-700">
@@ -261,18 +257,17 @@ export const StatCards: React.FC<StatCardsProps> = ({
           <span className="text-xs font-semibold text-purple-700 bg-white px-3 py-1.5 rounded-xl border border-purple-200 self-start sm:self-auto hover:bg-purple-50">
             Lihat Data Talangan
           </span>
-        </motion.div>
+        </div>
       )}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
         {cards.map((card, i) => {
           const Icon = card.icon;
           return (
-            <motion.div
+            <div
               key={card.title}
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, delay: i * 0.05 }}
+              style={{ animationDelay: `${i * 40}ms` }}
+              className="animate-in fade-in slide-in-from-bottom-2 duration-200 fill-mode-both motion-reduce:animate-none"
             >
               <Card
                 onClick={card.onClick}
@@ -309,7 +304,7 @@ export const StatCards: React.FC<StatCardsProps> = ({
                   </div>
                 </CardContent>
               </Card>
-            </motion.div>
+            </div>
           );
         })}
       </div>
@@ -524,10 +519,9 @@ export const StatCards: React.FC<StatCardsProps> = ({
       {/* 2 Card Terpisah: Tukar Cash & Ongkir Kurir */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
         {/* Card 1: Tukar Cash (Tarik Tunai Karyawan) */}
-        <motion.div
-          initial={{ opacity: 0, y: 15 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, delay: 0.2 }}
+        <div
+          style={{ animationDelay: "120ms" }}
+          className="animate-in fade-in slide-in-from-bottom-2 duration-200 fill-mode-both motion-reduce:animate-none"
         >
           <Card
             onClick={() => onOpenTukarCashOngkir?.("tukar_cash")}
@@ -566,13 +560,12 @@ export const StatCards: React.FC<StatCardsProps> = ({
               </div>
             </CardContent>
           </Card>
-        </motion.div>
+        </div>
 
         {/* Card 2: Biaya Ongkir & Kurir */}
-        <motion.div
-          initial={{ opacity: 0, y: 15 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, delay: 0.25 }}
+        <div
+          style={{ animationDelay: "160ms" }}
+          className="animate-in fade-in slide-in-from-bottom-2 duration-200 fill-mode-both motion-reduce:animate-none"
         >
           <Card
             onClick={() => onOpenTukarCashOngkir?.("ongkir")}
@@ -615,7 +608,7 @@ export const StatCards: React.FC<StatCardsProps> = ({
               </div>
             </CardContent>
           </Card>
-        </motion.div>
+        </div>
       </div>
 
       {/* Monthly Budget Alert Progress Bar (Overall + Per Category) */}

@@ -3,10 +3,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MessageSquareText, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { AiChatPanel } from "@/components/ai-chat/AiChatPanel";
 import { deleteAiChatSession, listAiChatSessions } from "@/lib/aiChatApi";
 import { cn } from "@/lib/utils";
 import type { AiChatSessionSummary } from "@/types";
+
+const preloadAiChatPanel = () => import("@/components/ai-chat/AiChatPanel");
+const LazyAiChatPanel = React.lazy(() =>
+  preloadAiChatPanel().then((m) => ({ default: m.AiChatPanel }))
+);
 
 export interface AiChatWidgetProps {
   sessionId: number | null;
@@ -70,6 +74,8 @@ export function AiChatWidget({
       {!isOpen && (
         <Button
           type="button"
+          onMouseEnter={() => void preloadAiChatPanel()}
+          onFocus={() => void preloadAiChatPanel()}
           onClick={() => setIsOpen(true)}
           aria-label="Buka Asisten Keuangan AI"
           className="fixed bottom-5 right-5 z-40 h-11 gap-2 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-lg transition-transform hover:scale-[1.02] active:scale-[0.98]"
@@ -92,26 +98,35 @@ export function AiChatWidget({
           )}
         >
           <div className="relative flex h-full w-full flex-col overflow-hidden">
-            <AiChatPanel
-              sessionId={sessionId}
-              onSessionChange={onSessionChange}
-              variant="popup"
-              isHistoryOpen={isHistoryOpen}
-              onToggleHistory={() => setIsHistoryOpen((v) => !v)}
-              onExpandFull={() => {
-                setIsOpen(false);
-                setIsHistoryOpen(false);
-                onExpandFull();
-              }}
-              onClosePopup={() => {
-                setIsOpen(false);
-                setIsHistoryOpen(false);
-              }}
-              onNavigateConfig={() => {
-                setIsOpen(false);
-                onNavigateConfig();
-              }}
-            />
+            <React.Suspense
+              fallback={
+                <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-xs text-muted-foreground">
+                  <Spinner className="h-5 w-5 text-primary" />
+                  <span>Menyiapkan Asisten AI...</span>
+                </div>
+              }
+            >
+              <LazyAiChatPanel
+                sessionId={sessionId}
+                onSessionChange={onSessionChange}
+                variant="popup"
+                isHistoryOpen={isHistoryOpen}
+                onToggleHistory={() => setIsHistoryOpen((v) => !v)}
+                onExpandFull={() => {
+                  setIsOpen(false);
+                  setIsHistoryOpen(false);
+                  onExpandFull();
+                }}
+                onClosePopup={() => {
+                  setIsOpen(false);
+                  setIsHistoryOpen(false);
+                }}
+                onNavigateConfig={() => {
+                  setIsOpen(false);
+                  onNavigateConfig();
+                }}
+              />
+            </React.Suspense>
 
             {/* Overlay daftar riwayat sesi di dalam popup */}
             {isHistoryOpen && (

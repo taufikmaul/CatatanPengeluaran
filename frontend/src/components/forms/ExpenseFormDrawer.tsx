@@ -29,8 +29,9 @@ import {
 import { AdaptiveSelect } from "@/components/ui/searchable-select";
 import { HighlightText, SearchMinCharHint } from "@/components/common/HighlightText";
 import { getEffectiveSearchQuery, isSearchTooShort } from "@/lib/searchHighlight";
-import { formatRupiah, toIsoDate } from "@/lib/formatters";
+import { formatDateTimeId, formatRupiah, toIsoDate } from "@/lib/formatters";
 import { DatePicker } from "@/components/ui/date-picker";
+import { ReimburseSettleModal } from "@/components/talangan/ReimburseSettleModal";
 import {
   scanExpenseOcr,
   getExpenseUsers,
@@ -46,6 +47,8 @@ import {
   ScanLine,
   Loader2,
   CheckCircle2,
+  Clock,
+  Edit2,
   ExternalLink,
   Check,
   AlertTriangle,
@@ -73,6 +76,8 @@ interface ExpenseFormDrawerProps {
   isSubmitting?: boolean;
   itemSuggestions?: ItemSuggestion[];
   supplierSuggestions?: string[];
+  canSettleTalangan?: boolean;
+  defaultActorName?: string;
 }
 
 export const ExpenseFormDrawer: React.FC<ExpenseFormDrawerProps> = ({
@@ -93,6 +98,8 @@ export const ExpenseFormDrawer: React.FC<ExpenseFormDrawerProps> = ({
   isSubmitting = false,
   itemSuggestions = [],
   supplierSuggestions = [],
+  canSettleTalangan = true,
+  defaultActorName,
 }) => {
   const {
     control,
@@ -140,6 +147,8 @@ export const ExpenseFormDrawer: React.FC<ExpenseFormDrawerProps> = ({
   const [isAddingCourier, setIsAddingCourier] = useState(false);
   const [assetsList, setAssetsList] = useState<FixedAsset[]>([]);
   const [assetThreshold, setAssetThreshold] = useState<number>(500000);
+  const [reimburseModalMode, setReimburseModalMode] = useState<"settle" | "edit" | null>(null);
+  const [reimburseSnapshot, setReimburseSnapshot] = useState<Partial<Expense> | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -199,6 +208,10 @@ export const ExpenseFormDrawer: React.FC<ExpenseFormDrawerProps> = ({
   const categoryVal = watch("category") || "";
   const userIdVal = watch("user_id");
   const assetIdVal = watch("asset_id");
+  const isReimbursementVal = Boolean(watch("is_reimbursement"));
+  const effectiveReimburseExpense: Expense | null = initialData
+    ? { ...initialData, ...reimburseSnapshot }
+    : null;
   const catProfile = useMemo(() => getCategoryFormProfile(categoryVal), [categoryVal]);
   const isOngkir = catProfile.archetype === "ongkir";
   const isTukarCash = catProfile.archetype === "tukar_cash";
@@ -382,6 +395,8 @@ export const ExpenseFormDrawer: React.FC<ExpenseFormDrawerProps> = ({
   useEffect(() => {
     if (!isOpen) return;
 
+    setReimburseModalMode(null);
+    setReimburseSnapshot(null);
     setSelectedSuggestionHint(null);
     setActiveTab("form");
     setOcrFile(null);
@@ -754,8 +769,14 @@ export const ExpenseFormDrawer: React.FC<ExpenseFormDrawerProps> = ({
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:max-w-2xl md:max-w-4xl lg:max-w-5xl max-h-[94dvh] flex flex-col p-0 overflow-hidden rounded-xl border-border shadow-xl bg-background">
+    <>
+      <Dialog
+        open={isOpen && !reimburseModalMode}
+        onOpenChange={(open) => {
+          if (!open && !reimburseModalMode) onClose();
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:max-w-2xl md:max-w-4xl lg:max-w-5xl max-h-[94dvh] flex flex-col p-0 overflow-hidden rounded-xl border-border shadow-xl bg-background">
         {/* Clean Editorial Header */}
         <DialogHeader className="px-4 sm:px-6 py-3.5 border-b border-border/80 bg-background shrink-0 text-left">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 pr-7">
@@ -1460,6 +1481,83 @@ export const ExpenseFormDrawer: React.FC<ExpenseFormDrawerProps> = ({
                     </div>
                   </div>
 
+                  {!isTukarCash &&
+                    initialData &&
+                    (effectiveReimburseExpense?.is_reimbursement || isReimbursementVal) && (
+                      <div
+                        className={`rounded-lg border p-3 ${
+                          effectiveReimburseExpense?.reimbursed_at
+                            ? "border-purple-300 dark:border-purple-800 bg-purple-50/75 dark:bg-purple-950/35 text-purple-950 dark:text-purple-100"
+                            : "border-amber-300 dark:border-amber-800 bg-amber-50/75 dark:bg-amber-950/35 text-amber-950 dark:text-amber-100"
+                        }`}
+                      >
+                        {!initialData.is_reimbursement && isReimbursementVal ? (
+                          <div className="flex items-start gap-2 text-xs">
+                            <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-300" />
+                            <span>
+                              Simpan perubahan terlebih dahulu agar transaksi tercatat sebagai Talangan sebelum mengisi detail transfer penggantian.
+                            </span>
+                          </div>
+                        ) : effectiveReimburseExpense?.reimbursed_at ? (
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                            <div className="space-y-0.5 min-w-0">
+                              <div className="flex items-center gap-1.5 text-xs font-bold">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300 shrink-0" />
+                                <span>
+                                  Talangan Sudah Diganti · {formatDateTimeId(effectiveReimburseExpense.reimbursed_at, true)}
+                                </span>
+                              </div>
+                              <div className="text-[11px] opacity-90 flex flex-wrap gap-x-2.5 gap-y-0.5">
+                                {effectiveReimburseExpense.reimbursed_bank_account_name && (
+                                  <span>Rekening: {effectiveReimburseExpense.reimbursed_bank_account_name}</span>
+                                )}
+                                {effectiveReimburseExpense.reimbursed_by && (
+                                  <span>Oleh: {effectiveReimburseExpense.reimbursed_by}</span>
+                                )}
+                                {effectiveReimburseExpense.reimbursed_ref && (
+                                  <span className="font-mono">Ref: {effectiveReimburseExpense.reimbursed_ref}</span>
+                                )}
+                              </div>
+                            </div>
+                            {canSettleTalangan && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => setReimburseModalMode("edit")}
+                                className="min-h-[38px] sm:min-h-[34px] px-3 text-xs font-semibold bg-purple-700 hover:bg-purple-800 text-white rounded-lg gap-1.5 shrink-0"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                                <span>Edit Transfer Talangan</span>
+                              </Button>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                            <div className="flex items-start gap-2 text-xs min-w-0">
+                              <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-300" />
+                              <div>
+                                <div className="font-bold">Status: Talangan Belum Diganti</div>
+                                <div className="text-[11px] opacity-90">
+                                  Catat waktu transfer, rekening sumber, dan bukti transfer penggantian ke karyawan.
+                                </div>
+                              </div>
+                            </div>
+                            {canSettleTalangan && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => setReimburseModalMode("settle")}
+                                className="min-h-[38px] sm:min-h-[34px] px-3 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg gap-1.5 shrink-0"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Tandai Sudah Diganti</span>
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                   {invoiceWarning && (
                     <div className="flex items-start gap-2 text-xs text-amber-700 dark:text-amber-400">
                       <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -1535,6 +1633,39 @@ export const ExpenseFormDrawer: React.FC<ExpenseFormDrawerProps> = ({
           </form>
         )}
       </DialogContent>
-    </Dialog>
+      </Dialog>
+
+      {reimburseModalMode && effectiveReimburseExpense && (
+        <ReimburseSettleModal
+          open={Boolean(reimburseModalMode)}
+          onOpenChange={(open) => {
+            if (!open) setReimburseModalMode(null);
+          }}
+          mode={reimburseModalMode}
+          items={[effectiveReimburseExpense]}
+          bankAccounts={bankAccounts}
+          defaultActorName={defaultActorName}
+          onCompleted={({ payloadSnapshot }) => {
+            const nextPatch: Partial<Expense> = {
+              reimbursed_at: payloadSnapshot.reimbursed_at,
+              reimbursed_bank_account_id: payloadSnapshot.bank_account_id,
+              reimbursed_bank_account_name: payloadSnapshot.bank_account_name,
+              reimbursed_by: payloadSnapshot.reimbursed_by,
+              reimbursed_method: payloadSnapshot.pay_method,
+              reimbursed_ref: payloadSnapshot.reference_no,
+              reimbursed_to_account: payloadSnapshot.to_account,
+              reimbursed_proof_url: payloadSnapshot.proof_url,
+              reimbursed_proof_name: payloadSnapshot.proof_name,
+              reimbursed_notes: payloadSnapshot.notes,
+              reimbursed_admin_fee: payloadSnapshot.admin_fee,
+            };
+            if (initialData) {
+              Object.assign(initialData, nextPatch);
+            }
+            setReimburseSnapshot(nextPatch);
+          }}
+        />
+      )}
+    </>
   );
 };

@@ -5,6 +5,7 @@ Setiap tool adalah fungsi async yang bisa dipanggil oleh orchestrator
 from datetime import datetime, date
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.services import ai_service, expense_service
+from app.services.ai_error_log_service import ai_error_db_context
 from app.utils.validators import audit_calculations, is_valid_category, validate_non_zero_expenses
 from app.config import settings
 
@@ -153,7 +154,8 @@ async def tool_autofix_categories(db: AsyncSession) -> dict:
 
     # Proses max 40 item sekaligus
     batch = invalid_items[:40]
-    fix_result = await ai_service.call_ai_fix_categories(batch)
+    with ai_error_db_context(db):
+        fix_result = await ai_service.call_ai_fix_categories(batch)
 
     if fix_result.get("error") or not fix_result.get("items"):
         return {"error": True, "message": "AI gagal memproses"}

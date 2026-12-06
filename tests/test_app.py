@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.connection import Base, get_db
-from app.main import app
+from app.main import app, frontend_dist
 from app.services.dashboard_auth_service import create_session_token, SESSION_COOKIE_NAME
 
 
@@ -38,6 +40,26 @@ class TestUtilityEndpoints:
         response = await client.get("/health")
         assert response.status_code == 200
         assert response.json() == {"status": "ok"}
+
+    async def test_static_caching_and_gzip_headers(self, client):
+        if not os.path.exists(os.path.join(frontend_dist, "index.html")):
+            pytest.skip("frontend/dist belum tersedia di host")
+
+        app_resp = await client.get("/app", headers={"Accept-Encoding": "gzip"})
+        assert app_resp.status_code == 200
+        assert app_resp.headers.get("cache-control") == "no-cache, must-revalidate"
+
+        asset_files = list((Path(frontend_dist) / "assets").glob("*.js"))
+        assert asset_files, "JS assets harus tersedia setelah build"
+        asset_name = asset_files[0].name
+        asset_resp = await client.get(
+            f"/app/assets/{asset_name}",
+            headers={"Accept-Encoding": "gzip"},
+        )
+        assert asset_resp.status_code == 200
+        assert asset_resp.headers.get("cache-control") == "public, max-age=31536000, immutable"
+        if asset_files[0].stat().st_size > 1024:
+            assert asset_resp.headers.get("content-encoding") == "gzip"
 
 
 class TestDashboardRedirects:
@@ -125,4 +147,5 @@ class TestSchemaConsistency:
             "asset_logs",
             "ai_chat_sessions",
             "ai_chat_messages",
+            "ai_error_logs",
         }

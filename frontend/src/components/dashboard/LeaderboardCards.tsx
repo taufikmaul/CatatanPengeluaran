@@ -9,7 +9,6 @@ import {
 } from "@/types";
 import { formatRupiah } from "@/lib/formatters";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { motion } from "framer-motion";
 import {
   ShoppingBag,
   TrendingUp,
@@ -254,11 +253,7 @@ export const LeaderboardCards: React.FC<LeaderboardCardsProps> = ({
       {/* Leaderboard Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
         {/* Card 1: Top Sering Dibeli */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.25 }}
-        >
+        <div className="animate-in fade-in slide-in-from-bottom-2 duration-200 fill-mode-both motion-reduce:animate-none">
           <Card className="h-full flex flex-col justify-between border-[color:var(--ledger-hairline)] shadow-none bg-[var(--ledger-surface)] overflow-hidden">
             <div>
               <CardHeader className="px-3.5 py-2.5 border-b border-[color:var(--ledger-hairline)] ledger-recessed-subtle flex flex-col justify-center gap-1">
@@ -303,13 +298,12 @@ export const LeaderboardCards: React.FC<LeaderboardCardsProps> = ({
               </CardContent>
             </div>
           </Card>
-        </motion.div>
+        </div>
 
         {/* Card 2: Top Item Termahal */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.25, delay: 0.04 }}
+        <div
+          style={{ animationDelay: "40ms" }}
+          className="animate-in fade-in slide-in-from-bottom-2 duration-200 fill-mode-both motion-reduce:animate-none"
         >
           <Card className="h-full flex flex-col justify-between border-[color:var(--ledger-hairline)] shadow-none bg-[var(--ledger-surface)] overflow-hidden">
             <div>
@@ -403,13 +397,12 @@ export const LeaderboardCards: React.FC<LeaderboardCardsProps> = ({
               </CardContent>
             </div>
           </Card>
-        </motion.div>
+        </div>
 
         {/* Card 3: Top Kenaikan Harga */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.25, delay: 0.08 }}
+        <div
+          style={{ animationDelay: "80ms" }}
+          className="animate-in fade-in slide-in-from-bottom-2 duration-200 fill-mode-both motion-reduce:animate-none"
         >
           <Card className="h-full flex flex-col justify-between border-[color:var(--ledger-hairline)] shadow-none bg-[var(--ledger-surface)] overflow-hidden">
             <div>
@@ -457,13 +450,12 @@ export const LeaderboardCards: React.FC<LeaderboardCardsProps> = ({
               </CardContent>
             </div>
           </Card>
-        </motion.div>
+        </div>
 
         {/* Card 4: Top Toko & Supplier */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.25, delay: 0.12 }}
+        <div
+          style={{ animationDelay: "120ms" }}
+          className="animate-in fade-in slide-in-from-bottom-2 duration-200 fill-mode-both motion-reduce:animate-none"
         >
           <Card className="h-full flex flex-col justify-between border-[color:var(--ledger-hairline)] shadow-none bg-[var(--ledger-surface)] overflow-hidden">
             <div>
@@ -509,7 +501,7 @@ export const LeaderboardCards: React.FC<LeaderboardCardsProps> = ({
               </CardContent>
             </div>
           </Card>
-        </motion.div>
+        </div>
       </div>
     </div>
   );

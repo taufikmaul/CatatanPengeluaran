@@ -880,11 +880,20 @@ export interface SystemConfig {
   ai_url: string;
   ai_model: string;
   sumopod_api_key_configured?: boolean;
+  sumopod_url_configured?: boolean;
+  sumopod_model_configured?: boolean;
+  sumopod_configured?: boolean;
+  sumopod_missing_fields?: string[];
   ai_key_masked: string;
   ai_analysis_key_masked?: string;
   ai_analysis_api_key_configured?: boolean;
+  openrouter_url_configured?: boolean;
+  openrouter_model_configured?: boolean;
+  openrouter_configured?: boolean;
+  openrouter_missing_fields?: string[];
   ai_analysis_url?: string;
   ai_analysis_model?: string;
+  ai_error_summary?: AiErrorSummaryMap;
   ai_chat_default_provider?: string;
   ai_chat_default_model?: string;
   ai_chat_openrouter_models?: string;
@@ -2830,6 +2839,55 @@ export interface AccountingPeriodLock {
   unlocked_at?: string | null;
   unlocked_by?: string | null;
   notes?: string | null;
+}
+
+export interface AiErrorLogItem {
+  id: number;
+  provider: "sumopod" | "openrouter" | string;
+  provider_label: string;
+  operation: string;
+  operation_label: string;
+  model_name?: string | null;
+  endpoint_url?: string | null;
+  status_code?: number | null;
+  error_type: string;
+  error_message: string;
+  details?: string | null;
+  created_at: string | null;
+}
+
+export interface AiErrorProviderSummary {
+  error_count: number;
+  latest_error: AiErrorLogItem | null;
+}
+
+export interface AiErrorSummaryMap {
+  sumopod: AiErrorProviderSummary;
+  openrouter: AiErrorProviderSummary;
+}
+
+export interface AiErrorLogListResponse {
+  ok: boolean;
+  summary: AiErrorSummaryMap;
+  logs: AiErrorLogItem[];
+}
+
+export interface AiProviderTestResult {
+  ok: boolean;
+  status: "success" | "error";
+  summary: string;
+  provider: "sumopod" | "openrouter" | string;
+  provider_label: string;
+  model: string;
+  url: string;
+  status_code?: number | null;
+  latency_ms?: number | null;
+  reply_preview?: string | null;
+  error_type?: string | null;
+  error_detail?: string | null;
+  hint?: string | null;
+  tested_at: string;
+  message: string;
 }
 
 

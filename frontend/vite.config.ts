@@ -11,6 +11,7 @@ export default defineConfig({
     },
   },
   build: {
+    target: "es2020",
     chunkSizeWarningLimit: 300,
     rollupOptions: {
       output: {
@@ -44,21 +45,42 @@ export default defineConfig({
               id.includes("/node_modules/lodash/") ||
               id.includes("/node_modules/fast-equals") ||
               id.includes("/node_modules/recharts-scale") ||
-              id.includes("/node_modules/eventemitter3")
+              id.includes("/node_modules/eventemitter3") ||
+              id.includes("/node_modules/react-smooth")
             ) {
               return "vendor-charts-deps";
             }
-            if (
-              id.includes("/node_modules/recharts") ||
-              id.includes("/node_modules/react-smooth")
-            ) {
+            if (id.includes("/node_modules/recharts")) {
               return "vendor-charts";
             }
-            if (id.includes("/node_modules/framer-motion")) {
+            if (
+              id.includes("/node_modules/framer-motion") ||
+              id.includes("/node_modules/motion/")
+            ) {
               return "vendor-motion";
             }
-            if (id.includes("/node_modules/lucide-react")) {
-              return "vendor-icons";
+            if (
+              id.includes("/node_modules/react-markdown") ||
+              id.includes("/node_modules/remark-") ||
+              id.includes("/node_modules/rehype-") ||
+              id.includes("/node_modules/unified") ||
+              id.includes("/node_modules/mdast-") ||
+              id.includes("/node_modules/hast-") ||
+              id.includes("/node_modules/micromark") ||
+              id.includes("/node_modules/unist-") ||
+              id.includes("/node_modules/vfile") ||
+              id.includes("/node_modules/property-information") ||
+              id.includes("/node_modules/decode-named-character-reference") ||
+              id.includes("/node_modules/character-entities") ||
+              id.includes("/node_modules/markdown-table")
+            ) {
+              return "vendor-markdown";
+            }
+            if (
+              id.includes("/node_modules/date-fns") ||
+              id.includes("/node_modules/react-day-picker")
+            ) {
+              return "vendor-dates";
             }
             if (
               id.includes("/node_modules/@radix-ui/") ||
@@ -79,6 +101,9 @@ export default defineConfig({
             if (id.includes("/node_modules/@dnd-kit/")) {
               return "vendor-dnd";
             }
+            if (id.includes("/node_modules/lucide-react")) {
+              return "vendor-icons";
+            }
             if (
               id.includes("/node_modules/axios/") ||
               id.includes("/node_modules/sonner/") ||
@@ -88,21 +113,6 @@ export default defineConfig({
             ) {
               return "vendor-utils";
             }
-          }
-          if (
-            id.includes("/src/components/ui/") &&
-            !id.includes("/src/components/ui/chart.tsx")
-          ) {
-            return "ui-components";
-          }
-          if (id.includes("/src/components/reui/data-grid/")) {
-            return "reui-data-grid";
-          }
-          if (id.includes("/src/components/reui/cascader/")) {
-            return "reui-cascader";
-          }
-          if (id.includes("/src/components/reui/filters/")) {
-            return "reui-filters";
           }
         },
       },

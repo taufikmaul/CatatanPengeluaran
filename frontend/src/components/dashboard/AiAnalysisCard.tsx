@@ -13,7 +13,6 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { motion, AnimatePresence } from "framer-motion";
 import {
   BrainCircuit,
   RefreshCw,
@@ -234,17 +233,18 @@ ${analysis.actionable_recommendations.map((r, i) => `${i + 1}. ${r}`).join("\n")
           </div>
         </div>
 
-        {/* Content Body (Collapsible dengan AnimatePresence) */}
-        <AnimatePresence initial={false}>
-          {!isCollapsed && (
-            <motion.div
-              key="ai-content-body"
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.25, ease: "easeInOut" }}
-              className="overflow-hidden"
-            >
+        {/* Content Body (GPU-composited CSS grid collapse) */}
+        <div
+          aria-hidden={isCollapsed}
+          className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${
+            isCollapsed
+              ? "grid-rows-[0fr] opacity-0 pointer-events-none"
+              : "grid-rows-[1fr] opacity-100"
+          }`}
+        >
+          <div className="min-h-0 overflow-hidden">
+            {!isCollapsed && (
+              <>
               {isLoading ? (
                 <div className="py-6 space-y-4">
                   <div className="flex items-center gap-3">
@@ -441,9 +441,10 @@ ${analysis.actionable_recommendations.map((r, i) => `${i + 1}. ${r}`).join("\n")
                   </div>
                 </div>
               ) : null}
-            </motion.div>
-          )}
-        </AnimatePresence>
+              </>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* Modal Dialog: Laporan Detail Markdown */}

@@ -1,5 +1,4 @@
 import React from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import { BankAccount } from "@/types";
 import { formatRupiah } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
@@ -15,8 +14,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
-
-const LEDGER_EASE = [0.23, 1, 0.32, 1] as const;
 
 export interface LedgerCompositionSegment {
   key: string;
@@ -322,10 +319,11 @@ export function LedgerStatusTabs<T extends string>({
               </span>
             )}
             {isActive && (
-              <motion.span
-                layoutId={layoutId}
-                transition={{ duration: 0.18, ease: LEDGER_EASE }}
-                className={cn("absolute inset-x-2 bottom-0 h-[2px] rounded-full", accentClassName)}
+              <span
+                className={cn(
+                  "absolute inset-x-2 bottom-0 h-[2px] rounded-full transition-all duration-150",
+                  accentClassName
+                )}
               />
             )}
           </button>
@@ -343,6 +341,7 @@ interface LedgerBatchDockProps {
   bankAccounts: BankAccount[];
   bankAccountId: string;
   onBankAccountChange: (val: string) => void;
+  hideBankSelector?: boolean;
   primaryAction: {
     label: string;
     onClick: () => void;
@@ -354,6 +353,14 @@ interface LedgerBatchDockProps {
     label: string;
     onClick: () => void;
     disabled?: boolean;
+    className?: string;
+    icon?: React.ReactNode;
+  };
+  tertiaryAction?: {
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+    className?: string;
     icon?: React.ReactNode;
   };
   onClear: () => void;
@@ -372,8 +379,10 @@ export const LedgerBatchDock: React.FC<LedgerBatchDockProps> = ({
   bankAccounts,
   bankAccountId,
   onBankAccountChange,
+  hideBankSelector = false,
   primaryAction,
   secondaryAction,
+  tertiaryAction,
   onClear,
   blockedMessage,
 }) => {
@@ -389,18 +398,14 @@ export const LedgerBatchDock: React.FC<LedgerBatchDockProps> = ({
     [bankAccounts]
   );
 
+  if (selectedCount <= 0) return null;
+
   return (
-    <AnimatePresence>
-      {selectedCount > 0 && (
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: 10 }}
-          transition={{ duration: 0.18, ease: LEDGER_EASE }}
-          role="region"
-          aria-label="Aksi pilihan massal"
-          className="sticky bottom-2.5 z-30 rounded-xl border border-[color:var(--ledger-hairline)] ledger-surface-dock backdrop-blur-md shadow-lg px-3.5 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5"
-        >
+    <div
+      role="region"
+      aria-label="Aksi pilihan massal"
+      className="sticky bottom-2.5 z-30 animate-in fade-in slide-in-from-bottom-2 duration-150 motion-reduce:animate-none rounded-xl border border-[color:var(--ledger-hairline)] ledger-surface-dock backdrop-blur-md shadow-lg px-3.5 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5"
+    >
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <span className="text-xs font-bold text-[var(--ledger-ink)] tabular-nums">
               {selectedCount} {itemLabel} terpilih
@@ -420,7 +425,7 @@ export const LedgerBatchDock: React.FC<LedgerBatchDockProps> = ({
               </span>
             ) : (
               <>
-                {bankAccounts.length > 0 && (
+                {!hideBankSelector && bankAccounts.length > 0 && (
                   <div className="w-full sm:w-56">
                     <AdaptiveSelect
                       value={bankAccountId}
@@ -455,10 +460,30 @@ export const LedgerBatchDock: React.FC<LedgerBatchDockProps> = ({
                     variant="outline"
                     onClick={secondaryAction.onClick}
                     disabled={secondaryAction.disabled}
-                    className="min-h-[40px] sm:min-h-[36px] px-3 text-xs font-semibold rounded-lg gap-1.5 ledger-press"
+                    className={cn(
+                      "min-h-[40px] sm:min-h-[36px] px-3 text-xs font-semibold rounded-lg gap-1.5 ledger-press",
+                      secondaryAction.className
+                    )}
                   >
                     {secondaryAction.icon}
                     <span>{secondaryAction.label}</span>
+                  </Button>
+                )}
+
+                {tertiaryAction && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={tertiaryAction.onClick}
+                    disabled={tertiaryAction.disabled}
+                    className={cn(
+                      "min-h-[40px] sm:min-h-[36px] px-3 text-xs font-semibold rounded-lg gap-1.5 ledger-press",
+                      tertiaryAction.className
+                    )}
+                  >
+                    {tertiaryAction.icon}
+                    <span>{tertiaryAction.label}</span>
                   </Button>
                 )}
               </>
@@ -474,9 +499,7 @@ export const LedgerBatchDock: React.FC<LedgerBatchDockProps> = ({
               Batal
             </Button>
           </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+        </div>
   );
 };
 

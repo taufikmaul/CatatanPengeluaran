@@ -268,9 +268,19 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
     }
   };
 
+  const isChildModalOpen = Boolean(
+    reimburseModalMode || previewProof || isUnmarkConfirmOpen
+  );
+
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-xl max-h-[92vh] overflow-y-auto rounded-3xl p-6 sm:p-7">
+    <>
+      <Dialog
+        open={isOpen && !isChildModalOpen}
+        onOpenChange={(open) => {
+          if (!open && !isChildModalOpen) onClose();
+        }}
+      >
+        <DialogContent className="max-w-xl max-h-[92vh] overflow-y-auto rounded-3xl p-6 sm:p-7">
         <DialogHeader className="mb-1">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2">
@@ -734,11 +744,11 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
                           <Button
                             type="button"
                             size="sm"
-                            variant="outline"
                             onClick={() => setReimburseModalMode("edit")}
-                            className="h-8 px-2.5 text-[11px] font-semibold text-purple-800 hover:bg-purple-100/70 border-purple-300 rounded-lg"
+                            className="h-8 px-2.5 text-[11px] font-semibold bg-purple-700 hover:bg-purple-800 text-white rounded-lg gap-1"
                           >
-                            Edit Transfer
+                            <Edit2 className="w-3 h-3" />
+                            <span>Edit Transfer</span>
                           </Button>
                           <Button
                             type="button"
@@ -1203,6 +1213,7 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
           </div>
         </div>
       </DialogContent>
+      </Dialog>
 
       {reimburseModalMode && (
         <ReimburseSettleModal
@@ -1252,6 +1263,6 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
         isPending={isSettleLoading}
         onConfirm={handleConfirmUnmarkReimbursement}
       />
-    </Dialog>
+    </>
   );
 };

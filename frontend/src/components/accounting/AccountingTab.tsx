@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { getAccountingReport, getDailyCashflow, exportDailyCashflowCsv, getAccountingPeriodLocks, api } from "@/lib/api";
 import { AccountingReportData, AccountLineItem, Expense, DailyCashflowResponse } from "@/types";
 import { formatRupiah, formatDateId, formatDateTimeId, getCategoryColor } from "@/lib/formatters";
@@ -44,9 +45,11 @@ import {
   ShieldAlert,
   ArrowUpRight,
   ArrowDownRight,
+  Edit2,
   Eye,
   FileImage,
   Info,
+  Loader2,
   Lock,
 } from "lucide-react";
 
@@ -101,11 +104,27 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
   // State & Query untuk Arus Kas Harian (Daily Cashflow)
   const [selectedCashflowAccount, setSelectedCashflowAccount] = useState<number | null>(null);
   const [isExportingCashflow, setIsExportingCashflow] = useState(false);
+  const [loadingMutationExpenseId, setLoadingMutationExpenseId] = useState<number | null>(null);
   const [previewMutationProof, setPreviewMutationProof] = useState<{
     url: string;
     name?: string | null;
     title?: string;
   } | null>(null);
+
+  const handleInspectMutationExpense = async (expenseId: number) => {
+    if (!onViewExpense || loadingMutationExpenseId !== null) return;
+    setLoadingMutationExpenseId(expenseId);
+    try {
+      const { data } = await api.get<Expense>(`/expenses/${expenseId}`);
+      onViewExpense(data);
+    } catch (err: any) {
+      toast.error(
+        err?.response?.data?.detail || "Gagal memuat detail transaksi penggantian talangan."
+      );
+    } finally {
+      setLoadingMutationExpenseId(null);
+    }
+  };
 
   // Query Data Akuntansi
   const {
@@ -2145,7 +2164,24 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-3 shrink-0 justify-between sm:justify-end">
+                          <div className="flex items-center gap-2.5 shrink-0 justify-between sm:justify-end flex-wrap">
+                            {m.kind === "talangan_reimbursement" &&
+                              m.expense_id &&
+                              onViewExpense && (
+                                <button
+                                  type="button"
+                                  disabled={loadingMutationExpenseId === m.expense_id}
+                                  onClick={() => handleInspectMutationExpense(m.expense_id!)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-purple-300 dark:border-purple-700 bg-purple-50 dark:bg-purple-950/50 text-purple-800 dark:text-purple-200 hover:bg-purple-100 text-[11px] font-semibold transition-colors disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+                                >
+                                  {loadingMutationExpenseId === m.expense_id ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Edit2 className="w-3 h-3" />
+                                  )}
+                                  <span>Detail / Edit</span>
+                                </button>
+                              )}
                             {m.proof_url && (
                               <button
                                 type="button"

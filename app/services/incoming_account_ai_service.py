@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models.bank_account import BankAccount
 from app.models.incoming_transaction import IncomingTransaction
+from app.services.ai_error_log_service import ai_error_db_context, record_ai_error
 from app.services.bank_account_service import (
     _parse_mappings,
     normalize_channel_key,
@@ -286,16 +287,38 @@ async def _call_llm_for_account_mapping(
     Mengembalikan (parsed_map_by_group_key | None, model_used | None, error_reason | None).
     """
     if settings._is_api_key_configured(settings.ai_analysis_api_key):
+        provider = "openrouter"
         api_key = settings.ai_analysis_api_key.strip()
         url = (settings.ai_analysis_url or "https://openrouter.ai/api/v1/chat/completions").strip()
         model = (settings.ai_analysis_model or "openai/gpt-4o-mini").strip()
     else:
+        provider = "sumopod"
         api_key = (settings.sumopod_api_key or "").strip()
         url = (settings.sumopod_url or "https://ai.sumopod.com/v1/chat/completions").strip()
         model = (settings.sumopod_model or "seed-2-0-mini").strip()
 
-    if not api_key or not url or not model:
-        return None, None, "Kunci API AI belum dikonfigurasi, menggunakan aturan pencocokan otomatis."
+    async def _log_mapping_err(
+        error_type: str,
+        message: str,
+        *,
+        status_code: int | None = None,
+        details: str | None = None,
+    ) -> None:
+        await record_ai_error(
+            provider=provider,
+            operation="incoming_account_mapping",
+            error_type=error_type,
+            status_code=status_code,
+            model_name=model,
+            endpoint_url=url,
+            error_message=message,
+            details=details,
+        )
+
+    if not settings._is_api_key_configured(api_key) or not url or not model:
+        msg = "Kunci API AI belum dikonfigurasi, menggunakan aturan pencocokan otomatis."
+        await _log_mapping_err("config_error", msg)
+        return None, None, msg
 
     acc_by_id = {a.id: a for a in accounts}
     accounts_payload = [
@@ -376,11 +399,31 @@ async def _call_llm_for_account_mapping(
             res = await client.post(url, json=payload, headers=headers)
             if res.status_code != 200:
                 logger.warning("AI account mapping API status %s: %s", res.status_code, res.text[:300])
+                await _log_mapping_err(
+                    "http_error",
+                    f"Mapping rekening AI mengembalikan HTTP {res.status_code}",
+                    status_code=res.status_code,
+                    details=res.text,
+                )
                 return None, model, f"Layanan AI mengembalikan status {res.status_code}, menggunakan pencocokan aturan lokal."
             data = res.json()
+            if isinstance(data, dict) and data.get("error"):
+                await _log_mapping_err(
+                    "upstream_error",
+                    str(data["error"]),
+                    status_code=res.status_code,
+                    details=json.dumps(data, ensure_ascii=False),
+                )
+                return None, model, "Layanan AI mengembalikan error, menggunakan pencocokan aturan lokal."
             raw_content = data["choices"][0]["message"]["content"]
             parsed = _extract_json_object(raw_content)
             if not parsed or not isinstance(parsed.get("mappings"), list):
+                await _log_mapping_err(
+                    "invalid_response",
+                    "Format respons mapping rekening AI tidak valid.",
+                    status_code=res.status_code,
+                    details=raw_content,
+                )
                 return None, model, "Format respons AI tidak valid, menggunakan pencocokan aturan lokal."
 
             result_map: dict[str, dict[str, Any]] = {}
@@ -410,8 +453,21 @@ async def _call_llm_for_account_mapping(
                     "reason": reason[:220],
                 }
             return result_map, model, None
+    except httpx.TimeoutException as exc:
+        logger.warning("AI account mapping timeout: %s", exc)
+        await _log_mapping_err("timeout", f"Timeout saat mapping rekening AI: {exc}", details=str(exc))
+        return None, model, "Koneksi ke layanan AI timeout, menggunakan pencocokan aturan lokal."
+    except httpx.HTTPError as exc:
+        logger.warning("AI account mapping network error: %s", exc)
+        await _log_mapping_err("network_error", f"Gagal terhubung ke layanan AI: {exc}", details=str(exc))
+        return None, model, "Koneksi ke layanan AI tidak tersedia, menggunakan pencocokan aturan lokal."
     except Exception as exc:
         logger.warning("AI account mapping fallback triggered: %s", exc)
+        await _log_mapping_err(
+            "runtime_error",
+            f"Gagal menjalankan mapping rekening AI: {exc}",
+            details=f"{type(exc).__name__}: {exc}",
+        )
         return None, model, "Koneksi ke layanan AI tidak tersedia, menggunakan pencocokan aturan lokal."
 
 
@@ -550,11 +606,12 @@ async def preview_ai_account_mappings(
             ],
         }
 
-    llm_map, model_used, fallback_reason = await _call_llm_for_account_mapping(
-        accounts=accounts,
-        groups=groups_meta,
-        historical_counts=historical_counts,
-    )
+    with ai_error_db_context(db):
+        llm_map, model_used, fallback_reason = await _call_llm_for_account_mapping(
+            accounts=accounts,
+            groups=groups_meta,
+            historical_counts=historical_counts,
+        )
     engine = "ai" if llm_map is not None else "rules_fallback"
 
     suggestions: list[dict[str, Any]] = []

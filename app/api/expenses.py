@@ -62,6 +62,7 @@ from app.services.expense_service import (
     check_invoice_duplicate,
 )
 from app.services.ai_service import call_ai_image
+from app.services.ai_error_log_service import ai_error_db_context
 
 router = APIRouter(
     prefix="/expenses",
@@ -699,10 +700,11 @@ async def scan_expense_ocr(
     )
 
     b64_img = base64.b64encode(content).decode("utf-8")
-    extracted = await call_ai_image(
-        b64_img,
-        caption="Ekstrak data struk/nota/invoice belanja toko kue Historycake secara teliti",
-    )
+    with ai_error_db_context(db):
+        extracted = await call_ai_image(
+            b64_img,
+            caption="Ekstrak data struk/nota/invoice belanja toko kue Historycake secara teliti",
+        )
 
     if extracted.get("error") or not extracted.get("items"):
         return {

@@ -2075,6 +2075,37 @@ export async function deleteJournalAdjustment(id: number): Promise<void> {
   await api.delete(`/journal-adjustments/${id}`);
 }
 
+export async function testAiProviderConfig(payload: {
+  provider: "sumopod" | "openrouter";
+  api_key?: string;
+  url?: string;
+  model?: string;
+}): Promise<import("@/types").AiProviderTestResult> {
+  const res = await api.post("/config/test-ai-provider", payload);
+  return res.data;
+}
+
+export async function getAiErrorLogs(
+  provider?: "sumopod" | "openrouter",
+  limit = 50
+): Promise<import("@/types").AiErrorLogListResponse> {
+  const params = new URLSearchParams();
+  if (provider) params.set("provider", provider);
+  params.set("limit", String(limit));
+  const res = await api.get(`/config/ai-errors?${params.toString()}`);
+  return res.data;
+}
+
+export async function clearAiErrorLogs(
+  provider?: "sumopod" | "openrouter"
+): Promise<{ ok: boolean; deleted_count: number; message: string }> {
+  const params = new URLSearchParams();
+  if (provider) params.set("provider", provider);
+  const query = params.toString();
+  const res = await api.delete(`/config/ai-errors${query ? `?${query}` : ""}`);
+  return res.data;
+}
+
 
 
 

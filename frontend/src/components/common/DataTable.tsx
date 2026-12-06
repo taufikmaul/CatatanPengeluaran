@@ -13,7 +13,6 @@ import {
   DataGridPagination,
   type DataGridPaginationProps,
 } from "@/components/reui/data-grid/data-grid-pagination";
-import { DataGridScrollArea } from "@/components/reui/data-grid/data-grid-scroll-area";
 import { type DataGridI18nOverrides } from "@/components/reui/data-grid/data-grid-i18n";
 import { ColumnDef, Row, useTable } from "@tanstack/react-table";
 import { cn } from "@/lib/utils";
@@ -199,9 +198,19 @@ function DataTableCore<TData extends object>({
           ) : (
             <>
               <div className={tableWrapperClassName}>
-                <DataGridScrollArea className={scrollAreaClassName}>
-                  <DataGridTable />
-                </DataGridScrollArea>
+                <div
+                  data-slot="data-grid-scroll-area"
+                  className={cn("relative overflow-hidden", scrollAreaClassName)}
+                >
+                  <div
+                    data-slot="scroll-area-viewport"
+                    className="size-full max-h-[inherit] overflow-auto"
+                  >
+                    <div data-slot="scroll-area-content" className="min-w-full">
+                      <DataGridTable />
+                    </div>
+                  </div>
+                </div>
               </div>
               {children
                 ? effectiveSearchQuery

@@ -1,11 +1,23 @@
-import React, { useState, useEffect } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { SystemConfig } from "@/types";
+import React, { useState, useEffect, useRef } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AiChatProviderId,
+  AiErrorLogListResponse,
+  AiProviderTestResult,
+  SystemConfig,
+} from "@/types";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { api, migrateLegacyOngkir, reanalyzeAssets } from "@/lib/api";
+import {
+  api,
+  clearAiErrorLogs,
+  getAiErrorLogs,
+  migrateLegacyOngkir,
+  reanalyzeAssets,
+  testAiProviderConfig,
+} from "@/lib/api";
 import { formatRupiah } from "@/lib/formatters";
 import { toast } from "sonner";
 import { TelegramIcon } from "@/components/ui/TelegramIcon";
@@ -13,6 +25,11 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { MasterDataSection } from "./MasterDataSection";
 import { MonthlyBudgetConfigSection } from "./MonthlyBudgetConfigSection";
 import { BankAccountSection } from "./BankAccountSection";
+import {
+  AiErrorLogPanel,
+  AiProviderStatusBadge,
+  AiProviderTestBox,
+} from "./AiProviderLogSection";
 import {
   Save,
   Bot,
@@ -110,6 +127,34 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({ config, onRefreshConfig })
   const [aiTestResult, setAiTestResult] = useState<any | null>(null);
   const [isAiTesting, setIsAiTesting] = useState(false);
 
+  // AI provider connection tests & error logs
+  const [testingProvider, setTestingProvider] = useState<Record<AiChatProviderId, boolean>>({
+    sumopod: false,
+    openrouter: false,
+  });
+  const [providerTestResult, setProviderTestResult] = useState<
+    Record<AiChatProviderId, AiProviderTestResult | null>
+  >({
+    sumopod: null,
+    openrouter: null,
+  });
+  const [errorLogFilter, setErrorLogFilter] = useState<"all" | AiChatProviderId>("all");
+  const [isClearingAiErrors, setIsClearingAiErrors] = useState(false);
+  const errorLogPanelRef = useRef<HTMLDivElement | null>(null);
+
+  const {
+    data: aiErrorData,
+    isLoading: isAiErrorsLoading,
+    isError: isAiErrorsError,
+    refetch: refetchAiErrors,
+  } = useQuery<AiErrorLogListResponse>({
+    queryKey: ["ai-error-logs", errorLogFilter],
+    queryFn: () =>
+      getAiErrorLogs(errorLogFilter === "all" ? undefined : errorLogFilter, 50),
+    enabled: Boolean(config),
+    staleTime: 15_000,
+  });
+
   // Sync state from config (write-only untuk token & password; selalu kosongkan field rahasia)
   useEffect(() => {
     if (config) {
@@ -200,7 +245,9 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({ config, onRefreshConfig })
 
       const res = await api.put("/config", payload);
       toast.success(res.data.message || "Pengaturan berhasil disimpan!");
+      setProviderTestResult({ sumopod: null, openrouter: null });
       queryClient.invalidateQueries({ queryKey: ["ai-chat-models"] });
+      queryClient.invalidateQueries({ queryKey: ["ai-error-logs"] });
       onRefreshConfig();
     } catch (err: any) {
       toast.error(err.response?.data?.detail || "Gagal menyimpan pengaturan");
@@ -276,12 +323,71 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({ config, onRefreshConfig })
     try {
       const res = await api.post("/config/test-ai", { text: aiTestText });
       setAiTestResult(res.data.result);
-      toast.success("AI berhasil mengekstrak data!");
+      if (res.data.ok) {
+        toast.success("AI berhasil mengekstrak data!");
+      } else {
+        toast.error(res.data.result?.message || "Ekstraksi AI gagal");
+      }
+      queryClient.invalidateQueries({ queryKey: ["ai-error-logs"] });
     } catch (err: any) {
       toast.error(err.response?.data?.detail || "Gagal memproses tes AI");
+      queryClient.invalidateQueries({ queryKey: ["ai-error-logs"] });
     } finally {
       setIsAiTesting(false);
     }
+  };
+
+  const handleTestProviderConfig = async (provider: AiChatProviderId) => {
+    setTestingProvider((prev) => ({ ...prev, [provider]: true }));
+    try {
+      const payload =
+        provider === "sumopod"
+          ? {
+              provider,
+              api_key: sumopodApiKey.trim() || undefined,
+              url: sumopodUrl.trim() || undefined,
+              model: sumopodModel.trim() || undefined,
+            }
+          : {
+              provider,
+              api_key: aiAnalysisApiKey.trim() || undefined,
+              url: aiAnalysisUrl.trim() || undefined,
+              model: aiAnalysisModel.trim() || undefined,
+            };
+      const res = await testAiProviderConfig(payload);
+      setProviderTestResult((prev) => ({ ...prev, [provider]: res }));
+      if (res.ok) {
+        toast.success(res.message);
+      } else {
+        toast.error(res.message);
+      }
+      queryClient.invalidateQueries({ queryKey: ["ai-error-logs"] });
+      onRefreshConfig();
+    } catch (err: any) {
+      const msg = err?.response?.data?.detail || `Gagal menguji konfigurasi ${provider}.`;
+      toast.error(msg);
+    } finally {
+      setTestingProvider((prev) => ({ ...prev, [provider]: false }));
+    }
+  };
+
+  const handleClearAiErrors = async (provider?: AiChatProviderId) => {
+    setIsClearingAiErrors(true);
+    try {
+      const res = await clearAiErrorLogs(provider);
+      toast.success(res.message);
+      queryClient.invalidateQueries({ queryKey: ["ai-error-logs"] });
+      onRefreshConfig();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Gagal membersihkan log error AI.");
+    } finally {
+      setIsClearingAiErrors(false);
+    }
+  };
+
+  const handleFocusErrorLogs = (provider: AiChatProviderId) => {
+    setErrorLogFilter(provider);
+    errorLogPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   const handleCopy = (text: string, label: string) => {
@@ -801,163 +907,270 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({ config, onRefreshConfig })
         </Card>
 
         {/* 2. Sumopod AI Settings */}
-        <Card className="border-slate-200 shadow-sm">
-          <CardHeader className="p-3.5 sm:p-4 pb-2.5">
-            <CardTitle className="text-sm md:text-base font-semibold text-slate-900 flex items-center gap-2">
-              <Cpu className="w-5 h-5 text-blue-600" />
-              Hermes AI & Sumopod Configuration
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="p-3.5 sm:p-4 pt-0 space-y-3">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1">
-                  Sumopod API Key
-                </label>
-                <Input
-                  type={showTokens ? "text" : "password"}
-                  value={sumopodApiKey}
-                  onChange={(e) => setSumopodApiKey(e.target.value)}
-                  placeholder={config.ai_key_masked || "sk-your-sumopod-api-key"}
-                  className="h-10 text-xs rounded-xl"
-                />
-                <span className="text-[11px] text-slate-500 mt-1 block">
-                  Dapatkan di dashboard Sumopod AI
-                </span>
-              </div>
+        {(() => {
+          const errorSummary = aiErrorData?.summary ||
+            config.ai_error_summary || {
+              sumopod: { error_count: 0, latest_error: null },
+              openrouter: { error_count: 0, latest_error: null },
+            };
+          const sumopodSavedConfigured =
+            config.sumopod_configured ??
+            Boolean(
+              config.sumopod_api_key_configured &&
+                (config.ai_url || "").startsWith("http") &&
+                (config.ai_model || "").trim()
+            );
+          const openrouterSavedConfigured =
+            config.openrouter_configured ??
+            Boolean(
+              config.ai_analysis_api_key_configured &&
+                (config.ai_analysis_url || "").startsWith("http") &&
+                (config.ai_analysis_model || "").trim()
+            );
+          const sumopodHasUnsaved =
+            Boolean(sumopodApiKey.trim()) ||
+            sumopodModel.trim() !== (config.ai_model || "seed-2-0-mini").trim() ||
+            sumopodUrl.trim() !==
+              (config.ai_url || "https://ai.sumopod.com/v1/chat/completions").trim();
+          const openrouterHasUnsaved =
+            Boolean(aiAnalysisApiKey.trim()) ||
+            aiAnalysisModel.trim() !==
+              (config.ai_analysis_model || "openai/gpt-4o-mini").trim() ||
+            aiAnalysisUrl.trim() !==
+              (
+                config.ai_analysis_url || "https://openrouter.ai/api/v1/chat/completions"
+              ).trim();
 
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1">
-                  Model AI
-                </label>
-                <div className="flex gap-2">
-                  <select
-                    value={sumopodModel}
-                    onChange={(e) => setSumopodModel(e.target.value)}
-                    className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-medium focus:ring-2 focus:ring-blue-500 flex-1"
-                  >
-                    <option value="seed-2-0-mini">seed-2-0-mini (Cepat & Hemat)</option>
-                    <option value="gpt-4o-mini">gpt-4o-mini</option>
-                    <option value="gpt-4o">gpt-4o</option>
-                    <option value="claude-3-5-sonnet">claude-3-5-sonnet</option>
-                    <option value="claude-3-haiku">claude-3-haiku</option>
-                  </select>
-                  <Input
-                    type="text"
-                    value={sumopodModel}
-                    onChange={(e) => setSumopodModel(e.target.value)}
-                    placeholder="Custom Model"
-                    className="h-10 text-xs rounded-xl w-36"
+          return (
+            <>
+              <Card className="border-slate-200 dark:border-slate-800 shadow-sm">
+                <CardHeader className="p-3.5 sm:p-4 pb-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <CardTitle className="text-sm md:text-base font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                      <Cpu className="w-5 h-5 text-blue-600" />
+                      Hermes AI & Sumopod Configuration
+                    </CardTitle>
+                    <AiProviderStatusBadge
+                      configured={sumopodSavedConfigured}
+                      apiKeyConfigured={Boolean(config.sumopod_api_key_configured)}
+                      errorCount={errorSummary.sumopod?.error_count || 0}
+                      onClickErrorBadge={() => handleFocusErrorLogs("sumopod")}
+                    />
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    Digunakan oleh Hermes AI Bot Telegram (ekstraksi teks, foto struk, voice note), OCR Web, serta fallback AI Chat & Analisis.
+                  </p>
+                </CardHeader>
+                <CardContent className="p-3.5 sm:p-4 pt-0 space-y-3">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                        Sumopod API Key
+                      </label>
+                      <Input
+                        type={showTokens ? "text" : "password"}
+                        value={sumopodApiKey}
+                        onChange={(e) => setSumopodApiKey(e.target.value)}
+                        placeholder={config.ai_key_masked || "sk-your-sumopod-api-key"}
+                        className="h-10 text-xs rounded-xl"
+                      />
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block">
+                        Kosongkan jika tidak ingin mengganti API key yang sudah tersimpan
+                      </span>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                        Model AI
+                      </label>
+                      <div className="flex gap-2">
+                        <select
+                          value={sumopodModel}
+                          onChange={(e) => setSumopodModel(e.target.value)}
+                          className="h-10 rounded-xl border border-input bg-background px-3 text-xs font-medium focus:ring-2 focus:ring-blue-500 flex-1 min-w-0"
+                        >
+                          <option value="seed-2-0-mini">seed-2-0-mini (Cepat & Hemat)</option>
+                          <option value="gpt-4o-mini">gpt-4o-mini</option>
+                          <option value="gpt-4o">gpt-4o</option>
+                          <option value="claude-3-5-sonnet">claude-3-5-sonnet</option>
+                          <option value="claude-3-haiku">claude-3-haiku</option>
+                        </select>
+                        <Input
+                          type="text"
+                          value={sumopodModel}
+                          onChange={(e) => setSumopodModel(e.target.value)}
+                          placeholder="Custom Model"
+                          className="h-10 text-xs rounded-xl w-32 sm:w-36 shrink-0"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="md:col-span-2">
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                        Sumopod Chat Completions Endpoint URL
+                      </label>
+                      <Input
+                        type="text"
+                        value={sumopodUrl}
+                        onChange={(e) => setSumopodUrl(e.target.value)}
+                        placeholder="https://ai.sumopod.com/v1/chat/completions"
+                        className="h-10 text-xs rounded-xl"
+                      />
+                    </div>
+                  </div>
+
+                  <AiProviderTestBox
+                    provider="sumopod"
+                    providerLabel="Hermes AI & Sumopod"
+                    apiKeyConfigured={
+                      Boolean(config.sumopod_api_key_configured) || Boolean(sumopodApiKey.trim())
+                    }
+                    maskedKey={
+                      sumopodApiKey.trim()
+                        ? "Diisi di form"
+                        : config.ai_key_masked || "Belum diatur"
+                    }
+                    urlValue={sumopodUrl}
+                    modelValue={sumopodModel}
+                    hasUnsavedChanges={sumopodHasUnsaved}
+                    isTesting={testingProvider.sumopod}
+                    testResult={providerTestResult.sumopod}
+                    latestError={errorSummary.sumopod?.latest_error || null}
+                    errorCount={errorSummary.sumopod?.error_count || 0}
+                    onRunTest={() => handleTestProviderConfig("sumopod")}
+                    onViewErrorLogs={() => handleFocusErrorLogs("sumopod")}
                   />
-                </div>
-              </div>
+                </CardContent>
+              </Card>
 
-              <div className="md:col-span-2">
-                <label className="text-xs font-semibold text-slate-700 block mb-1">
-                  Sumopod Chat Completions Endpoint URL
-                </label>
-                <Input
-                  type="text"
-                  value={sumopodUrl}
-                  onChange={(e) => setSumopodUrl(e.target.value)}
-                  placeholder="https://ai.sumopod.com/v1/chat/completions"
-                  className="h-10 text-xs rounded-xl"
-                />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+              {/* 3. OpenRouter Settings */}
+              <Card className="border-slate-200 dark:border-slate-800 shadow-sm">
+                <CardHeader className="p-3.5 sm:p-4 pb-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <CardTitle className="text-sm md:text-base font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                      <Cpu className="w-5 h-5 text-emerald-600" />
+                      OpenRouter Configuration
+                    </CardTitle>
+                    <AiProviderStatusBadge
+                      configured={openrouterSavedConfigured}
+                      apiKeyConfigured={Boolean(config.ai_analysis_api_key_configured)}
+                      errorCount={errorSummary.openrouter?.error_count || 0}
+                      onClickErrorBadge={() => handleFocusErrorLogs("openrouter")}
+                    />
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    Digunakan untuk Analisis Keuangan Bulanan, Pemetaan Rekening Masuk AI, dan sebagai provider pilihan pada AI Chatbot.
+                  </p>
+                </CardHeader>
+                <CardContent className="p-3.5 sm:p-4 pt-0 space-y-3">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                        OpenRouter API Key
+                      </label>
+                      <Input
+                        type={showTokens ? "text" : "password"}
+                        value={aiAnalysisApiKey}
+                        onChange={(e) => setAiAnalysisApiKey(e.target.value)}
+                        placeholder={config.ai_analysis_key_masked || "sk-or-v1-..."}
+                        className="h-10 text-xs rounded-xl"
+                      />
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block">
+                        Kosongkan jika tidak ingin mengganti API key yang sudah tersimpan
+                      </span>
+                    </div>
 
-        {/* 3. OpenRouter Settings */}
-        <Card className="border-slate-200 dark:border-slate-800 shadow-sm">
-          <CardHeader className="p-3.5 sm:p-4 pb-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <CardTitle className="text-sm md:text-base font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                <Cpu className="w-5 h-5 text-emerald-600" />
-                OpenRouter Configuration
-              </CardTitle>
-              <Badge
-                variant="outline"
-                className={
-                  config.ai_analysis_api_key_configured
-                    ? "text-xs bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800"
-                    : "text-xs bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
-                }
-              >
-                {config.ai_analysis_api_key_configured ? "Terkonfigurasi" : "Belum Diatur"}
-              </Badge>
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Digunakan untuk Analisis Keuangan Bulanan, Pemetaan Rekening Masuk AI, dan sebagai provider pilihan pada AI Chatbot.
-            </p>
-          </CardHeader>
-          <CardContent className="p-3.5 sm:p-4 pt-0 space-y-3">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                  OpenRouter API Key
-                </label>
-                <Input
-                  type={showTokens ? "text" : "password"}
-                  value={aiAnalysisApiKey}
-                  onChange={(e) => setAiAnalysisApiKey(e.target.value)}
-                  placeholder={config.ai_analysis_key_masked || "sk-or-v1-..."}
-                  className="h-10 text-xs rounded-xl"
-                />
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block">
-                  Kosongkan jika tidak ingin mengganti API key yang sudah tersimpan
-                </span>
-              </div>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                        Model Default OpenRouter
+                      </label>
+                      <Input
+                        type="text"
+                        value={aiAnalysisModel}
+                        onChange={(e) => setAiAnalysisModel(e.target.value)}
+                        placeholder="openai/gpt-4o-mini"
+                        className="h-10 text-xs rounded-xl"
+                      />
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block">
+                        Gunakan format ID model OpenRouter (misal: openai/gpt-4o-mini)
+                      </span>
+                    </div>
 
-              <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                  Model Default OpenRouter
-                </label>
-                <Input
-                  type="text"
-                  value={aiAnalysisModel}
-                  onChange={(e) => setAiAnalysisModel(e.target.value)}
-                  placeholder="openai/gpt-4o-mini"
-                  className="h-10 text-xs rounded-xl"
-                />
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block">
-                  Gunakan format ID model OpenRouter (misal: openai/gpt-4o-mini)
-                </span>
-              </div>
+                    <div className="md:col-span-2">
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+                          OpenRouter Chat Completions Endpoint URL
+                        </label>
+                        {aiAnalysisUrl.includes("classai") && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setAiAnalysisUrl("https://openrouter.ai/api/v1/chat/completions");
+                              if (aiAnalysisModel === "deepseek-v4.1-flash-1017") {
+                                setAiAnalysisModel("openai/gpt-4o-mini");
+                              }
+                            }}
+                            className="h-7 px-2.5 text-[11px] rounded-lg"
+                          >
+                            Gunakan URL OpenRouter
+                          </Button>
+                        )}
+                      </div>
+                      <Input
+                        type="text"
+                        value={aiAnalysisUrl}
+                        onChange={(e) => setAiAnalysisUrl(e.target.value)}
+                        placeholder="https://openrouter.ai/api/v1/chat/completions"
+                        className="h-10 text-xs rounded-xl"
+                      />
+                    </div>
+                  </div>
 
-              <div className="md:col-span-2">
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
-                    OpenRouter Chat Completions Endpoint URL
-                  </label>
-                  {aiAnalysisUrl.includes("classai") && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setAiAnalysisUrl("https://openrouter.ai/api/v1/chat/completions");
-                        if (aiAnalysisModel === "deepseek-v4.1-flash-1017") {
-                          setAiAnalysisModel("openai/gpt-4o-mini");
-                        }
-                      }}
-                      className="h-7 px-2.5 text-[11px] rounded-lg"
-                    >
-                      Gunakan URL OpenRouter
-                    </Button>
-                  )}
-                </div>
-                <Input
-                  type="text"
-                  value={aiAnalysisUrl}
-                  onChange={(e) => setAiAnalysisUrl(e.target.value)}
-                  placeholder="https://openrouter.ai/api/v1/chat/completions"
-                  className="h-10 text-xs rounded-xl"
-                />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+                  <AiProviderTestBox
+                    provider="openrouter"
+                    providerLabel="OpenRouter"
+                    apiKeyConfigured={
+                      Boolean(config.ai_analysis_api_key_configured) ||
+                      Boolean(aiAnalysisApiKey.trim())
+                    }
+                    maskedKey={
+                      aiAnalysisApiKey.trim()
+                        ? "Diisi di form"
+                        : config.ai_analysis_key_masked || "Belum diatur"
+                    }
+                    urlValue={aiAnalysisUrl}
+                    modelValue={aiAnalysisModel}
+                    hasUnsavedChanges={openrouterHasUnsaved}
+                    isTesting={testingProvider.openrouter}
+                    testResult={providerTestResult.openrouter}
+                    latestError={errorSummary.openrouter?.latest_error || null}
+                    errorCount={errorSummary.openrouter?.error_count || 0}
+                    onRunTest={() => handleTestProviderConfig("openrouter")}
+                    onViewErrorLogs={() => handleFocusErrorLogs("openrouter")}
+                  />
+                </CardContent>
+              </Card>
+
+              <AiErrorLogPanel
+                panelRef={errorLogPanelRef}
+                logs={aiErrorData?.logs || []}
+                summary={errorSummary}
+                filterProvider={errorLogFilter}
+                onFilterChange={setErrorLogFilter}
+                isLoading={isAiErrorsLoading}
+                isError={isAiErrorsError}
+                isClearing={isClearingAiErrors}
+                onRefresh={() => {
+                  refetchAiErrors();
+                  onRefreshConfig();
+                }}
+                onClearLogs={handleClearAiErrors}
+              />
+            </>
+          );
+        })()}
 
         {/* 4. AI Chatbot Keuangan Multi-Provider Settings */}
         <Card className="border-slate-200 dark:border-slate-800 shadow-sm">

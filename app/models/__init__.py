@@ -18,6 +18,7 @@ from app.models.menu_product import MenuProduct, MenuIngredient
 from app.models.expense_payment import ExpensePayment
 from app.models.fixed_asset import FixedAsset, AssetMaintenance, AssetLog
 from app.models.ai_chat import AiChatSession, AiChatMessage
+from app.models.ai_error_log import AiErrorLog
 from app.models.transfer_proof import TransferProof
 from app.models.accounting_entry import AccountingEntry
 from app.models.loan import LoanFacility, LoanInstallment
@@ -69,5 +70,6 @@ __all__ = [
     "MenuIngredient",
     "AiChatSession",
     "AiChatMessage",
+    "AiErrorLog",
 ]
 

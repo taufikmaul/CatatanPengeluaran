@@ -8,7 +8,7 @@ import {
   useReducedMotion,
   useSpring,
   type MotionValue,
-} from "motion/react";
+} from "framer-motion";
 
 import { cn } from "@/lib/utils";
 

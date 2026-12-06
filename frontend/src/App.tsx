@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import {
   api,
   createExpenseBatch,
@@ -559,6 +559,7 @@ function MainDashboardApp() {
       return res.data;
     },
     enabled: !!authData?.authenticated && canViewFinancialData,
+    placeholderData: keepPreviousData,
   });
 
   // 2b. Purchase Request Stats for Sidebar Badges
@@ -578,6 +579,9 @@ function MainDashboardApp() {
   const draftWarningCount = draftWarningCountData?.count || 0;
 
   const effectiveSearch = useMemo(() => getEffectiveSearchQuery(search), [search]);
+  const needsMainExpenseList =
+    activeTab === "transactions" ||
+    (activeTab === "overview" && (isMobile || !canViewCharts));
 
   // 3. Expenses List Query (Per Item Mode)
   const {
@@ -607,7 +611,8 @@ function MainDashboardApp() {
       const res = await api.get(`/expenses?${params.toString()}`);
       return res.data;
     },
-    enabled: !!authData?.authenticated && canViewFinancialData && txViewMode === "items",
+    enabled: !!authData?.authenticated && canViewFinancialData && txViewMode === "items" && needsMainExpenseList,
+    placeholderData: keepPreviousData,
   });
 
   // 3a. Grouped Invoice List Query (Default Mode)
@@ -632,7 +637,8 @@ function MainDashboardApp() {
         user_id: selectedUserId,
         review_status: reviewStatusFilter || undefined,
       }),
-    enabled: !!authData?.authenticated && canViewFinancialData && txViewMode === "grouped",
+    enabled: !!authData?.authenticated && canViewFinancialData && txViewMode === "grouped" && needsMainExpenseList,
+    placeholderData: keepPreviousData,
   });
 
   const isExpensesLoading = txViewMode === "grouped" ? isGroupedExpensesLoading : isFlatExpensesLoading;
@@ -649,6 +655,7 @@ function MainDashboardApp() {
     queryKey: ["bank-accounts", "active"],
     queryFn: () => getBankAccounts(true),
     enabled: !!authData?.authenticated && canViewFinancialData,
+    staleTime: 60 * 1000,
   });
 
   // 3b. Expense Users Query
@@ -656,6 +663,7 @@ function MainDashboardApp() {
     queryKey: ["expense-users"],
     queryFn: async () => getExpenseUsers(),
     enabled: !!authData?.authenticated && canViewFinancialData,
+    staleTime: 5 * 60 * 1000,
   });
 
   // 4. System Config Query
@@ -721,13 +729,17 @@ function MainDashboardApp() {
   });
 
   // 5. Autocomplete Suggestions (Master Items + Historical Items & Suppliers)
+  // Muat hanya saat form/modal/pengadaan aktif agar initial dashboard boot tetap ringan
   const { data: suggestionsData } = useQuery<SuggestionsResponse>({
     queryKey: ["suggestions"],
     queryFn: async () => {
       const res = await api.get("/master-items/suggestions");
       return res.data;
     },
-    enabled: !!authData?.authenticated,
+    enabled:
+      !!authData?.authenticated &&
+      (isFormOpen || Boolean(confirmingPackagingExpense) || isProcurementActive),
+    staleTime: 5 * 60 * 1000,
   });
 
   // Mutasi: Create / Update Expense
@@ -1283,39 +1295,49 @@ function MainDashboardApp() {
                         monthName={reportData?.month_name || "Bulan Ini"}
                       />
 
-                      {/* Charts & Analytics Row 1: Category & Payment Methods */}
-                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-                        <div className="lg:col-span-6">
-                          <CategoryDonutChart
-                            categoryData={reportData?.per_kategori || {}}
-                            totalAmount={reportData?.total_lunas || 0}
-                            perAccountGroup={reportData?.per_account_group}
-                            accountingBreakdown={reportData?.accounting_breakdown}
-                          />
+                      {/* Charts & Analytics dibungkus Suspense terpisah agar KPI cards langsung tampil */}
+                      <React.Suspense
+                        fallback={
+                          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                            <div className="h-[290px] rounded-2xl border border-slate-200/80 bg-white/70 animate-pulse" />
+                            <div className="h-[290px] rounded-2xl border border-slate-200/80 bg-white/70 animate-pulse" />
+                          </div>
+                        }
+                      >
+                        {/* Charts & Analytics Row 1: Category & Payment Methods */}
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+                          <div className="lg:col-span-6">
+                            <CategoryDonutChart
+                              categoryData={reportData?.per_kategori || {}}
+                              totalAmount={reportData?.total_lunas || 0}
+                              perAccountGroup={reportData?.per_account_group}
+                              accountingBreakdown={reportData?.accounting_breakdown}
+                            />
+                          </div>
+                          <div className="lg:col-span-6">
+                            <PaymentMethodChart
+                              paymentData={reportData?.per_metode_bayar || {}}
+                              totalAmount={reportData?.total_pengeluaran || 0}
+                            />
+                          </div>
                         </div>
-                        <div className="lg:col-span-6">
-                          <PaymentMethodChart
-                            paymentData={reportData?.per_metode_bayar || {}}
-                            totalAmount={reportData?.total_pengeluaran || 0}
-                          />
-                        </div>
-                      </div>
 
-                      {/* Charts & Analytics Row 2: Daily Trend & Unpaid Orders */}
-                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-                        <div className="lg:col-span-7">
-                          <DailyTrendChart data={reportData?.daily_chart || []} />
+                        {/* Charts & Analytics Row 2: Daily Trend & Unpaid Orders */}
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+                          <div className="lg:col-span-7">
+                            <DailyTrendChart data={reportData?.daily_chart || []} />
+                          </div>
+                          <div className="lg:col-span-5">
+                            <UnpaidOrdersCard
+                              unpaidList={reportData?.list_hutang || []}
+                              onMarkPaid={(id) => toggleStatusMutation.mutate({ id, newStatus: "Lunas" })}
+                              onViewAll={() => {
+                                navigate("/unpaid");
+                              }}
+                            />
+                          </div>
                         </div>
-                        <div className="lg:col-span-5">
-                          <UnpaidOrdersCard
-                            unpaidList={reportData?.list_hutang || []}
-                            onMarkPaid={(id) => toggleStatusMutation.mutate({ id, newStatus: "Lunas" })}
-                            onViewAll={() => {
-                              navigate("/unpaid");
-                            }}
-                          />
-                        </div>
-                      </div>
+                      </React.Suspense>
                     </div>
                     </React.Suspense>
                   )
@@ -2367,6 +2389,8 @@ function MainDashboardApp() {
               isSubmitting={saveMutation.isPending || batchSaveMutation.isPending}
               itemSuggestions={suggestionsData?.items || []}
               supplierSuggestions={suggestionsData?.suppliers || []}
+              canSettleTalangan={canSettleTalangan}
+              defaultActorName={isOwner ? "Owner" : (authData?.user || authData?.username || "Admin")}
             />
           </React.Suspense>
         )}

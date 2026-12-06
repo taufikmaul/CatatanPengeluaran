@@ -16,6 +16,7 @@ from sqlalchemy.orm import selectinload
 
 from app.config import settings
 from app.models.ai_chat import AiChatMessage, AiChatSession
+from app.services.ai_error_log_service import record_ai_error
 from app.services.ai_chat_tools import (
     AI_CHAT_TOOL_LABELS,
     AI_CHAT_TOOL_SCHEMAS,
@@ -420,6 +421,33 @@ async def stream_chat_response(
         yield format_sse_event("error", {"message": "Pesan tidak boleh kosong."})
         return
 
+    logged_provider = (
+        settings.normalize_ai_provider(provider)
+        if (provider or "").strip()
+        else settings.get_ai_chat_catalog()["default_provider"]
+    )
+    logged_model = (model_id or "").strip() or None
+    logged_url: str | None = None
+
+    async def _log_chat_err(
+        error_type: str,
+        message: str,
+        *,
+        status_code: int | None = None,
+        details: str | None = None,
+    ) -> None:
+        await record_ai_error(
+            provider=logged_provider,
+            operation="ai_chat",
+            error_type=error_type,
+            status_code=status_code,
+            model_name=logged_model,
+            endpoint_url=logged_url,
+            error_message=message,
+            details=details,
+            session_factory=session_factory,
+        )
+
     try:
         async with session_factory() as db:
             chat_session = await db.get(AiChatSession, session_id)
@@ -427,14 +455,24 @@ async def stream_chat_response(
                 yield format_sse_event("error", {"message": "Sesi percakapan tidak ditemukan."})
                 return
 
+            if not (provider or "").strip() and chat_session.provider:
+                logged_provider = settings.normalize_ai_provider(chat_session.provider)
+            if not logged_model and chat_session.model_id:
+                logged_model = chat_session.model_id
+
             try:
                 resolved_provider, resolved_model, api_url, api_key = resolve_provider_config(
                     provider=provider or chat_session.provider,
                     model_id=model_id or chat_session.model_id,
                 )
             except ValueError as exc:
+                await _log_chat_err("config_error", str(exc))
                 yield format_sse_event("error", {"message": str(exc)})
                 return
+
+            logged_provider = resolved_provider
+            logged_model = resolved_model
+            logged_url = api_url
 
             # Simpan pesan user segera
             user_row = AiChatMessage(
@@ -522,19 +560,40 @@ async def stream_chat_response(
                                 "content": _build_system_prompt(fallback_snapshot=snapshot),
                             }
                             use_tools = False
-                            async for kind, val in _stream_completion_round(
-                                http_client,
-                                url=api_url,
-                                api_key=api_key,
-                                model=resolved_model,
-                                messages=llm_messages,
-                                tools=None,
-                            ):
-                                if kind == "delta":
-                                    assistant_chunks.append(val)
-                                    yield format_sse_event("delta", {"text": val})
-                                elif kind == "round_done":
-                                    round_result = val
+                            try:
+                                async for kind, val in _stream_completion_round(
+                                    http_client,
+                                    url=api_url,
+                                    api_key=api_key,
+                                    model=resolved_model,
+                                    messages=llm_messages,
+                                    tools=None,
+                                ):
+                                    if kind == "delta":
+                                        assistant_chunks.append(val)
+                                        yield format_sse_event("delta", {"text": val})
+                                    elif kind == "round_done":
+                                        round_result = val
+                            except _UpstreamHttpError as fallback_err:
+                                logger.error(
+                                    "AI Chat fallback upstream error (%s/%s): HTTP %s - %s",
+                                    resolved_provider,
+                                    resolved_model,
+                                    fallback_err.status_code,
+                                    fallback_err.body[:300],
+                                )
+                                err_msg = (
+                                    f"Layanan AI ({resolved_provider}) mengembalikan error "
+                                    f"HTTP {fallback_err.status_code}. Periksa konfigurasi model atau API key."
+                                )
+                                await _log_chat_err(
+                                    "http_error",
+                                    err_msg,
+                                    status_code=fallback_err.status_code,
+                                    details=fallback_err.body,
+                                )
+                                yield format_sse_event("error", {"message": err_msg})
+                                return
                         else:
                             logger.error(
                                 "AI Chat upstream error (%s/%s): HTTP %s - %s",
@@ -543,15 +602,17 @@ async def stream_chat_response(
                                 http_err.status_code,
                                 http_err.body[:300],
                             )
-                            yield format_sse_event(
-                                "error",
-                                {
-                                    "message": (
-                                        f"Layanan AI ({resolved_provider}) mengembalikan error "
-                                        f"HTTP {http_err.status_code}. Periksa konfigurasi model atau API key."
-                                    )
-                                },
+                            err_msg = (
+                                f"Layanan AI ({resolved_provider}) mengembalikan error "
+                                f"HTTP {http_err.status_code}. Periksa konfigurasi model atau API key."
                             )
+                            await _log_chat_err(
+                                "http_error",
+                                err_msg,
+                                status_code=http_err.status_code,
+                                details=http_err.body,
+                            )
+                            yield format_sse_event("error", {"message": err_msg})
                             return
 
                     tool_calls = round_result.get("tool_calls") or []
@@ -617,6 +678,7 @@ async def stream_chat_response(
                 yield format_sse_event("delta", {"text": final_text})
             elif not final_text:
                 final_text = "Maaf, model AI tidak mengembalikan jawaban. Silakan coba lagi atau ganti model."
+                await _log_chat_err("invalid_response", "Model AI Chat mengembalikan respons kosong.")
                 yield format_sse_event("delta", {"text": final_text})
 
             assistant_row = AiChatMessage(
@@ -646,20 +708,17 @@ async def stream_chat_response(
     except asyncio.CancelledError:
         logger.info("Stream AI Chat dibatalkan oleh klien pada sesi %s.", session_id)
         raise
-    except httpx.TimeoutException:
-        yield format_sse_event(
-            "error",
-            {"message": "Koneksi ke layanan AI timeout. Silakan coba lagi atau pilih model yang lebih cepat."},
-        )
+    except httpx.TimeoutException as exc:
+        err_msg = "Koneksi ke layanan AI timeout. Silakan coba lagi atau pilih model yang lebih cepat."
+        await _log_chat_err("timeout", err_msg, details=str(exc))
+        yield format_sse_event("error", {"message": err_msg})
     except httpx.HTTPError as exc:
         logger.error("Network error AI Chat: %s", exc)
-        yield format_sse_event(
-            "error",
-            {"message": "Gagal terhubung ke server AI. Periksa URL endpoint dan koneksi jaringan."},
-        )
+        err_msg = "Gagal terhubung ke server AI. Periksa URL endpoint dan koneksi jaringan."
+        await _log_chat_err("network_error", err_msg, details=str(exc))
+        yield format_sse_event("error", {"message": err_msg})
     except Exception as exc:
         logger.exception("Unhandled error di stream_chat_response: %s", exc)
-        yield format_sse_event(
-            "error",
-            {"message": f"Terjadi kesalahan internal saat memproses chat ({type(exc).__name__})."},
-        )
+        err_msg = f"Terjadi kesalahan internal saat memproses chat ({type(exc).__name__})."
+        await _log_chat_err("runtime_error", err_msg, details=str(exc))
+        yield format_sse_event("error", {"message": err_msg})

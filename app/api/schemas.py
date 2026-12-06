@@ -912,6 +912,13 @@ class SystemConfigUpdate(BaseModel):
     asset_default_useful_life_months: int | None = None
 
 
+class AiProviderConfigTestRequest(BaseModel):
+    provider: str = Field(..., min_length=1, max_length=32)
+    api_key: str | None = None
+    url: str | None = None
+    model: str | None = None
+
+
 class MonthlyBudgetUpsert(BaseModel):
     year: int
     month: int

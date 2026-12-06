@@ -24,6 +24,7 @@ from app.utils.formatters import (
     is_ongkir_or_tukar_cash,
 )
 from app.config import settings
+from app.services.ai_error_log_service import ai_error_db_context
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +136,29 @@ class HermesAgent:
         sender_name: str = "",
     ) -> None:
         """Proses pesan dari user dan kirim balasan ke Telegram."""
+        with ai_error_db_context(self.db):
+            await self._process_with_context(
+                text=text,
+                has_photo=has_photo,
+                has_voice=has_voice,
+                photo_base64=photo_base64,
+                voice_base64=voice_base64,
+                caption=caption,
+                msg_link=msg_link,
+                sender_name=sender_name,
+            )
 
+    async def _process_with_context(
+        self,
+        text: str = "",
+        has_photo: bool = False,
+        has_voice: bool = False,
+        photo_base64: str | None = None,
+        voice_base64: str | None = None,
+        caption: str = "",
+        msg_link: str = "Private Chat",
+        sender_name: str = "",
+    ) -> None:
         intent, param = classify_intent(text, has_photo, has_voice)
         ctx = await get_user_context(self.db, self.user_id)
 
@@ -857,10 +880,15 @@ class HermesAgent:
 
     async def _handle_config(self) -> None:
         """Tampilkan konfigurasi aktif."""
+        from app.services.ai_config_test_service import get_ai_providers_config_status
+
+        status_map = get_ai_providers_config_status()
+        sumopod_status = "Terkonfigurasi" if status_map["sumopod"]["configured"] else "Belum Diatur"
+        openrouter_status = "Terkonfigurasi" if status_map["openrouter"]["configured"] else "Belum Diatur"
         msg = (
             f"⚙️ *Konfigurasi Aktif:*\n"
-            f"- AI Ekstraksi Struk: *Sumopod AI* (`{settings.sumopod_model}`)\n"
-            f"- AI Analisis & Chat Keuangan: *OpenRouter* (`{settings.ai_analysis_model}`)\n"
+            f"- Hermes AI & Sumopod: *{sumopod_status}* (`{settings.sumopod_model}`)\n"
+            f"- OpenRouter: *{openrouter_status}* (`{settings.ai_analysis_model}`)\n"
             f"- Database: *PostgreSQL / SQLite*"
         )
         await tg.send_message(self.chat_id, msg, self.thread_id)

@@ -106,6 +106,21 @@ type TalanganStatusFilter = "pending" | "reimbursed" | "all";
 type TalanganTypeFilter = "all" | "belanja" | "ongkir";
 type PeriodMode = "all" | "month" | "custom";
 
+/** High-contrast action pill for opening reimbursement transfer editor inside dense ledger rows. */
+const EditTransferChip: React.FC<{
+  onClick: () => void;
+  label?: string;
+}> = ({ onClick, label = "Edit Transfer" }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-purple-300 dark:border-purple-700 bg-purple-50 dark:bg-purple-950/50 text-purple-800 dark:text-purple-200 hover:bg-purple-100 dark:hover:bg-purple-900/60 text-[10px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+  >
+    <Edit2 className="w-2.5 h-2.5 shrink-0" />
+    <span>{label}</span>
+  </button>
+);
+
 const MONTH_NAMES = [
   "Januari",
   "Februari",
@@ -607,7 +622,7 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
     });
   };
 
-  const handleBatchSettle = (action: "mark_reimbursed" | "unmark") => {
+  const handleBatchSettle = (action: "mark_reimbursed" | "edit" | "unmark") => {
     if (!isSettleAllowed) {
       toast.error(
         "Akses ditolak: Admin Input tidak memiliki izin untuk menyetujui penggantian talangan."
@@ -632,6 +647,16 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
         subtitle: "Catat detail transfer gabungan agar sinkron ke Arus Kas & Saldo Rekening.",
         initialBankId: settleBankAccountId,
       });
+    } else if (action === "edit") {
+      const doneChosen = chosenItems.filter((e) => !!e.reimbursed_at);
+      if (doneChosen.length === 0) {
+        toast.info("Tidak ada item berstatus Sudah Diganti untuk diubah detail transfernya.");
+        return;
+      }
+      openSettleModalForItems(doneChosen, "edit", {
+        title: `Edit Detail Transfer (${doneChosen.length} item)`,
+        subtitle: "Perbarui waktu transfer, rekening sumber, penerima, atau bukti transfer.",
+      });
     } else {
       const doneChosen = chosenItems.filter((e) => !!e.reimbursed_at);
       if (doneChosen.length === 0) {
@@ -645,15 +670,20 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
     }
   };
 
-  const selectedNominal = useMemo(() => {
+  const batchSelection = useMemo(() => {
     const sourceItems = isGroupedMode
       ? invoiceGroups.flatMap((grp) => grp.items)
       : expenses;
     const selectedSet = new Set(selectedIds);
-    return sourceItems
-      .filter((e) => selectedSet.has(e.id))
-      .reduce((sum, e) => sum + (e.total_price || 0), 0);
+    const chosen = sourceItems.filter((e) => selectedSet.has(e.id));
+    return {
+      pendingItems: chosen.filter((e) => !e.reimbursed_at),
+      doneItems: chosen.filter((e) => !!e.reimbursed_at),
+      selectedNominal: chosen.reduce((sum, e) => sum + (e.total_price || 0), 0),
+    };
   }, [isGroupedMode, invoiceGroups, expenses, selectedIds]);
+
+  const selectedNominal = batchSelection.selectedNominal;
 
   const executeDeleteExpense = () => {
     if (confirmDeleteId === null) return;
@@ -911,18 +941,14 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                 )}
                 {isSettleAllowed && (
                   <>
-                    <button
-                      type="button"
+                    <EditTransferChip
                       onClick={() => openSettleModalForItems([e], "edit")}
-                      className="text-[10px] font-semibold text-[var(--signal-talangan)] hover:underline"
-                    >
-                      Edit
-                    </button>
+                    />
                     <button
                       type="button"
                       onClick={() => openUnmarkConfirm([e.id], e.item_name)}
                       disabled={settleMutation.isPending}
-                      className="text-[10px] font-medium text-[var(--ledger-muted)] hover:text-rose-600 underline"
+                      className="text-[10px] font-semibold text-rose-700 dark:text-rose-300 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 rounded"
                     >
                       Batal
                     </button>
@@ -1185,18 +1211,14 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                                   )}
                                   {isSettleAllowed && (
                                     <>
-                                      <button
-                                        type="button"
+                                      <EditTransferChip
                                         onClick={() => openSettleModalForItems([item], "edit")}
-                                        className="text-[10px] font-semibold text-[var(--signal-talangan)] hover:underline"
-                                      >
-                                        Edit
-                                      </button>
+                                      />
                                       <button
                                         type="button"
                                         onClick={() => openUnmarkConfirm([item.id], item.item_name)}
                                         disabled={settleMutation.isPending}
-                                        className="text-[10px] font-medium text-[var(--ledger-muted)] hover:text-rose-600 underline"
+                                        className="text-[10px] font-semibold text-rose-700 dark:text-rose-300 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 rounded"
                                       >
                                         Batal
                                       </button>
@@ -1558,18 +1580,14 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                     </button>
                   )}
                   {isSettleAllowed && (
-                    <button
-                      type="button"
+                    <EditTransferChip
                       onClick={() =>
                         openSettleModalForItems(doneItems, "edit", {
                           title: `Edit Detail Transfer - ${grp.user_name || "Karyawan"}`,
                           subtitle: `Perbarui detail transfer untuk ${doneItems.length} item pada nota ini.`,
                         })
                       }
-                      className="text-[10px] font-semibold text-[var(--signal-talangan)] hover:underline"
-                    >
-                      Edit
-                    </button>
+                    />
                   )}
                 </div>
               </div>
@@ -1581,6 +1599,7 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
               (sum, it) => sum + (it.total_price || 0),
               0
             );
+            const firstPartialProof = doneItems.find((it) => !!it.reimbursed_proof_url);
             return (
               <div className="space-y-1 whitespace-nowrap">
                 <Badge
@@ -1595,16 +1614,47 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                 <div className="text-[10px] text-[var(--ledger-muted)] tabular-nums">
                   Sisa {formatRupiah(pendingNominal)}
                 </div>
-                {isSettleAllowed && (
-                  <button
-                    type="button"
-                    onClick={() => handleToggleGroupReimbursed(grp)}
-                    disabled={settleMutation.isPending}
-                    className="text-[11px] font-semibold text-[var(--signal-talangan)] hover:underline block"
-                  >
-                    Lunasi Sisa
-                  </button>
-                )}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {firstPartialProof?.reimbursed_proof_url && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewProof({
+                          url: firstPartialProof.reimbursed_proof_url!,
+                          name: firstPartialProof.reimbursed_proof_name,
+                          title: `Bukti Transfer - ${grp.user_name || grp.supplier || "Talangan"}`,
+                        })
+                      }
+                      className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[var(--signal-cleared)] hover:underline"
+                    >
+                      <FileImage className="w-3 h-3" />
+                      <span>Bukti</span>
+                    </button>
+                  )}
+                  {isSettleAllowed && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleGroupReimbursed(grp)}
+                        disabled={settleMutation.isPending}
+                        className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded"
+                      >
+                        Lunasi Sisa
+                      </button>
+                      {doneItems.length > 0 && (
+                        <EditTransferChip
+                          label={`Edit Transfer (${doneItems.length})`}
+                          onClick={() =>
+                            openSettleModalForItems(doneItems, "edit", {
+                              title: `Edit Detail Transfer - ${grp.user_name || "Karyawan"}`,
+                              subtitle: `Perbarui detail transfer untuk ${doneItems.length} item yang sudah diganti.`,
+                            })
+                          }
+                        />
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
             );
           }
@@ -1631,7 +1681,7 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
             </div>
           );
         },
-        size: 140,
+        size: 165,
       },
       {
         id: "actions",
@@ -1639,16 +1689,17 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
         cell: ({ row }) => {
           const grp = row.original;
           const firstItem = grp.items[0];
+          const viewTarget = grp.items.find((it) => !!it.reimbursed_at) || firstItem;
           const isSingle = grp.items.length === 1;
           const isExpanded = row.getIsExpanded();
           return (
             <div className="flex items-center justify-center gap-0.5 whitespace-nowrap">
-              {onViewExpense && firstItem && (
+              {onViewExpense && viewTarget && (
                 <Button
                   type="button"
                   size="icon"
                   variant="ghost"
-                  onClick={() => onViewExpense(firstItem)}
+                  onClick={() => onViewExpense(viewTarget)}
                   className="h-7 w-7 text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
                   aria-label="Lihat detail nota"
                   title="Lihat Detail Nota"
@@ -2573,7 +2624,7 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                                   {isPartial ? "Lunasi Sisa" : "Tandai Diganti"}
                                 </Button>
                               )}
-                              {isSettleAllowed && isAllDone && (
+                              {isSettleAllowed && doneItems.length > 0 && (
                                 <Button
                                   type="button"
                                   size="sm"
@@ -2584,9 +2635,14 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                                       subtitle: `Perbarui detail transfer untuk ${doneItems.length} item.`,
                                     })
                                   }
-                                  className="min-h-[44px] px-3 rounded-lg text-xs font-semibold text-[var(--signal-talangan)]"
+                                  className="min-h-[44px] px-3 rounded-lg text-xs font-semibold border-purple-300 dark:border-purple-700 bg-purple-50 dark:bg-purple-950/50 text-purple-800 dark:text-purple-200 hover:bg-purple-100 gap-1.5"
                                 >
-                                  Edit Transfer
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                  <span>
+                                    {isPartial
+                                      ? `Edit Transfer (${doneItems.length})`
+                                      : "Edit Transfer"}
+                                  </span>
                                 </Button>
                               )}
                               {(() => {
@@ -2733,9 +2789,10 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                                                 size="sm"
                                                 variant="outline"
                                                 onClick={() => openSettleModalForItems([item], "edit")}
-                                                className="min-h-[44px] px-3 rounded-lg text-xs font-semibold text-[var(--signal-talangan)]"
+                                                className="min-h-[44px] px-3 rounded-lg text-xs font-semibold border-purple-300 dark:border-purple-700 bg-purple-50 dark:bg-purple-950/50 text-purple-800 dark:text-purple-200 hover:bg-purple-100 gap-1.5"
                                               >
-                                                Edit Transfer
+                                                <Edit2 className="w-3.5 h-3.5" />
+                                                <span>Edit Transfer</span>
                                               </Button>
                                               <Button
                                                 type="button"
@@ -2938,9 +2995,10 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                                       size="sm"
                                       variant="outline"
                                       onClick={() => openSettleModalForItems([e], "edit")}
-                                      className="min-h-[44px] px-3 rounded-lg text-xs font-semibold text-[var(--signal-talangan)]"
+                                      className="min-h-[44px] px-3 rounded-lg text-xs font-semibold border-purple-300 dark:border-purple-700 bg-purple-50 dark:bg-purple-950/50 text-purple-800 dark:text-purple-200 hover:bg-purple-100 gap-1.5"
                                     >
-                                      Edit Transfer
+                                      <Edit2 className="w-3.5 h-3.5" />
+                                      <span>Edit Transfer</span>
                                     </Button>
                                     <Button
                                       type="button"
@@ -3013,34 +3071,82 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
       </section>
 
       {/* 5. Floating Batch Settlement Dock */}
-      <LedgerBatchDock
-        selectedCount={selectedIds.length}
-        itemLabel="talangan"
-        totalAmount={selectedNominal}
-        totalLabel="Total Penggantian:"
-        bankAccounts={bankAccounts}
-        bankAccountId={settleBankAccountId}
-        onBankAccountChange={setSettleBankAccountId}
-        blockedMessage={
-          !isSettleAllowed
-            ? "Persetujuan pelunasan hanya oleh Owner"
-            : undefined
-        }
-        primaryAction={{
-          label: `Tandai Sudah Diganti (${selectedIds.length})`,
-          onClick: () => handleBatchSettle("mark_reimbursed"),
-          disabled: settleMutation.isPending,
-          className: "bg-emerald-700 hover:bg-emerald-800 text-white",
-          icon: <CheckCheck className="w-4 h-4" />,
-        }}
-        secondaryAction={{
-          label: "Batal Ganti",
-          onClick: () => handleBatchSettle("unmark"),
-          disabled: settleMutation.isPending,
-          icon: <Undo2 className="w-4 h-4" />,
-        }}
-        onClear={() => setSelectedIds([])}
-      />
+      {(() => {
+        const { pendingItems, doneItems } = batchSelection;
+        const onlyDone = doneItems.length > 0 && pendingItems.length === 0;
+        const mixed = doneItems.length > 0 && pendingItems.length > 0;
+
+        const primaryAction = onlyDone
+          ? {
+              label: `Edit Transfer (${doneItems.length})`,
+              onClick: () => handleBatchSettle("edit"),
+              disabled: settleMutation.isPending,
+              className: "bg-purple-700 hover:bg-purple-800 text-white",
+              icon: <Edit2 className="w-4 h-4" />,
+            }
+          : {
+              label: mixed
+                ? `Tandai Diganti (${pendingItems.length})`
+                : `Tandai Sudah Diganti (${pendingItems.length || selectedIds.length})`,
+              onClick: () => handleBatchSettle("mark_reimbursed"),
+              disabled: settleMutation.isPending,
+              className: "bg-emerald-700 hover:bg-emerald-800 text-white",
+              icon: <CheckCheck className="w-4 h-4" />,
+            };
+
+        const secondaryAction = onlyDone
+          ? {
+              label: `Batal Ganti (${doneItems.length})`,
+              onClick: () => handleBatchSettle("unmark"),
+              disabled: settleMutation.isPending,
+              className:
+                "text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/50",
+              icon: <Undo2 className="w-4 h-4" />,
+            }
+          : mixed
+          ? {
+              label: `Edit Transfer (${doneItems.length})`,
+              onClick: () => handleBatchSettle("edit"),
+              disabled: settleMutation.isPending,
+              className:
+                "text-purple-800 dark:text-purple-200 border-purple-300 dark:border-purple-700 bg-purple-50 dark:bg-purple-950/50 hover:bg-purple-100",
+              icon: <Edit2 className="w-4 h-4" />,
+            }
+          : undefined;
+
+        const tertiaryAction = mixed
+          ? {
+              label: `Batal Ganti (${doneItems.length})`,
+              onClick: () => handleBatchSettle("unmark"),
+              disabled: settleMutation.isPending,
+              className:
+                "text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/50",
+              icon: <Undo2 className="w-4 h-4" />,
+            }
+          : undefined;
+
+        return (
+          <LedgerBatchDock
+            selectedCount={selectedIds.length}
+            itemLabel="talangan"
+            totalAmount={selectedNominal}
+            totalLabel="Total Penggantian:"
+            bankAccounts={bankAccounts}
+            bankAccountId={settleBankAccountId}
+            onBankAccountChange={settleMutation.isPending ? () => {} : setSettleBankAccountId}
+            hideBankSelector={onlyDone}
+            blockedMessage={
+              !isSettleAllowed
+                ? "Persetujuan pelunasan hanya oleh Owner"
+                : undefined
+            }
+            primaryAction={primaryAction}
+            secondaryAction={secondaryAction}
+            tertiaryAction={tertiaryAction}
+            onClear={() => setSelectedIds([])}
+          />
+        );
+      })()}
 
       {/* 6. Transfer Operation Modal, Proof Preview & Confirmation Dialogs */}
       {settleModalState && (

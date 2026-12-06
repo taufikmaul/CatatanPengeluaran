@@ -184,6 +184,11 @@ export const ReimburseSettleModal: React.FC<ReimburseSettleModalProps> = ({
     () => items.reduce((sum, it) => sum + Number(it.total_price || 0), 0),
     [items]
   );
+  // Biaya admin pada pelunasan batch melekat pada item index ke-0, jadi total harus dijumlahkan across all items.
+  const existingBatchAdminFee = useMemo(
+    () => items.reduce((sum, it) => sum + Number(it.reimbursed_admin_fee || 0), 0),
+    [items]
+  );
 
   const uniqueRecipients = useMemo(() => {
     const names = new Set<string>();
@@ -228,7 +233,7 @@ export const ReimburseSettleModal: React.FC<ReimburseSettleModalProps> = ({
       setPayMethod(firstItem.reimbursed_method || "Transfer");
       setReferenceNo(firstItem.reimbursed_ref || "");
       setToAccount(firstItem.reimbursed_to_account || "");
-      setAdminFee(String(Number(firstItem.reimbursed_admin_fee || 0)));
+      setAdminFee(String(existingBatchAdminFee));
       setProofUrl(firstItem.reimbursed_proof_url || "");
       setProofName(firstItem.reimbursed_proof_name || "");
       setShowUrlInput(
@@ -259,7 +264,16 @@ export const ReimburseSettleModal: React.FC<ReimburseSettleModalProps> = ({
       setShowUrlInput(false);
       setNotes("");
     }
-  }, [open, mode, firstItem, bankAccounts, initialBankAccountId, defaultActorName, uniqueRecipients]);
+  }, [
+    open,
+    mode,
+    firstItem,
+    existingBatchAdminFee,
+    bankAccounts,
+    initialBankAccountId,
+    defaultActorName,
+    uniqueRecipients,
+  ]);
 
   const selectedAccount = useMemo(() => {
     if (!bankAccountId) return null;
@@ -270,7 +284,7 @@ export const ReimburseSettleModal: React.FC<ReimburseSettleModalProps> = ({
   const totalOutflow = totalNominal + parsedFee;
   const projectedBalance = selectedAccount
     ? Number(selectedAccount.estimated_balance || 0) -
-      (mode === "settle" ? totalOutflow : parsedFee - Number(firstItem?.reimbursed_admin_fee || 0))
+      (mode === "settle" ? totalOutflow : parsedFee - existingBatchAdminFee)
     : null;
 
   const mutation = useMutation({
