@@ -387,6 +387,7 @@ async def test_ongkir_and_tukar_cash_save_success_keyboard_actions(db):
         assert "💼 Tandai Reimburse" not in all_buttons
         assert "💼 Reimburse: YA (Ubah)" not in all_buttons
         assert "🌐 Lihat Dashboard" not in all_buttons
+        assert "🔗 Lihat Transaksi" not in all_buttons
 
         # 2. Test Tukar Cash save success
         tukar_items = [{
@@ -409,6 +410,7 @@ async def test_ongkir_and_tukar_cash_save_success_keyboard_actions(db):
         assert "💼 Tandai Reimburse" not in all_buttons_tukar
         assert "💼 Reimburse: YA (Ubah)" not in all_buttons_tukar
         assert "🌐 Lihat Dashboard" not in all_buttons_tukar
+        assert "🔗 Lihat Transaksi" not in all_buttons_tukar
 
 
 @pytest.mark.asyncio

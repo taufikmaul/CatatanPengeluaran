@@ -334,7 +334,13 @@ def build_expense_action_keyboard(
         target_url = build_transaction_dashboard_url(
             dashboard_url, target_ids, review_draft=has_draft
         )
-        btn_label = "⚠️ Konfirmasi Kemasan (Web)" if has_draft else "🌐 Lihat Dashboard"
+        has_target_tx = bool([x for x in str(target_ids or "").split(",") if x.strip().isdigit()])
+        if has_draft:
+            btn_label = "⚠️ Konfirmasi Kemasan (Web)"
+        elif has_target_tx:
+            btn_label = "🔗 Lihat Transaksi"
+        else:
+            btn_label = "🌐 Lihat Dashboard"
         rows.append([{"text": btn_label, "url": target_url}])
 
     return {"inline_keyboard": rows}

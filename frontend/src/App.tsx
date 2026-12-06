@@ -494,8 +494,8 @@ function MainDashboardApp() {
   useEffect(() => {
     if (!authData?.authenticated || !canViewFinancialData) return;
     const params = new URLSearchParams(location.search);
-    const confirmParam = params.get("confirm_unit");
-    const expenseParam = params.get("expense_id");
+    const confirmParam = params.get("confirm_unit") || params.get("confirmunit");
+    const expenseParam = params.get("expense_id") || params.get("expenseid");
     const rawTargetId = confirmParam || expenseParam;
     if (!rawTargetId) return;
     const targetId = Number(rawTargetId);
@@ -517,6 +517,7 @@ function MainDashboardApp() {
             setMonthEnd(mNum);
           }
         }
+        setPage(1);
         setHighlightedExpenseId(exp.id);
         if (confirmParam || exp.review_status === "DRAFT_WARNING") {
           setConfirmingPackagingExpense(exp);
@@ -531,7 +532,9 @@ function MainDashboardApp() {
         if (cancelled) return;
         const cleanParams = new URLSearchParams(location.search);
         cleanParams.delete("expense_id");
+        cleanParams.delete("expenseid");
         cleanParams.delete("confirm_unit");
+        cleanParams.delete("confirmunit");
         cleanParams.delete("ids");
         const q = cleanParams.toString();
         navigate(`${location.pathname}${q ? `?${q}` : ""}`, { replace: true });

@@ -469,8 +469,20 @@ def test_telegram_specific_transaction_links():
     )
     url_buttons = [btn for row in kb_confirmed["inline_keyboard"] for btn in row if "url" in btn]
     assert len(url_buttons) == 1
-    assert url_buttons[0]["text"] == "🌐 Lihat Dashboard"
+    assert url_buttons[0]["text"] == "🔗 Lihat Transaksi"
     assert url_buttons[0]["url"] == "https://keuangan.example.com/app/transactions?expense_id=42"
+
+    kb_fallback = build_expense_action_keyboard(
+        ids_str="",
+        is_paid=True,
+        is_reimb=False,
+        dashboard_url="https://keuangan.example.com/app",
+        expenses=[],
+    )
+    fallback_buttons = [btn for row in kb_fallback["inline_keyboard"] for btn in row if "url" in btn]
+    assert len(fallback_buttons) == 1
+    assert fallback_buttons[0]["text"] == "🌐 Lihat Dashboard"
+    assert fallback_buttons[0]["url"] == "https://keuangan.example.com/app"
 
     kb_draft = build_expense_action_keyboard(
         ids_str="42,43",
@@ -488,3 +500,41 @@ def test_telegram_specific_transaction_links():
     assert draft_buttons[0]["url"] == (
         "https://keuangan.example.com/app/transactions?expense_id=43&confirm_unit=43"
     )
+
+
+@pytest.mark.asyncio
+async def test_hermes_draft_warning_uses_markdown_link_preserving_underscores(db):
+    """Pastikan link konfirmasi draft di teks memakai Markdown [label](url) agar _ tidak hilang."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+    from app.agent.hermes import HermesAgent
+    from app.bot import telegram_client as tg
+    from app.config import settings
+
+    edited_messages = []
+
+    async def fake_edit_message(chat_id, message_id, text, reply_markup=None):
+        edited_messages.append({"text": text, "reply_markup": reply_markup})
+        return {"ok": True}
+
+    with patch.object(tg, "edit_message", side_effect=fake_edit_message), \
+         patch.object(settings, "dashboard_url", "https://keuangan.example.com/app"):
+        agent = HermesAgent(db, 1, 12345, None)
+        items = [{"barang": "Gopay Topup", "qty": 1, "satuan": "Pcs", "harga_satuan": 1000000, "total_harga": 1000000}]
+        saved = [SimpleNamespace(
+            id=2111,
+            item_name="Gopay Topup",
+            review_status="DRAFT_WARNING",
+            review_warning="Perlu konfirmasi kemasan",
+            pay_status="Lunas",
+            is_reimbursement=False,
+            pay_method="Transfer",
+            notes="-",
+            category="Operasional",
+        )]
+        await agent._send_save_success(msg_id=501, items=items, saved_expenses=saved)
+
+    assert len(edited_messages) == 1
+    msg_text = edited_messages[0]["text"]
+    assert "[Konfirmasi di Web](https://keuangan.example.com/app/transactions?expense_id=2111&confirm_unit=2111)" in msg_text
+    assert "\n  👉 Konfirmasi: https://" not in msg_text

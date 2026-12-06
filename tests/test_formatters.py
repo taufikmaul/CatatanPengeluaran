@@ -214,7 +214,7 @@ class TestBuildExpenseActionKeyboard:
         assert "🗑️ Batal Simpan" in buttons
         assert "⏳ Set Belum Lunas" in buttons
         assert "💼 Tandai Reimburse" in buttons
-        assert "🌐 Lihat Dashboard" in buttons
+        assert "🔗 Lihat Transaksi" in buttons
 
     def test_ongkir_expense_removes_unpaid_reimb_and_dashboard(self):
         from app.utils.formatters import build_expense_action_keyboard
@@ -228,12 +228,13 @@ class TestBuildExpenseActionKeyboard:
         )
         buttons = [btn["text"] for row in kb["inline_keyboard"] for btn in row]
         assert "🗑️ Batal Simpan" in buttons
-        # Actions to be removed: Set Belum Lunas, Tandai Reimburse, Lihat Dashboard
+        # Actions to be removed: Set Belum Lunas, Tandai Reimburse, Lihat Dashboard / Lihat Transaksi
         assert "⏳ Set Belum Lunas" not in buttons
         assert "✅ Tandai Lunas" not in buttons
         assert "💼 Tandai Reimburse" not in buttons
         assert "💼 Reimburse: YA (Ubah)" not in buttons
         assert "🌐 Lihat Dashboard" not in buttons
+        assert "🔗 Lihat Transaksi" not in buttons
         # Only 1 row with 1 button
         assert len(kb["inline_keyboard"]) == 1
         assert len(kb["inline_keyboard"][0]) == 1
@@ -249,12 +250,13 @@ class TestBuildExpenseActionKeyboard:
         )
         buttons = [btn["text"] for row in kb["inline_keyboard"] for btn in row]
         assert "🗑️ Batal Simpan" in buttons
-        # Actions to be removed: Set Belum Lunas, Tandai Reimburse, Lihat Dashboard
+        # Actions to be removed: Set Belum Lunas, Tandai Reimburse, Lihat Dashboard / Lihat Transaksi
         assert "⏳ Set Belum Lunas" not in buttons
         assert "✅ Tandai Lunas" not in buttons
         assert "💼 Tandai Reimburse" not in buttons
         assert "💼 Reimburse: YA (Ubah)" not in buttons
         assert "🌐 Lihat Dashboard" not in buttons
+        assert "🔗 Lihat Transaksi" not in buttons
         assert len(kb["inline_keyboard"]) == 1
         assert len(kb["inline_keyboard"][0]) == 1
 

@@ -1046,7 +1046,7 @@ class HermesAgent:
                     if dash_url and exp_id is not None
                     else ""
                 )
-                link_line = f"\n  👉 Konfirmasi: {item_link}" if item_link else ""
+                link_line = f"\n  👉 [Konfirmasi di Web]({item_link})" if item_link else ""
                 draft_warnings.append(
                     f"• *{escape_markdown(exp.item_name)}*: {escape_markdown(warn_text)}{link_line}"
                 )
