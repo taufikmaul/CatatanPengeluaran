@@ -6,12 +6,15 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_role, require_roles
+from app.api.deps import get_current_role, require_roles, validate_upload_file
 from app.api.schemas import StorefrontOpnameSubmit, StorefrontSkuCreate
 from app.database.connection import get_db
+from app.services.google_sheet_fetch import fetch_google_sheet_as_xlsx
+from app.services.storefront_opname_import_service import import_storefront_opname_bytes
 from app.services.storefront_opname_service import (
     create_storefront_sku,
     get_daily_opname,
@@ -111,3 +114,67 @@ async def api_list_opname_history(
         limit=limit,
     )
     return {"ok": True, "items": items}
+
+
+class StorefrontOpnameGoogleSheetImportRequest(BaseModel):
+    sheet_url: str = Field(..., min_length=10, max_length=500)
+    dry_run: bool = True
+    months: Optional[list[str]] = None
+    overwrite_existing: bool = False
+
+
+def _parse_months_csv(raw_months: Optional[str]) -> Optional[list[str]]:
+    if not raw_months:
+        return None
+    parts = [p.strip() for p in raw_months.split(",") if p.strip()]
+    return parts or None
+
+
+@router.post("/import/excel", dependencies=[Depends(require_roles(*_ADMIN_CATALOG_ROLES))])
+async def api_import_opname_excel(
+    request: Request,
+    file: UploadFile = File(...),
+    dry_run: bool = Form(True),
+    months: Optional[str] = Form(None),
+    overwrite_existing: bool = Form(False),
+    db: AsyncSession = Depends(get_db),
+):
+    content = await file.read()
+    validate_upload_file(content, file.filename, (".xlsx",), file.content_type)
+    role = get_current_role(request)
+    res = await import_storefront_opname_bytes(
+        db,
+        content,
+        source_name=file.filename or "opname.xlsx",
+        dry_run=dry_run,
+        months=_parse_months_csv(months),
+        overwrite_existing=overwrite_existing,
+        create_missing_skus=True,
+        actor=f"dashboard:{role}:opname_excel_import",
+    )
+    if not dry_run:
+        await db.commit()
+    return {"ok": True, **res}
+
+
+@router.post("/import/google-sheet", dependencies=[Depends(require_roles(*_ADMIN_CATALOG_ROLES))])
+async def api_import_opname_google_sheet(
+    payload: StorefrontOpnameGoogleSheetImportRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    sheet_id, content = await fetch_google_sheet_as_xlsx(payload.sheet_url)
+    role = get_current_role(request)
+    res = await import_storefront_opname_bytes(
+        db,
+        content,
+        source_name=f"Google Sheet ({sheet_id})",
+        dry_run=payload.dry_run,
+        months=payload.months,
+        overwrite_existing=payload.overwrite_existing,
+        create_missing_skus=True,
+        actor=f"dashboard:{role}:opname_gsheet_import",
+    )
+    if not payload.dry_run:
+        await db.commit()
+    return {"ok": True, "sheet_id": sheet_id, **res}

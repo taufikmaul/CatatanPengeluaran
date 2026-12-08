@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import calendar
 import re
+import tempfile
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
@@ -260,6 +261,7 @@ async def import_production_excel_file(
     dry_run: bool = False,
     year: int | None = None,
     month: int | None = None,
+    source_name: str | None = None,
     actor: str = "import:excel",
 ) -> dict[str, Any]:
     """
@@ -321,6 +323,7 @@ async def import_production_excel_file(
 
     inserted_entries = sum(len(v) for v in by_date.values())
     inserted_batches = len(by_date)
+    display_source = source_name or Path(file_path).name
 
     if not dry_run:
         for p_date in sorted(by_date.keys()):
@@ -330,7 +333,7 @@ async def import_production_excel_file(
                     "production_date": p_date,
                     "source_channel": "excel_import",
                     "is_historical_backfill": True,
-                    "notes": f"Import historis dari {Path(file_path).name}",
+                    "notes": f"Import historis dari {display_source}",
                     "entries": by_date[p_date],
                 },
                 actor=actor,
@@ -346,3 +349,33 @@ async def import_production_excel_file(
         "unmapped_products": sorted(unmapped_names),
         "warnings": warnings,
     }
+
+
+async def import_production_excel_bytes(
+    db: AsyncSession,
+    content: bytes,
+    *,
+    source_name: str,
+    dry_run: bool = True,
+    year: int | None = None,
+    month: int | None = None,
+    actor: str = "import:excel",
+) -> dict[str, Any]:
+    """Impor workbook produksi dari bytes (.xlsx upload atau Google Sheet export)."""
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False) as tmp:
+            tmp.write(content)
+            tmp_path = Path(tmp.name)
+        return await import_production_excel_file(
+            db,
+            tmp_path,
+            dry_run=dry_run,
+            year=year,
+            month=month,
+            source_name=source_name,
+            actor=actor,
+        )
+    finally:
+        if tmp_path and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)

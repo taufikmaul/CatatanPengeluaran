@@ -1,6 +1,9 @@
 import React, { useState } from "react";
-import { ClipboardCheck, History, Tags } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ClipboardCheck, FileSpreadsheet, History, Tags } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { SpreadsheetImportDialog } from "@/components/common/SpreadsheetImportDialog";
 import { StorefrontOpnameDailyView } from "./StorefrontOpnameDailyView";
 import { StorefrontOpnameHistoryView } from "./StorefrontOpnameHistoryView";
 import { StorefrontSkuCatalogView } from "./StorefrontSkuCatalogView";
@@ -17,9 +20,11 @@ export const StorefrontOpnameTab: React.FC<StorefrontOpnameTabProps> = ({
   userRole,
   defaultActorName,
 }) => {
+  const queryClient = useQueryClient();
   const canManageCatalog = userRole === "admin" || userRole === "admin_input" || !userRole;
   const [subTab, setSubTab] = useState<OpnameSubTab>("daily");
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIsoLocal());
+  const [importOpen, setImportOpen] = useState(false);
 
   const handleOpenHistoryDate = (opnameDate: string) => {
     setSelectedDate(opnameDate);
@@ -41,14 +46,27 @@ export const StorefrontOpnameTab: React.FC<StorefrontOpnameTabProps> = ({
           </p>
         </div>
 
-        <div
-          role="tablist"
-          aria-label="Navigasi modul opname etalase"
-          className={cn(
-            "grid w-full lg:inline-grid lg:w-auto gap-1 p-1 rounded-xl border border-[var(--ledger-hairline)] bg-[var(--ledger-recessed)] shrink-0",
-            tabCols
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
+          {canManageCatalog && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setImportOpen(true)}
+              className="ledger-press min-h-[44px] lg:min-h-[40px] rounded-xl border-[var(--ledger-hairline)] bg-[var(--ledger-surface)] text-xs font-semibold gap-1.5 text-[var(--ledger-ink)] self-start sm:self-auto"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-[var(--brand-accent-ink)] shrink-0" />
+              <span>Impor Sheet</span>
+            </Button>
           )}
-        >
+
+          <div
+            role="tablist"
+            aria-label="Navigasi modul opname etalase"
+            className={cn(
+              "grid w-full lg:inline-grid lg:w-auto gap-1 p-1 rounded-xl border border-[var(--ledger-hairline)] bg-[var(--ledger-recessed)] shrink-0",
+              tabCols
+            )}
+          >
           <button
             type="button"
             role="tab"
@@ -100,6 +118,7 @@ export const StorefrontOpnameTab: React.FC<StorefrontOpnameTabProps> = ({
               <span>SKU</span>
             </button>
           )}
+          </div>
         </div>
       </div>
 
@@ -119,6 +138,19 @@ export const StorefrontOpnameTab: React.FC<StorefrontOpnameTabProps> = ({
 
       {subTab === "skus" && canManageCatalog && (
         <StorefrontSkuCatalogView canManageSkus={canManageCatalog} />
+      )}
+
+      {canManageCatalog && (
+        <SpreadsheetImportDialog
+          mode="opname"
+          open={importOpen}
+          onOpenChange={setImportOpen}
+          onSuccess={() => {
+            queryClient.invalidateQueries({ queryKey: ["storefront-opname-daily"] });
+            queryClient.invalidateQueries({ queryKey: ["storefront-opname-history"] });
+            queryClient.invalidateQueries({ queryKey: ["storefront-skus"] });
+          }}
+        />
       )}
     </div>
   );

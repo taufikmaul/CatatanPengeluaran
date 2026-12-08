@@ -3522,6 +3522,36 @@ export interface StorefrontOpnameHistoryResponse {
   items: StorefrontOpnameHistoryItem[];
 }
 
+export interface ProductionExcelImportResult {
+  ok: boolean;
+  sheet_id?: string;
+  dry_run: boolean;
+  total_parsed_rows: number;
+  inserted_batches: number;
+  inserted_entries: number;
+  skipped_duplicates: number;
+  unmapped_products: string[];
+  warnings: string[];
+}
+
+export interface StorefrontOpnameImportResult {
+  ok: boolean;
+  sheet_id?: string;
+  dry_run: boolean;
+  months_processed: string[];
+  total_parsed_rows: number;
+  date_count: number;
+  inserted_sessions: number;
+  updated_sessions: number;
+  skipped_existing_dates: string[];
+  skipped_locked_dates: string[];
+  total_lines: number;
+  created_skus: string[];
+  unmatched_items: string[];
+  warnings: string[];
+  sample_dates: string[];
+}
+
 
 
 

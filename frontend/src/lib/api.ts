@@ -2419,6 +2419,78 @@ export async function getStorefrontOpnameHistory(
   return res.data;
 }
 
+export async function importProductionExcel(
+  file: File,
+  options?: { dry_run?: boolean; year?: number; month?: number }
+): Promise<import("@/types").ProductionExcelImportResult> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("dry_run", String(options?.dry_run ?? true));
+  if (options?.year !== undefined) form.append("year", String(options.year));
+  if (options?.month !== undefined) form.append("month", String(options.month));
+  const res = await api.post<import("@/types").ProductionExcelImportResult>(
+    "/production/import/excel",
+    form,
+    { headers: { "Content-Type": "multipart/form-data" } }
+  );
+  return res.data;
+}
+
+export async function importProductionGoogleSheet(payload: {
+  sheet_url: string;
+  dry_run?: boolean;
+  year?: number;
+  month?: number;
+}): Promise<import("@/types").ProductionExcelImportResult> {
+  const res = await api.post<import("@/types").ProductionExcelImportResult>(
+    "/production/import/google-sheet",
+    {
+      sheet_url: payload.sheet_url,
+      dry_run: payload.dry_run ?? true,
+      ...(payload.year !== undefined ? { year: payload.year } : {}),
+      ...(payload.month !== undefined ? { month: payload.month } : {}),
+    }
+  );
+  return res.data;
+}
+
+export async function importStorefrontOpnameExcel(
+  file: File,
+  options?: { dry_run?: boolean; months?: string[]; overwrite_existing?: boolean }
+): Promise<import("@/types").StorefrontOpnameImportResult> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("dry_run", String(options?.dry_run ?? true));
+  if (options?.months && options.months.length > 0) {
+    form.append("months", options.months.join(","));
+  }
+  form.append("overwrite_existing", String(options?.overwrite_existing ?? false));
+  const res = await api.post<import("@/types").StorefrontOpnameImportResult>(
+    "/opname-etalase/import/excel",
+    form,
+    { headers: { "Content-Type": "multipart/form-data" } }
+  );
+  return res.data;
+}
+
+export async function importStorefrontOpnameGoogleSheet(payload: {
+  sheet_url: string;
+  dry_run?: boolean;
+  months?: string[];
+  overwrite_existing?: boolean;
+}): Promise<import("@/types").StorefrontOpnameImportResult> {
+  const res = await api.post<import("@/types").StorefrontOpnameImportResult>(
+    "/opname-etalase/import/google-sheet",
+    {
+      sheet_url: payload.sheet_url,
+      dry_run: payload.dry_run ?? true,
+      ...(payload.months && payload.months.length > 0 ? { months: payload.months } : {}),
+      overwrite_existing: payload.overwrite_existing ?? false,
+    }
+  );
+  return res.data;
+}
+
 
 
 

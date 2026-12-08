@@ -6,13 +6,14 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_role, require_roles
+from app.api.deps import get_current_role, require_roles, validate_upload_file
 from app.database.connection import get_db
+from app.services.google_sheet_fetch import fetch_google_sheet_as_xlsx
 from app.services.production_ai_service import (
     extract_production_from_text,
     match_and_validate_production_items,
@@ -24,6 +25,7 @@ from app.services.production_catalog_service import (
     sync_production_catalog,
     upsert_custom_mapping,
 )
+from app.services.production_excel_import_service import import_production_excel_bytes
 from app.models.production import ProductionEntry
 from app.services.production_service import (
     adjust_base_cake_stock,
@@ -100,6 +102,13 @@ class CustomMappingUpsertRequest(BaseModel):
     base_menu_product_id: int
     qty_per_unit: float = Field(1.0, gt=0)
     is_active: bool = True
+
+
+class ProductionGoogleSheetImportRequest(BaseModel):
+    sheet_url: str = Field(..., min_length=10, max_length=500)
+    dry_run: bool = True
+    year: Optional[int] = Field(None, ge=2000, le=2100)
+    month: Optional[int] = Field(None, ge=1, le=12)
 
 
 @router.get("/catalog", dependencies=[Depends(require_roles(*_READ_ROLES))])
@@ -385,3 +394,51 @@ async def api_export_production_dashboard(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.post("/import/excel", dependencies=[Depends(require_roles(*_ADMIN_CATALOG_ROLES))])
+async def api_import_production_excel(
+    request: Request,
+    file: UploadFile = File(...),
+    dry_run: bool = Form(True),
+    year: Optional[int] = Form(None),
+    month: Optional[int] = Form(None),
+    db: AsyncSession = Depends(get_db),
+):
+    content = await file.read()
+    validate_upload_file(content, file.filename, (".xlsx",), file.content_type)
+    role = get_current_role(request)
+    res = await import_production_excel_bytes(
+        db,
+        content,
+        source_name=file.filename or "produksi.xlsx",
+        dry_run=dry_run,
+        year=year,
+        month=month,
+        actor=f"dashboard:{role}:excel_import",
+    )
+    if not dry_run:
+        await db.commit()
+    return {"ok": True, **res}
+
+
+@router.post("/import/google-sheet", dependencies=[Depends(require_roles(*_ADMIN_CATALOG_ROLES))])
+async def api_import_production_google_sheet(
+    payload: ProductionGoogleSheetImportRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    sheet_id, content = await fetch_google_sheet_as_xlsx(payload.sheet_url)
+    role = get_current_role(request)
+    res = await import_production_excel_bytes(
+        db,
+        content,
+        source_name=f"Google Sheet ({sheet_id})",
+        dry_run=payload.dry_run,
+        year=payload.year,
+        month=payload.month,
+        actor=f"dashboard:{role}:gsheet_import",
+    )
+    if not payload.dry_run:
+        await db.commit()
+    return {"ok": True, "sheet_id": sheet_id, **res}

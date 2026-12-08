@@ -1,13 +1,14 @@
 import React, { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getBaseCakeStock } from "@/lib/api";
 import { ProductionInputView } from "./ProductionInputView";
 import { BaseCakeStockView } from "./BaseCakeStockView";
 import { ProductionDashboardView } from "./ProductionDashboardView";
 import { CustomCakeMappingsDialog } from "@/components/menu/CustomCakeMappingsDialog";
+import { SpreadsheetImportDialog } from "@/components/common/SpreadsheetImportDialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { BarChart3, Boxes, CakeSlice, ClipboardCheck } from "lucide-react";
+import { BarChart3, Boxes, CakeSlice, ClipboardCheck, FileSpreadsheet } from "lucide-react";
 
 type ProductionSubTab = "input" | "base-stock" | "dashboard";
 
@@ -32,10 +33,12 @@ export const ProductionTab: React.FC<ProductionTabProps> = ({
     userRole === "staff" ||
     userRole === "warehouse";
 
+  const queryClient = useQueryClient();
   const [subTab, setSubTab] = useState<ProductionSubTab>(
     canWriteProduction ? "input" : "dashboard"
   );
   const [mappingDialogOpen, setMappingDialogOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   const { data: baseStockSummary } = useQuery({
     queryKey: ["base-cake-stock", "all", "all"],
@@ -59,15 +62,26 @@ export const ProductionTab: React.FC<ProductionTabProps> = ({
         </div>
 
         {canManageCatalog && (
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setMappingDialogOpen(true)}
-            className="ledger-press h-11 sm:h-10 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-xs font-semibold gap-2 text-[var(--ledger-ink)] self-start sm:self-center"
-          >
-            <CakeSlice className="w-4 h-4 text-[var(--brand-accent-ink)]" />
-            <span>Mapping &amp; Sync Katalog</span>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setImportOpen(true)}
+              className="ledger-press h-11 sm:h-10 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-xs font-semibold gap-2 text-[var(--ledger-ink)]"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-[var(--brand-accent-ink)]" />
+              <span>Impor Sheet</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setMappingDialogOpen(true)}
+              className="ledger-press h-11 sm:h-10 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-xs font-semibold gap-2 text-[var(--ledger-ink)]"
+            >
+              <CakeSlice className="w-4 h-4 text-[var(--brand-accent-ink)]" />
+              <span>Mapping &amp; Sync Katalog</span>
+            </Button>
+          </div>
         )}
       </div>
 
@@ -164,10 +178,24 @@ export const ProductionTab: React.FC<ProductionTabProps> = ({
       )}
 
       {canManageCatalog && (
-        <CustomCakeMappingsDialog
-          open={mappingDialogOpen}
-          onOpenChange={setMappingDialogOpen}
-        />
+        <>
+          <CustomCakeMappingsDialog
+            open={mappingDialogOpen}
+            onOpenChange={setMappingDialogOpen}
+          />
+          <SpreadsheetImportDialog
+            mode="production"
+            open={importOpen}
+            onOpenChange={setImportOpen}
+            onSuccess={() => {
+              queryClient.invalidateQueries({ queryKey: ["production-entries"] });
+              queryClient.invalidateQueries({ queryKey: ["production-batches"] });
+              queryClient.invalidateQueries({ queryKey: ["production-dashboard"] });
+              queryClient.invalidateQueries({ queryKey: ["production-catalog"] });
+              queryClient.invalidateQueries({ queryKey: ["base-cake-stock"] });
+            }}
+          />
+        </>
       )}
     </div>
   );
