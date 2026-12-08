@@ -170,10 +170,21 @@ async def create_purchase_request(
         if clean_status == "PENDING":
             try:
                 from app.services.purchase_request_alert_service import notify_new_purchase_request
-                await notify_new_purchase_request(fresh_req)
+                await notify_new_purchase_request(fresh_req, db=db)
                 await _persist_tg_tracking(db, fresh_req)
             except Exception as alert_err:
                 logger.warning("Gagal mengirim notifikasi request belanja baru: %s", alert_err)
+        elif clean_status == "APPROVED":
+            try:
+                from app.services.purchase_request_alert_service import notify_purchase_request_approved
+                await notify_purchase_request_approved(
+                    fresh_req,
+                    actor=fresh_req.reviewer_name or fresh_req.requester_name or "Admin",
+                    db=db,
+                )
+                await _persist_tg_tracking(db, fresh_req)
+            except Exception as alert_err:
+                logger.warning("Gagal mengirim notifikasi approval request baru: %s", alert_err)
         return fresh_req
 
     await db.refresh(req)
@@ -284,7 +295,7 @@ async def submit_purchase_request(
     fresh_req = await get_purchase_request_by_id(db, req.id) or req
     try:
         from app.services.purchase_request_alert_service import notify_new_purchase_request
-        await notify_new_purchase_request(fresh_req)
+        await notify_new_purchase_request(fresh_req, db=db)
         await _persist_tg_tracking(db, fresh_req)
     except Exception as alert_err:
         logger.warning("Gagal mengirim notifikasi pengajuan draft: %s", alert_err)
@@ -314,7 +325,11 @@ async def approve_purchase_request(
     fresh_req = await get_purchase_request_by_id(db, req.id) or req
     try:
         from app.services.purchase_request_alert_service import notify_purchase_request_approved
-        await notify_purchase_request_approved(fresh_req, actor=fresh_req.reviewer_name or "Owner / Manager")
+        await notify_purchase_request_approved(
+            fresh_req,
+            actor=fresh_req.reviewer_name or "Owner / Manager",
+            db=db,
+        )
         await _persist_tg_tracking(db, fresh_req)
     except Exception as alert_err:
         logger.warning("Gagal mengirim notifikasi approval belanja disetujui: %s", alert_err)
@@ -345,7 +360,9 @@ async def reject_purchase_request(
     fresh_req = await get_purchase_request_by_id(db, req.id) or req
     try:
         from app.services.purchase_request_alert_service import notify_purchase_request_rejected
-        await notify_purchase_request_rejected(fresh_req, actor=fresh_req.reviewer_name or "Owner / Manager")
+        await notify_purchase_request_rejected(
+            fresh_req, actor=fresh_req.reviewer_name or "Owner / Manager", db=db
+        )
         await _persist_tg_tracking(db, fresh_req)
     except Exception as alert_err:
         logger.warning("Gagal mengirim notifikasi approval belanja ditolak: %s", alert_err)
@@ -583,7 +600,7 @@ async def update_item_supplier(
     fresh_req = await get_purchase_request_by_id(db, item.request_id)
     try:
         from app.services.purchase_request_alert_service import notify_purchasing_supplier_assigned
-        await notify_purchasing_supplier_assigned(item, actor=actor, req=fresh_req)
+        await notify_purchasing_supplier_assigned(item, actor=actor, req=fresh_req, db=db)
         await _persist_tg_tracking(db, fresh_req)
     except Exception as alert_err:
         logger.warning("Gagal mengirim notifikasi penetapan supplier: %s", alert_err)
@@ -634,7 +651,7 @@ async def update_purchasing_item(
     fresh_req = await get_purchase_request_by_id(db, item.request_id)
     try:
         from app.services.purchase_request_alert_service import notify_purchasing_item_updated
-        await notify_purchasing_item_updated(item, actor=actor, req=fresh_req)
+        await notify_purchasing_item_updated(item, actor=actor, req=fresh_req, db=db)
         await _persist_tg_tracking(db, fresh_req)
     except Exception as alert_err:
         logger.warning("Gagal mengirim notifikasi koreksi item purchasing: %s", alert_err)
@@ -670,7 +687,7 @@ async def cancel_purchasing_item(
     try:
         from app.services.purchase_request_alert_service import notify_purchasing_item_cancelled
         await notify_purchasing_item_cancelled(
-            item, reason=clean_reason, actor=actor, req=fresh_req
+            item, reason=clean_reason, actor=actor, req=fresh_req, db=db
         )
         await _persist_tg_tracking(db, fresh_req)
     except Exception as alert_err:
@@ -860,7 +877,7 @@ async def add_purchasing_item(
     try:
         from app.services.purchase_request_alert_service import notify_purchasing_item_added
         await notify_purchasing_item_added(
-            loaded_item, actor=actor, req=fresh_req
+            loaded_item, actor=actor, req=fresh_req, db=db
         )
         await _persist_tg_tracking(db, fresh_req)
     except Exception as alert_err:
@@ -928,7 +945,7 @@ async def add_purchasing_items_batch(
         try:
             from app.services.purchase_request_alert_service import notify_purchasing_items_batch_added
             await notify_purchasing_items_batch_added(
-                refreshed_req, loaded_items, actor=actor
+                refreshed_req, loaded_items, actor=actor, db=db
             )
             await _persist_tg_tracking(db, refreshed_req)
         except Exception as alert_err:
@@ -1065,7 +1082,7 @@ async def mark_items_as_ordered(
         sup_names = {it.supplier_name for it in items if it.supplier_name and it.supplier_name != "-"}
         sup_label = ", ".join(sup_names) if len(sup_names) == 1 else None
         await notify_purchasing_ordered(
-            items, supplier_name=sup_label, actor=actor, reqs=reloaded_reqs
+            items, supplier_name=sup_label, actor=actor, reqs=reloaded_reqs, db=db
         )
         for req_obj in reloaded_reqs:
             await _persist_tg_tracking(db, req_obj)
@@ -1215,7 +1232,7 @@ async def receive_warehouse_item(
     try:
         from app.services.purchase_request_alert_service import notify_warehouse_received
         await notify_warehouse_received(
-            item, actor=received_by, all_received=all_received, req=fresh_req
+            item, actor=received_by, all_received=all_received, req=fresh_req, db=db
         )
         await _persist_tg_tracking(db, fresh_req)
     except Exception as alert_err:
@@ -1289,7 +1306,7 @@ async def fulfill_purchase_request(
     try:
         from app.services.purchase_request_alert_service import notify_purchase_request_fulfilled
         source_note = f"Tertaut dengan pengeluaran ID #{expense_id}" if expense_id else None
-        await notify_purchase_request_fulfilled(fresh_req, actor=actor, source_note=source_note)
+        await notify_purchase_request_fulfilled(fresh_req, actor=actor, source_note=source_note, db=db)
         await _persist_tg_tracking(db, fresh_req)
     except Exception as alert_err:
         logger.warning("Gagal mengirim notifikasi request belanja terpenuhi: %s", alert_err)
@@ -1298,6 +1315,14 @@ async def fulfill_purchase_request(
 
 async def get_purchase_request_stats(db: AsyncSession) -> dict:
     """Statistik ringkas pengajuan belanja untuk dashboard & bot."""
+    from app.services.purchase_request_alert_service import (
+        build_topic_telegram_link,
+        resolve_target_chat_and_thread,
+    )
+
+    tg_chat_id, tg_thread_id = await resolve_target_chat_and_thread(db)
+    tg_topic_url = build_topic_telegram_link(tg_chat_id, tg_thread_id)
+
     q = select(
         func.count(PurchaseRequest.id).label("total"),
         func.count(func.nullif(PurchaseRequest.status != "DRAFT", True)).label("draft"),
@@ -1327,6 +1352,7 @@ async def get_purchase_request_stats(db: AsyncSession) -> dict:
             "fulfilled": 0,
             "rejected": 0,
             "urgent_pending": 0,
+            "telegram_topic_url": tg_topic_url,
         }
 
     return {
@@ -1339,6 +1365,7 @@ async def get_purchase_request_stats(db: AsyncSession) -> dict:
         "fulfilled": row.fulfilled or 0,
         "rejected": row.rejected or 0,
         "urgent_pending": row.urgent_pending or 0,
+        "telegram_topic_url": tg_topic_url,
     }
 
 
@@ -1394,6 +1421,7 @@ async def auto_match_and_fulfill(
                     req,
                     actor="Sistem (Otomatis dari Pengeluaran)",
                     source_note=f"Cocok dengan pencatatan: {expense.item_name}",
+                    db=db,
                 )
                 await _persist_tg_tracking(db, req)
         except Exception as alert_err:

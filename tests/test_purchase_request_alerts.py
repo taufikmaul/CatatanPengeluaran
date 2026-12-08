@@ -682,3 +682,145 @@ async def test_telegram_callbacks_refresh_reject_and_fulfill(client, auth_cookie
         assert len(sent_messages) == sent_before_b + 1
         assert "DITOLAK" in edited_messages[-1]["text"]
 
+
+@pytest.mark.asyncio
+async def test_approve_autodiscovers_supergroup_from_expense_and_exposes_purchasing_telegram_links(
+    client, auth_cookies, db, monkeypatch
+):
+    """
+    Saat Chat ID Grup Request Belanja kosong ('sama dengan Grup Toko') dan REPORT_CHAT_ID
+    berisi DM pribadi (>0), approve harus auto-discover supergroup (<0) dari riwayat Expense
+    dan mengirim ke Topic Request Belanja + mengekspos link t.me/c/... di API Purchasing & Stats.
+    """
+    from app.models.expense import Expense
+
+    client.cookies.update(auth_cookies)
+
+    exp = Expense(
+        expense_date=date.today(),
+        supplier="Toko Bahan",
+        item_name="Mentega Uji",
+        qty=Decimal("1"),
+        unit="Pcs",
+        category="Bahan Kue",
+        unit_price=Decimal("10000"),
+        total_price=Decimal("10000"),
+        msg_link="https://t.me/c/3586832862/7/3499",
+    )
+    db.add(exp)
+    await db.commit()
+
+    sent_messages = []
+
+    async def fake_send_message(chat_id, text, thread_id=None, reply_markup=None, parse_mode="Markdown"):
+        msg_id = 5100 + len(sent_messages) + 1
+        sent_messages.append({
+            "message_id": msg_id,
+            "chat_id": chat_id,
+            "thread_id": thread_id,
+            "text": text,
+            "reply_markup": reply_markup,
+        })
+        return {"ok": True, "result": {"message_id": msg_id}}
+
+    monkeypatch.setattr(alert_svc, "_last_seen_supergroup_chat_id", None)
+    monkeypatch.setattr("app.bot.telegram_client.send_message", fake_send_message)
+    monkeypatch.setattr(
+        "app.bot.telegram_client.edit_message",
+        AsyncMock(return_value={"ok": True}),
+    )
+
+    with patch.object(settings, "request_belanja_chat_id", ""), \
+         patch.object(settings, "request_belanja_thread_id", 4947), \
+         patch.object(settings, "report_chat_id", "115334079"), \
+         patch.object(settings, "dashboard_pin_chat_id", "999888777"), \
+         patch.object(settings, "admin_telegram_ids", "999888777"), \
+         patch.object(settings, "produksi_chat_id", ""), \
+         patch.object(settings, "dashboard_url", "https://yuk-damel.web.id/app"):
+
+        create_res = await client.post(
+            "/api/v1/requests",
+            json={
+                "title": "Restock Vanila",
+                "requester_name": "Rina",
+                "items": [{"item_name": "Vanila Paste", "qty": 3, "unit": "Botol"}],
+            },
+        )
+        assert create_res.status_code == 201
+        req_id = create_res.json()["id"]
+
+        # Submit notif -> Owner DM; belum masuk Topic
+        assert len(sent_messages) == 1
+        assert sent_messages[0]["chat_id"] == 999888777
+
+        # Approve -> langsung masuk Supergroup Topic -1003586832862 thread 4947 (bukan DM!)
+        app_res = await client.post(f"/api/v1/requests/{req_id}/approve")
+        assert app_res.status_code == 200
+        app_data = app_res.json()
+        assert len(sent_messages) == 2
+        assert sent_messages[1]["chat_id"] == -1003586832862
+        assert sent_messages[1]["thread_id"] == 4947
+
+        expected_msg_link = f"https://t.me/c/3586832862/4947/{sent_messages[1]['message_id']}"
+        assert app_data["telegram_msg_link"] == expected_msg_link
+
+        # /purchasing/orders & /stats mengekspos link Telegram untuk Web Purchasing
+        ord_res = await client.get("/api/v1/requests/purchasing/orders")
+        assert ord_res.status_code == 200
+        all_items = [it for grp in ord_res.json() for it in grp["items"]]
+        matched = [it for it in all_items if it["request_id"] == req_id]
+        assert len(matched) == 1
+        assert matched[0]["telegram_msg_link"] == expected_msg_link
+
+        stats_res = await client.get("/api/v1/requests/stats")
+        assert stats_res.status_code == 200
+        assert stats_res.json()["telegram_topic_url"] == "https://t.me/c/3586832862/4947"
+
+
+@pytest.mark.asyncio
+async def test_build_web_url_skips_localhost_and_allows_https():
+    with patch.object(settings, "dashboard_url", ""), \
+         patch.object(settings, "webhook_url", ""):
+        assert alert_svc.build_purchase_request_web_url("purchasing", 12) == ""
+
+    with patch.object(settings, "dashboard_url", "https://yuk-damel.web.id/app"):
+        assert (
+            alert_svc.build_purchase_request_web_url("purchasing", 12)
+            == "https://yuk-damel.web.id/app/purchasing?request_id=12"
+        )
+
+
+@pytest.mark.asyncio
+async def test_edit_or_send_topic_message_resends_when_edit_not_found(db, monkeypatch):
+    req = PurchaseRequest(
+        id=91,
+        request_number="REQ-91",
+        title="Beli Cokelat",
+        requester_name="Sari",
+        status="APPROVED",
+        topic_tg_chat_id=-1003586832862,
+        topic_tg_thread_id=4947,
+        topic_tg_message_id=777,
+        items=[],
+    )
+    monkeypatch.setattr(alert_svc, "_last_seen_supergroup_chat_id", None)
+    mock_edit = AsyncMock(
+        return_value={
+            "ok": False,
+            "error_code": 400,
+            "description": "Bad Request: message to edit not found",
+        }
+    )
+    mock_send = AsyncMock(return_value={"ok": True, "result": {"message_id": 888}})
+    with patch("app.bot.telegram_client.edit_message", mock_edit), \
+         patch("app.bot.telegram_client.send_message", mock_send), \
+         patch.object(settings, "request_belanja_chat_id", "-1003586832862"), \
+         patch.object(settings, "request_belanja_thread_id", 4947):
+        res = await alert_svc.sync_purchase_request_topic_message(
+            req, event_note="Test re-send", actor="Owner", db=db
+        )
+        assert mock_edit.called
+        assert mock_send.called
+        assert res == (-1003586832862, 4947, 888)
+        assert req.topic_tg_message_id == 888
+

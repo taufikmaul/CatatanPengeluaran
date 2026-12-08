@@ -1259,6 +1259,7 @@ export interface SupplierFormData {
 export interface PurchaseRequestItem {
   id: number;
   request_id: number;
+  request_number?: string | null;
   item_name: string;
   master_item_id?: number | null;
   qty: number;
@@ -1277,6 +1278,10 @@ export interface PurchaseRequestItem {
   received_at?: string | null;
   receiving_notes?: string | null;
   expense_id?: number | null;
+  topic_tg_chat_id?: number | null;
+  topic_tg_thread_id?: number | null;
+  topic_tg_message_id?: number | null;
+  telegram_msg_link?: string | null;
 }
 
 export interface PurchaseRequest {
@@ -1303,6 +1308,7 @@ export interface PurchaseRequest {
   topic_tg_chat_id?: number | null;
   topic_tg_thread_id?: number | null;
   topic_tg_message_id?: number | null;
+  telegram_msg_link?: string | null;
   created_at?: string;
   updated_at?: string;
   items: PurchaseRequestItem[];
@@ -1408,6 +1414,7 @@ export interface PurchaseRequestStats {
   fulfilled: number;
   rejected: number;
   urgent_pending: number;
+  telegram_topic_url?: string | null;
 }
 
 export interface PurchaseRequestListResponse {

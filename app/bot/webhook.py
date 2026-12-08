@@ -49,6 +49,9 @@ async def webhook(request: Request, db: AsyncSession = Depends(get_db)):
             cb_data = cb.get("data", "")
 
             if cb_chat_type in ("group", "supergroup"):
+                if isinstance(cb_chat_id, int) and cb_chat_id < 0:
+                    from app.services.purchase_request_alert_service import remember_supergroup_chat_id
+                    remember_supergroup_chat_id(cb_chat_id)
                 if settings.is_request_belanja_thread(cb_chat_id, cb_thread_id):
                     # Topic Khusus Request Belanja hanya untuk aktivitas request belanja, bukan pencatatan
                     if not cb_data.startswith(("req_app:", "req_rej:", "req_view:", "req_ord:", "req_ref:", "req_ful:")):
@@ -109,6 +112,9 @@ async def webhook(request: Request, db: AsyncSession = Depends(get_db)):
                     return {"ok": True}
 
         elif chat_type in ("group", "supergroup"):
+            if isinstance(chat_id, int) and chat_id < 0:
+                from app.services.purchase_request_alert_service import remember_supergroup_chat_id
+                remember_supergroup_chat_id(chat_id)
             # Topic Khusus Request Belanja hanya menampilkan feed aktivitas, tidak ada pencatatan pesan
             if settings.is_request_belanja_thread(chat_id, thread_id):
                 return {"ok": True}

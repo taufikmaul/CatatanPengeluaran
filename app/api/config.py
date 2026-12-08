@@ -300,38 +300,36 @@ async def update_system_config(
         settings.category_budgets_json = json_str
         db_updates["category_budgets_json"] = json_str
 
+    from app.services.system_setting_service import (
+        INT_FIELDS,
+        apply_settings_to_runtime,
+        save_bulk_system_settings,
+    )
+
     for attr, val in updates.items():
         if val is not None and attr in ENV_MAP:
-            str_val = str(val).strip()
+            str_val = ("true" if val else "false") if isinstance(val, bool) else str(val).strip()
             if attr in _SECRET_CONFIG_FIELDS and not str_val:
                 continue
             env_key = ENV_MAP[attr]
             if attr == "spreadsheet_id":
                 str_val = extract_spreadsheet_id(str_val)
+            elif attr == "request_belanja_chat_id" and "t.me/c/" in str_val.lower():
+                import re
+                m = re.search(r"t\.me/c/(\d+)", str_val, re.IGNORECASE)
+                if m:
+                    str_val = f"-100{m.group(1)}"
             env_updates[env_key] = str_val
-            os.environ[env_key] = str_val
             db_updates[attr] = str_val
 
-            # Update runtime settings
-            if hasattr(settings, attr):
-                current_attr = getattr(settings, attr)
-                if isinstance(current_attr, bool):
-                    bool_val = val if isinstance(val, bool) else str_val.lower() in ("1", "true", "yes", "on")
-                    setattr(settings, attr, bool_val)
-                    env_updates[env_key] = "true" if bool_val else "false"
-                    os.environ[env_key] = env_updates[env_key]
-                    db_updates[attr] = env_updates[env_key]
-                elif isinstance(current_attr, int) and str_val.isdigit():
-                    setattr(settings, attr, int(str_val))
-                elif current_attr is None and str_val.isdigit():
-                    setattr(settings, attr, int(str_val))
-                else:
-                    setattr(settings, attr, str_val)
+            # Update runtime settings + env dengan aturan tipe INT_FIELDS/BOOL_FIELDS yang konsisten
+            apply_settings_to_runtime({attr: str_val})
+            if attr in INT_FIELDS and not str_val:
+                env_updates[env_key] = ""
 
     # Simpan ke PostgreSQL agar persisten melintasi deploy/container recreate
     if db_updates:
         try:
-            from app.services.system_setting_service import save_bulk_system_settings
             await save_bulk_system_settings(db, db_updates)
         except Exception as e:
             await db.rollback()

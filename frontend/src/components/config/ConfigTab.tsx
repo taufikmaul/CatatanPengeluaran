@@ -733,11 +733,11 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({ config, onRefreshConfig })
                   type="text"
                   value={requestBelanjaChatId}
                   onChange={(e) => setRequestBelanjaChatId(e.target.value)}
-                  placeholder="Kosongkan jika sama dengan Grup Toko"
+                  placeholder="Kosongkan jika sama dengan Grup Toko (-100... / link t.me/c/...)"
                   className="h-10 text-xs rounded-xl"
                 />
                 <span className="text-[11px] text-slate-500 mt-1 block">
-                  Isi jika notifikasi belanja ingin dikirim ke grup Telegram terpisah
+                  Otomatis memakai Grup Toko aktif bila kosong. Isi ID supergroup (-100...) atau tempel link topic Telegram jika beda grup.
                 </span>
               </div>
 

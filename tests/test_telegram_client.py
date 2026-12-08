@@ -157,3 +157,34 @@ async def test_dynamic_token_lookup_in_telegram_client(monkeypatch):
         called_url = mock_post.call_args[0][0]
         assert "999999:NEW_RUNTIME_TOKEN" in called_url
 
+
+@pytest.mark.asyncio
+async def test_send_message_button_url_error_strips_url_buttons_and_retries():
+    url_err_res = MagicMock()
+    url_err_res.json.return_value = {
+        "ok": False,
+        "error_code": 400,
+        "description": "Bad Request: inline keyboard button URL 'http://localhost:8000/app' is invalid",
+    }
+    ok_res = MagicMock()
+    ok_res.json.return_value = {"ok": True, "result": {"message_id": 505}}
+
+    markup = {
+        "inline_keyboard": [
+            [{"text": "🔍 Detail Web", "url": "http://localhost:8000/app/purchasing?request_id=1"}],
+            [{"text": "🛍️ Tandai Dipesan", "callback_data": "req_ord:1"}],
+        ]
+    }
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
+        mock_post.side_effect = [url_err_res, ok_res]
+        res = await tg.send_message(
+            -100123456, "Daftar belanja disetujui", thread_id=42, reply_markup=markup
+        )
+        assert res["ok"] is True
+        assert res["result"]["message_id"] == 505
+        assert mock_post.call_count == 2
+        retry_payload = mock_post.call_args_list[1].kwargs["json"]
+        assert retry_payload["reply_markup"] == {
+            "inline_keyboard": [[{"text": "🛍️ Tandai Dipesan", "callback_data": "req_ord:1"}]]
+        }
+

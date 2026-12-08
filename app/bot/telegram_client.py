@@ -12,6 +12,52 @@ logger = logging.getLogger(__name__)
 TELEGRAM_BASE = f"https://api.telegram.org/bot{settings.telegram_token}"
 
 
+def _strip_url_buttons(reply_markup: dict | None) -> dict | None:
+    """Buang tombol bertipe `url` dari inline keyboard bila Telegram menolak URL (mis. localhost/HTTP)."""
+    if not isinstance(reply_markup, dict):
+        return None
+    kb = reply_markup.get("inline_keyboard")
+    if not isinstance(kb, list):
+        return None
+    cleaned_rows: list[list[dict]] = []
+    for row in kb:
+        if not isinstance(row, list):
+            continue
+        kept = [btn for btn in row if isinstance(btn, dict) and not btn.get("url")]
+        if kept:
+            cleaned_rows.append(kept)
+    return {"inline_keyboard": cleaned_rows} if cleaned_rows else None
+
+
+def _build_retry_payload(
+    payload: dict[str, Any], desc: str, *, allow_strip_markup: bool = True
+) -> tuple[dict[str, Any], bool]:
+    """Sesuaikan payload Telegram saat terjadi error thread, Markdown entity, atau URL button."""
+    low = (desc or "").lower()
+    fallback = dict(payload)
+    modified = False
+
+    if "message_thread_id" in fallback and "thread" in low:
+        fallback.pop("message_thread_id", None)
+        modified = True
+
+    if "parse_mode" in fallback and ("parse" in low or "entity" in low):
+        fallback.pop("parse_mode", None)
+        modified = True
+
+    if allow_strip_markup and "reply_markup" in fallback and (
+        "url" in low or "button" in low or "reply_markup" in low
+    ):
+        stripped = _strip_url_buttons(fallback.get("reply_markup"))
+        if stripped is not None and stripped != fallback.get("reply_markup"):
+            fallback["reply_markup"] = stripped
+        else:
+            fallback.pop("reply_markup", None)
+        modified = True
+
+    return fallback, modified
+
+
 def _get_base_url() -> str:
     """Bangun base URL Telegram API secara dinamis dari settings.telegram_token terbaru."""
     return f"https://api.telegram.org/bot{settings.telegram_token}"
@@ -24,7 +70,7 @@ async def send_message(
     reply_markup: dict | None = None,
     parse_mode: str | None = "Markdown",
 ) -> dict | None:
-    """Kirim pesan Telegram. Return response JSON dengan fallback jika entity markdown error atau thread id invalid."""
+    """Kirim pesan Telegram. Return response JSON dengan fallback jika entity/thread/URL error."""
     payload: dict[str, Any] = {
         "chat_id": chat_id,
         "text": text,
@@ -43,22 +89,32 @@ async def send_message(
             res = await client.post(f"{base_url}/sendMessage", json=payload)
             data = res.json()
             if not data.get("ok"):
-                desc = str(data.get("description", "")).lower()
-                payload_fallback = dict(payload)
-                modified = False
-                if "message_thread_id" in payload_fallback and "thread" in desc:
-                    payload_fallback.pop("message_thread_id", None)
-                    modified = True
-                if parse_mode and ("parse" in desc or "entity" in desc):
-                    payload_fallback.pop("parse_mode", None)
-                    modified = True
+                desc = str(data.get("description", ""))
+                logger.warning(
+                    "Telegram sendMessage failed (chat=%s thread=%s code=%s): %s",
+                    chat_id,
+                    payload.get("message_thread_id"),
+                    data.get("error_code"),
+                    desc,
+                )
+                payload_fallback, modified = _build_retry_payload(payload, desc)
                 if modified:
-                    logger.warning(
-                        "Telegram sendMessage failed (%s). Retrying with fallback payload.",
-                        data.get("description"),
-                    )
                     res_fb = await client.post(f"{base_url}/sendMessage", json=payload_fallback)
-                    return res_fb.json()
+                    fb_data = res_fb.json()
+                    if not fb_data.get("ok"):
+                        desc2 = str(fb_data.get("description", ""))
+                        logger.warning(
+                            "Telegram sendMessage fallback still failed (chat=%s): %s",
+                            chat_id,
+                            desc2,
+                        )
+                        payload_fallback2, modified2 = _build_retry_payload(payload_fallback, desc2)
+                        if modified2:
+                            res_fb2 = await client.post(
+                                f"{base_url}/sendMessage", json=payload_fallback2
+                            )
+                            return res_fb2.json()
+                    return fb_data
             return data
     except Exception as e:
         logger.error("Exception in send_message: %s", e)
@@ -72,7 +128,7 @@ async def edit_message(
     reply_markup: dict | None = None,
     parse_mode: str | None = "Markdown",
 ) -> dict | None:
-    """Edit pesan yang sudah ada (untuk update progress bar). Dilengkapi fallback jika entity error."""
+    """Edit pesan yang sudah ada (untuk update progress bar). Dilengkapi fallback jika entity/URL error."""
     payload: dict[str, Any] = {
         "chat_id": chat_id,
         "message_id": message_id,
@@ -88,20 +144,34 @@ async def edit_message(
         async with httpx.AsyncClient(timeout=15) as client:
             res = await client.post(f"{base_url}/editMessageText", json=payload)
             data = res.json()
-            if not data.get("ok") and parse_mode:
-                desc = (data.get("description") or "").lower()
-                if "message is not modified" in desc:
+            if not data.get("ok"):
+                desc = str(data.get("description", ""))
+                if "message is not modified" in desc.lower():
                     return data
 
                 logger.warning(
-                    "Telegram editMessageText failed with parse_mode=%s (%s). Retrying without parse_mode.",
-                    parse_mode,
-                    data.get("description"),
+                    "Telegram editMessageText failed (chat=%s msg=%s code=%s): %s",
+                    chat_id,
+                    message_id,
+                    data.get("error_code"),
+                    desc,
                 )
-                payload_fallback = dict(payload)
-                payload_fallback.pop("parse_mode", None)
-                res_fb = await client.post(f"{base_url}/editMessageText", json=payload_fallback)
-                return res_fb.json()
+                payload_fallback, modified = _build_retry_payload(payload, desc)
+                if modified:
+                    res_fb = await client.post(
+                        f"{base_url}/editMessageText", json=payload_fallback
+                    )
+                    fb_data = res_fb.json()
+                    if not fb_data.get("ok") and "message is not modified" not in str(
+                        fb_data.get("description", "")
+                    ).lower():
+                        logger.warning(
+                            "Telegram editMessageText fallback failed (chat=%s msg=%s): %s",
+                            chat_id,
+                            message_id,
+                            fb_data.get("description"),
+                        )
+                    return fb_data
             return data
     except Exception as e:
         logger.error("Exception in edit_message: %s", e)

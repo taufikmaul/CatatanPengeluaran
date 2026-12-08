@@ -37,6 +37,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { formatRupiah } from "@/lib/formatters";
+import { TelegramIcon } from "@/components/ui/TelegramIcon";
 import { HighlightText, SearchMinCharHint } from "@/components/common/HighlightText";
 import { getEffectiveSearchQuery } from "@/lib/searchHighlight";
 import {
@@ -56,6 +57,7 @@ import {
   AlertCircle,
   Clock,
   Wallet,
+  ExternalLink,
 } from "lucide-react";
 
 interface PurchasingOrdersPageProps {
@@ -124,6 +126,7 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
   const {
     queryClient,
     requests,
+    stats,
     purchasingGroups,
     isLoadingPurchasing,
     isErrorPurchasing,
@@ -139,6 +142,16 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
     enablePurchasing: true,
     enableSuppliers: true,
   });
+
+  const topicTelegramUrl = useMemo(() => {
+    if (stats.telegram_topic_url) return stats.telegram_topic_url;
+    for (const grp of purchasingGroups) {
+      for (const it of grp.items || []) {
+        if (it.telegram_msg_link) return it.telegram_msg_link;
+      }
+    }
+    return null;
+  }, [stats.telegram_topic_url, purchasingGroups]);
 
   const activeRequestOptions = useMemo<SelectOptionItem[]>(() => {
     const opts: SelectOptionItem[] = [
@@ -441,6 +454,19 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {topicTelegramUrl && (
+            <a
+              href={topicTelegramUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-semibold rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/80 dark:bg-sky-950/30 text-sky-800 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 transition-colors"
+              title="Buka Topic Request Belanja di Telegram"
+            >
+              <TelegramIcon className="w-3.5 h-3.5 text-[#229ED9] shrink-0" />
+              <span>Chat Telegram</span>
+              <ExternalLink className="w-3 h-3 opacity-75 shrink-0" />
+            </a>
+          )}
           <Button
             size="sm"
             onClick={() => openAddPurchasingModal(null)}
@@ -729,8 +755,25 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
                               className="inline-flex items-center gap-1 font-mono font-semibold text-[11px] text-amber-800 dark:text-amber-300 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 rounded px-1 -ml-1"
                               title={`Buka detail Request #${item.request_id}`}
                             >
-                              #REQ-{item.request_id}
+                              {item.request_number || `#REQ-${item.request_id}`}
                             </button>
+                            {(item.telegram_msg_link || topicTelegramUrl) && (
+                              <a
+                                href={(item.telegram_msg_link || topicTelegramUrl) as string}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-medium text-[11px] text-sky-700 dark:text-sky-400 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 rounded px-1"
+                                title={
+                                  item.topic_tg_message_id
+                                    ? `Buka pesan Telegram #REQ-${item.request_id}`
+                                    : "Buka Topic Request Belanja di Telegram"
+                                }
+                              >
+                                <TelegramIcon className="w-3 h-3 text-[#229ED9] shrink-0" />
+                                <span>Chat Telegram</span>
+                                <ExternalLink className="w-2.5 h-2.5 opacity-75 shrink-0" />
+                              </a>
+                            )}
                             <span>Kategori: {item.category || "Bahan Kue"}</span>
                             {item.estimated_price && item.estimated_price > 0 && (
                               <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">

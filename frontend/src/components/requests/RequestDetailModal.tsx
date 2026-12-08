@@ -14,12 +14,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { formatDateId, formatRupiah } from "@/lib/formatters";
+import { TelegramIcon } from "@/components/ui/TelegramIcon";
 import {
   AlertCircle,
   Calendar,
   Check,
   CheckCircle2,
   Clock,
+  ExternalLink,
   PackageCheck,
   RefreshCw,
   ShoppingBasket,
@@ -228,6 +230,23 @@ export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({
                     <span className="font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
                       Est. Total: {formatRupiah(stats.estimatedTotal)}
                     </span>
+                  )}
+                  {request.telegram_msg_link && (
+                    <a
+                      href={request.telegram_msg_link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 font-semibold text-sky-700 dark:text-sky-400 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 rounded px-1"
+                      title={
+                        request.topic_tg_message_id
+                          ? "Buka pesan Request Belanja di Telegram"
+                          : "Buka Topic Request Belanja di Telegram"
+                      }
+                    >
+                      <TelegramIcon className="w-3.5 h-3.5 text-[#229ED9] shrink-0" />
+                      <span>Buka Chat Telegram</span>
+                      <ExternalLink className="w-3 h-3 opacity-75 shrink-0" />
+                    </a>
                   )}
                 </div>
 

@@ -1148,6 +1148,7 @@ class PurchaseRequestItemCreate(PurchaseRequestItemBase):
 class PurchaseRequestItemResponse(PurchaseRequestItemBase):
     id: int
     request_id: int
+    request_number: str | None = None
     master_item_id: int | None = None
     order_status: str = "PENDING"
     ordered_at: datetime | None = None
@@ -1158,6 +1159,10 @@ class PurchaseRequestItemResponse(PurchaseRequestItemBase):
     received_at: datetime | None = None
     receiving_notes: str | None = None
     expense_id: int | None = None
+    topic_tg_chat_id: int | None = None
+    topic_tg_thread_id: int | None = None
+    topic_tg_message_id: int | None = None
+    telegram_msg_link: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -1288,6 +1293,7 @@ class PurchaseRequestResponse(PurchaseRequestBase):
     topic_tg_chat_id: int | None = None
     topic_tg_thread_id: int | None = None
     topic_tg_message_id: int | None = None
+    telegram_msg_link: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
     items: list[PurchaseRequestItemResponse] = []
@@ -1305,6 +1311,7 @@ class PurchaseRequestStatsResponse(BaseModel):
     fulfilled: int = 0
     rejected: int = 0
     urgent_pending: int = 0
+    telegram_topic_url: str | None = None
 
 
 class PurchaseRequestListResponse(BaseModel):

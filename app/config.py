@@ -161,14 +161,18 @@ class Settings(BaseSettings):
         self, chat_id: int | str | None, thread_id: int | None
     ) -> bool:
         """Cek apakah pesan berasal dari Topic Khusus Request Belanja (khusus feed aktivitas, bukan pencatatan)."""
-        if thread_id is None or self.request_belanja_thread_id is None:
+        if thread_id is None or self.request_belanja_thread_id in (None, ""):
             return False
-        if int(thread_id) != int(self.request_belanja_thread_id):
+        try:
+            if int(thread_id) != int(self.request_belanja_thread_id):
+                return False
+        except (ValueError, TypeError):
             return False
-        if self.request_belanja_chat_id:
+        raw_chat = (str(self.request_belanja_chat_id or "")).strip()
+        if raw_chat:
             allowed_chats = {
                 p.strip()
-                for p in str(self.request_belanja_chat_id).split(",")
+                for p in raw_chat.split(",")
                 if p.strip()
             }
             if allowed_chats and chat_id is not None and str(chat_id).strip() not in allowed_chats:

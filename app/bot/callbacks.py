@@ -631,7 +631,7 @@ async def _handle_req_order(
     if not pending_ids:
         from app.services.purchase_request_alert_service import sync_purchase_request_topic_message
         await sync_purchase_request_topic_message(
-            req, event_note="Seluruh item aktif sudah berstatus dipesan", actor=sender_name
+            req, event_note="Seluruh item aktif sudah berstatus dipesan", actor=sender_name, db=db
         )
         return
 
@@ -670,7 +670,7 @@ async def _handle_req_refresh(
     msg_id = (cb.get("message") or {}).get("message_id")
     if req.topic_tg_message_id:
         await sync_purchase_request_topic_message(
-            req, event_note="Status disinkronkan manual", actor=sender_name
+            req, event_note="Status disinkronkan manual", actor=sender_name, db=db
         )
         await _persist_tg_tracking(db, req)
     elif msg_id:

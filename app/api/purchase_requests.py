@@ -7,6 +7,7 @@ Mendukung 3 peran:
 """
 from datetime import date
 from decimal import Decimal
+import logging
 from fastapi import APIRouter, Depends, Query, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,14 +33,63 @@ from app.api.schemas import (
     PurchaseRequestItemResponse,
 )
 from app.services import purchase_request_service
+from app.services.purchase_request_alert_service import (
+    build_topic_telegram_link,
+    get_target_chat_and_thread,
+    resolve_target_chat_and_thread,
+)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/requests", tags=["purchase_requests"], dependencies=[Depends(require_auth)])
 
 
-def _item_to_dict(it) -> dict:
+_TOPIC_ELIGIBLE_STATUSES = {"APPROVED", "PARTIAL_ORDERED", "ORDERED", "RECEIVED", "FULFILLED"}
+
+
+def _resolve_req_telegram_link(
+    req, fallback_topic_url: str | None = None
+) -> str | None:
+    if req is None:
+        return fallback_topic_url
+    chat_id = getattr(req, "topic_tg_chat_id", None)
+    thread_id = getattr(req, "topic_tg_thread_id", None)
+    msg_id = getattr(req, "topic_tg_message_id", None)
+    if chat_id and (msg_id or thread_id):
+        link = build_topic_telegram_link(chat_id, thread_id, msg_id)
+        if link:
+            return link
+    req_status = (getattr(req, "status", None) or "").upper()
+    if req_status in _TOPIC_ELIGIBLE_STATUSES:
+        if fallback_topic_url:
+            return fallback_topic_url
+        cfg_chat, cfg_thread = get_target_chat_and_thread()
+        return build_topic_telegram_link(cfg_chat, cfg_thread)
+    return None
+
+
+async def _resolve_fallback_topic_url(db: AsyncSession) -> str | None:
+    chat_id, thread_id = await resolve_target_chat_and_thread(db)
+    return build_topic_telegram_link(chat_id, thread_id)
+
+
+def _item_to_dict(
+    it, req=None, fallback_topic_url: str | None = None
+) -> dict:
+    parent_req = req if req is not None else it.__dict__.get("request")
+    topic_chat_id = getattr(parent_req, "topic_tg_chat_id", None) if parent_req is not None else None
+    topic_thread_id = getattr(parent_req, "topic_tg_thread_id", None) if parent_req is not None else None
+    topic_msg_id = getattr(parent_req, "topic_tg_message_id", None) if parent_req is not None else None
+    req_number = (
+        getattr(parent_req, "request_number", None)
+        if parent_req is not None
+        else None
+    ) or f"REQ-{it.request_id}"
+
     return {
         "id": it.id,
         "request_id": it.request_id,
+        "request_number": req_number,
         "item_name": it.item_name,
         "master_item_id": it.master_item_id,
         "qty": float(it.qty) if it.qty is not None else 1.0,
@@ -58,11 +108,21 @@ def _item_to_dict(it) -> dict:
         "received_at": it.received_at,
         "receiving_notes": it.receiving_notes,
         "expense_id": it.expense_id,
+        "topic_tg_chat_id": topic_chat_id,
+        "topic_tg_thread_id": topic_thread_id,
+        "topic_tg_message_id": topic_msg_id,
+        "telegram_msg_link": _resolve_req_telegram_link(
+            parent_req, fallback_topic_url=fallback_topic_url
+        ),
     }
 
 
-def _to_response_dict(req) -> dict:
-    items_list = [_item_to_dict(it) for it in (req.items or [])]
+def _to_response_dict(req, fallback_topic_url: str | None = None) -> dict:
+    tg_link = _resolve_req_telegram_link(req, fallback_topic_url=fallback_topic_url)
+    items_list = [
+        _item_to_dict(it, req=req, fallback_topic_url=tg_link or fallback_topic_url)
+        for it in (req.items or [])
+    ]
     return {
         "id": req.id,
         "request_number": req.request_number or f"REQ-{req.id}",
@@ -87,6 +147,7 @@ def _to_response_dict(req) -> dict:
         "topic_tg_chat_id": getattr(req, "topic_tg_chat_id", None),
         "topic_tg_thread_id": getattr(req, "topic_tg_thread_id", None),
         "topic_tg_message_id": getattr(req, "topic_tg_message_id", None),
+        "telegram_msg_link": tg_link,
         "created_at": req.created_at,
         "updated_at": req.updated_at,
         "items": items_list,
@@ -117,9 +178,13 @@ async def list_purchase_requests(
         offset=offset,
     )
     stats = await purchase_request_service.get_purchase_request_stats(db)
+    fallback_topic_url = stats.get("telegram_topic_url")
 
     return PurchaseRequestListResponse(
-        items=[PurchaseRequestResponse(**_to_response_dict(r)) for r in items],
+        items=[
+            PurchaseRequestResponse(**_to_response_dict(r, fallback_topic_url=fallback_topic_url))
+            for r in items
+        ],
         total=total,
         stats=PurchaseRequestStatsResponse(**stats),
     )
@@ -192,6 +257,7 @@ async def create_purchase_request(
 async def get_purchasing_orders(db: AsyncSession = Depends(get_db)):
     """Ambil daftar belanjaan yang sudah di-approve dan dikelompokkan per Supplier."""
     grouped = await purchase_request_service.get_purchasing_grouped_orders(db)
+    fallback_topic_url = await _resolve_fallback_topic_url(db)
     # Serialize items
     res = []
     for g in grouped:
@@ -201,7 +267,10 @@ async def get_purchasing_orders(db: AsyncSession = Depends(get_db)):
             "supplier_phone": g["supplier_phone"],
             "supplier_address": g["supplier_address"],
             "total_items": g["total_items"],
-            "items": [_item_to_dict(i) for i in g["items"]],
+            "items": [
+                _item_to_dict(i, fallback_topic_url=fallback_topic_url)
+                for i in g["items"]
+            ],
         })
     return res
 
@@ -474,7 +543,8 @@ async def get_purchase_request_detail(
     req = await purchase_request_service.get_purchase_request_by_id(db, request_id)
     if not req:
         raise HTTPException(status_code=404, detail="Request belanja tidak ditemukan")
-    return PurchaseRequestResponse(**_to_response_dict(req))
+    fallback_topic_url = await _resolve_fallback_topic_url(db)
+    return PurchaseRequestResponse(**_to_response_dict(req, fallback_topic_url=fallback_topic_url))
 
 
 @router.patch(
@@ -606,14 +676,14 @@ async def update_purchase_request(
                 notify_purchase_request_updated,
             )
             if was_draft and fresh.status == "PENDING":
-                await notify_new_purchase_request(fresh)
+                await notify_new_purchase_request(fresh, db=db)
                 await purchase_request_service._persist_tg_tracking(db, fresh)
             elif fresh.status != "DRAFT":
                 actor = "Owner / Manager" if role == "admin" else f"Staf ({role})"
-                await notify_purchase_request_updated(fresh, actor=actor)
+                await notify_purchase_request_updated(fresh, actor=actor, db=db)
                 await purchase_request_service._persist_tg_tracking(db, fresh)
-        except Exception:
-            pass
+        except Exception as alert_err:
+            logger.warning("Gagal menyinkronkan notifikasi update #REQ-%s: %s", req.id, alert_err)
     return PurchaseRequestResponse(**_to_response_dict(fresh))
 
 
@@ -657,7 +727,8 @@ async def approve_request(
         raise HTTPException(status_code=400, detail=str(err))
     if not req:
         raise HTTPException(status_code=404, detail="Request belanja tidak ditemukan")
-    return PurchaseRequestResponse(**_to_response_dict(req))
+    fallback_topic_url = await _resolve_fallback_topic_url(db)
+    return PurchaseRequestResponse(**_to_response_dict(req, fallback_topic_url=fallback_topic_url))
 
 
 @router.post("/{request_id}/reject", response_model=PurchaseRequestResponse)

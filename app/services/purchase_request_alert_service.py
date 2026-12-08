@@ -17,15 +17,25 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import json
 import logging
+import re
 from typing import Any
+from urllib.parse import urlparse
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot import telegram_client as tg
 from app.config import settings
+from app.models.expense import Expense
 from app.models.purchase_request import PurchaseRequest, PurchaseRequestItem
 from app.utils.formatters import escape_markdown, fmt_rupiah
 
 logger = logging.getLogger(__name__)
 WIB_TZ = timezone(timedelta(hours=7))
+
+# Fallback cache in-memory untuk chat ID supergroup terakhir yang aktif di webhook/DB
+_last_seen_supergroup_chat_id: int | None = None
+_TME_SUPERGROUP_RE = re.compile(r"t\.me/c/(\d+)(?:/(\d+))?(?:/(\d+))?", re.IGNORECASE)
 
 
 def _now_wib_label() -> str:
@@ -90,35 +100,178 @@ def dump_owner_tg_messages(refs: list[dict[str, int]]) -> str | None:
     return json.dumps(unique_refs)
 
 
+def remember_supergroup_chat_id(chat_id: int | str | None) -> int | None:
+    """Catat sementara ID supergroup Telegram (< 0) aktif sebagai fallback auto-discovery."""
+    global _last_seen_supergroup_chat_id
+    cid = _parse_chat_id_value(chat_id)
+    if cid is not None and cid < 0:
+        _last_seen_supergroup_chat_id = cid
+    return cid
+
+
+def _parse_chat_id_value(raw: Any) -> int | None:
+    if raw is None:
+        return None
+    clean = str(raw).strip()
+    if not clean:
+        return None
+    m = _TME_SUPERGROUP_RE.search(clean)
+    if m:
+        return int(f"-100{m.group(1)}")
+    if clean.lstrip("-").isdigit():
+        return int(clean)
+    return None
+
+
+def _extract_chat_candidates(raw: Any) -> list[int]:
+    if not raw:
+        return []
+    out: list[int] = []
+    for part in str(raw).split(","):
+        cid = _parse_chat_id_value(part)
+        if cid is not None and cid not in out:
+            out.append(cid)
+    return out
+
+
+def _clean_thread_id(val: Any) -> int | None:
+    if val in (None, ""):
+        return None
+    try:
+        tid = int(str(val).strip())
+        return tid if tid > 0 else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _pick_preferred_chat(candidates: list[int], *, prefer_group: bool = True) -> int | None:
+    if not candidates:
+        return None
+    if prefer_group:
+        for cid in candidates:
+            if cid < 0:
+                return cid
+    return candidates[0]
+
+
+def build_topic_telegram_link(
+    chat_id: int | str | None,
+    thread_id: int | str | None = None,
+    message_id: int | str | None = None,
+) -> str | None:
+    """Bangun link deep-link Telegram (`https://t.me/c/<id>/<topic>/<msg>` atau `tg://user?id=`)."""
+    cid = _parse_chat_id_value(chat_id)
+    if cid is None:
+        return None
+
+    tid = _clean_thread_id(thread_id)
+    mid = _clean_thread_id(message_id)
+
+    if cid < 0:
+        clean_id = str(cid)
+        if clean_id.startswith("-100"):
+            clean_id = clean_id[4:]
+        elif clean_id.startswith("-"):
+            clean_id = clean_id[1:]
+        if not clean_id:
+            return None
+        if tid and mid:
+            return f"https://t.me/c/{clean_id}/{tid}/{mid}"
+        if tid:
+            return f"https://t.me/c/{clean_id}/{tid}"
+        if mid:
+            return f"https://t.me/c/{clean_id}/{mid}"
+        return None
+
+    return f"tg://user?id={cid}"
+
+
 def get_target_chat_and_thread() -> tuple[int | None, int | None]:
     """
     Ambil target chat ID dan thread ID untuk Topic Khusus Request Belanja.
     Prioritas Chat ID:
-    1. REQUEST_BELANJA_CHAT_ID
-    2. REPORT_CHAT_ID
-    3. DASHBOARD_PIN_CHAT_ID
-    Prioritas Thread ID:
-    1. REQUEST_BELANJA_THREAD_ID
-    2. REPORT_THREAD_ID
+    1. REQUEST_BELANJA_CHAT_ID (diutamakan ID grup < 0)
+    2. ID supergroup (< 0) dari REPORT_CHAT_ID, DASHBOARD_PIN_CHAT_ID, atau PRODUKSI_CHAT_ID
+    3. Supergroup aktif terakhir di memori (_last_seen_supergroup_chat_id)
+    4. Fallback ID personal REPORT_CHAT_ID / DASHBOARD_PIN_CHAT_ID bila tidak ada grup
     """
-    target_chat = (
-        settings.request_belanja_chat_id
-        or settings.report_chat_id
-        or settings.dashboard_pin_chat_id
-    )
-    if not target_chat:
-        return None, None
+    explicit_candidates = _extract_chat_candidates(settings.request_belanja_chat_id)
+    req_thread = _clean_thread_id(settings.request_belanja_thread_id)
+    if explicit_candidates:
+        return _pick_preferred_chat(explicit_candidates, prefer_group=True), req_thread
 
-    try:
-        chat_id = int(str(target_chat).split(",")[0].strip())
-    except (ValueError, TypeError):
-        return None, None
+    # Jika Chat ID Grup Request Belanja dikosongkan ("sama dengan Grup Toko"),
+    # utamakan chat ID berbentuk supergroup/group (< 0) agar thread_id tidak jatuh ke DM pribadi.
+    report_candidates = _extract_chat_candidates(settings.report_chat_id)
+    for cid in report_candidates:
+        if cid < 0:
+            tid = req_thread if req_thread is not None else _clean_thread_id(settings.report_thread_id)
+            return cid, tid
 
-    thread_id = settings.request_belanja_thread_id
-    if thread_id is None and not settings.request_belanja_chat_id:
-        thread_id = settings.report_thread_id
+    for attr_name in ("dashboard_pin_chat_id", "produksi_chat_id"):
+        group_candidates = _extract_chat_candidates(getattr(settings, attr_name, None))
+        for cid in group_candidates:
+            if cid < 0:
+                return cid, req_thread
 
-    return chat_id, (thread_id or None)
+    if _last_seen_supergroup_chat_id is not None and _last_seen_supergroup_chat_id < 0:
+        return _last_seen_supergroup_chat_id, req_thread
+
+    # Fallback terakhir ke chat ID personal bila belum ada ID grup sama sekali
+    if report_candidates:
+        tid = req_thread if req_thread is not None else _clean_thread_id(settings.report_thread_id)
+        return report_candidates[0], tid
+
+    pin_candidates = _extract_chat_candidates(settings.dashboard_pin_chat_id)
+    if pin_candidates:
+        return pin_candidates[0], req_thread
+
+    return None, None
+
+
+async def resolve_target_chat_and_thread(
+    db: AsyncSession | None = None,
+) -> tuple[int | None, int | None]:
+    """
+    Versi async `get_target_chat_and_thread`: jika Chat ID Grup Request Belanja kosong dan
+    setting lain hanya berisi DM pribadi (> 0), cari ID supergroup (< 0) dari riwayat DB.
+    """
+    chat_id, thread_id = get_target_chat_and_thread()
+    explicit_candidates = _extract_chat_candidates(settings.request_belanja_chat_id)
+    if explicit_candidates or (chat_id is not None and chat_id < 0):
+        return chat_id, thread_id
+
+    if db is not None:
+        req_thread = _clean_thread_id(settings.request_belanja_thread_id)
+        try:
+            stmt_pr = (
+                select(PurchaseRequest.topic_tg_chat_id)
+                .where(PurchaseRequest.topic_tg_chat_id < 0)
+                .order_by(PurchaseRequest.id.desc())
+                .limit(1)
+            )
+            res_pr = await db.execute(stmt_pr)
+            found_pr_chat = res_pr.scalar_one_or_none()
+            if found_pr_chat is not None and int(found_pr_chat) < 0:
+                remember_supergroup_chat_id(int(found_pr_chat))
+                return int(found_pr_chat), req_thread
+
+            stmt_exp = (
+                select(Expense.msg_link)
+                .where(Expense.msg_link.ilike("%t.me/c/%"))
+                .order_by(Expense.id.desc())
+                .limit(10)
+            )
+            res_exp = await db.execute(stmt_exp)
+            for link in res_exp.scalars().all():
+                parsed_cid = _parse_chat_id_value(link)
+                if parsed_cid is not None and parsed_cid < 0:
+                    remember_supergroup_chat_id(parsed_cid)
+                    return parsed_cid, req_thread
+        except Exception as exc:
+            logger.debug("Auto-discovery grup request belanja dari DB dilewati: %s", exc)
+
+    return chat_id, thread_id
 
 
 def get_owner_approval_targets() -> list[tuple[int, int | None]]:
@@ -133,23 +286,17 @@ def get_owner_approval_targets() -> list[tuple[int, int | None]]:
     seen_chats: set[int] = set()
 
     if settings.admin_telegram_ids:
-        for raw_id in str(settings.admin_telegram_ids).split(","):
-            clean = raw_id.strip()
-            if clean.lstrip("-").isdigit():
-                cid = int(clean)
-                if cid not in seen_chats:
-                    seen_chats.add(cid)
-                    targets.append((cid, None))
+        for cid in _extract_chat_candidates(settings.admin_telegram_ids):
+            if cid not in seen_chats:
+                seen_chats.add(cid)
+                targets.append((cid, None))
 
     if not targets and settings.dashboard_pin_chat_id:
-        for raw_id in str(settings.dashboard_pin_chat_id).split(","):
-            clean = raw_id.strip()
-            if clean.lstrip("-").isdigit():
-                cid = int(clean)
-                tid = (settings.dashboard_pin_thread_id or None) if cid < 0 else None
-                if cid not in seen_chats:
-                    seen_chats.add(cid)
-                    targets.append((cid, tid))
+        for cid in _extract_chat_candidates(settings.dashboard_pin_chat_id):
+            tid = (_clean_thread_id(settings.dashboard_pin_thread_id)) if cid < 0 else None
+            if cid not in seen_chats:
+                seen_chats.add(cid)
+                targets.append((cid, tid))
 
     if not targets:
         topic_chat, topic_thread = get_target_chat_and_thread()
@@ -159,10 +306,29 @@ def get_owner_approval_targets() -> list[tuple[int, int | None]]:
     return targets
 
 
+async def resolve_owner_approval_targets(
+    db: AsyncSession | None = None,
+) -> list[tuple[int, int | None]]:
+    """Ambil target Owner approval dengan dukungan auto-discovery supergroup dari DB bila fallback."""
+    targets = get_owner_approval_targets()
+    if targets:
+        return targets
+    topic_chat, topic_thread = await resolve_target_chat_and_thread(db)
+    if topic_chat:
+        return [(topic_chat, topic_thread)]
+    return []
+
+
 def build_purchase_request_web_url(stage: str, request_id: int) -> str:
     """Bangun deep link ke halaman web spesifik untuk Request Belanja / Gudang."""
     base = (settings.public_dashboard_url or "").strip().rstrip("/")
-    if not base.startswith(("http://", "https://")):
+    if not base:
+        return ""
+    parsed = urlparse(base)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return ""
+    # Telegram Bot API menolak URL button mengarah ke localhost/loopback
+    if (parsed.hostname or "").lower() in ("localhost", "127.0.0.1", "0.0.0.0"):
         return ""
     clean_stage = stage.strip().lstrip("/")
     return f"{base}/{clean_stage}?request_id={request_id}"
@@ -470,11 +636,17 @@ def build_topic_request_text_and_keyboard(
 
 
 async def _send_topic_alert(
-    text: str, reply_markup: dict | None = None
+    text: str,
+    reply_markup: dict | None = None,
+    *,
+    db: AsyncSession | None = None,
 ) -> tuple[int | None, int | None, int | None]:
     """Helper internal untuk mengirim pesan ke Topic Request Belanja tanpa pernah melempar exception."""
-    chat_id, thread_id = get_target_chat_and_thread()
+    chat_id, thread_id = await resolve_target_chat_and_thread(db)
     if not chat_id:
+        logger.warning(
+            "Target Chat ID Topic Request Belanja belum terkonfigurasi. Pesan tidak dikirim."
+        )
         return None, None, None
     try:
         resp = await tg.send_message(
@@ -494,6 +666,7 @@ async def _edit_or_send_topic_message(
     *,
     event_note: str | None = None,
     actor: str | None = None,
+    db: AsyncSession | None = None,
 ) -> tuple[int, int | None, int] | None:
     """
     Edit pesan Topic Khusus Request Belanja jika message_id sudah tersimpan,
@@ -503,27 +676,61 @@ async def _edit_or_send_topic_message(
     text, keyboard = build_topic_request_text_and_keyboard(
         req, event_note=event_note, actor=actor
     )
-    if req.topic_tg_chat_id and req.topic_tg_message_id:
-        try:
-            await tg.edit_message(
-                chat_id=int(req.topic_tg_chat_id),
-                message_id=int(req.topic_tg_message_id),
-                text=text,
-                reply_markup=keyboard,
-            )
-            return None
-        except Exception as exc:
-            logger.warning(
-                "Gagal update pesan Topic #REQ-%s (%s/%s): %s",
-                req.id,
-                req.topic_tg_chat_id,
-                req.topic_tg_message_id,
-                exc,
-            )
-            return None
+    resolved_chat_id, resolved_thread_id = await resolve_target_chat_and_thread(db)
 
-    chat_id, thread_id = get_target_chat_and_thread()
+    if req.topic_tg_chat_id and req.topic_tg_message_id:
+        existing_cid = int(req.topic_tg_chat_id)
+        # Jika riwayat lama sempat mengirim ke DM (>0), tapi grup target (<0) kini tersedia,
+        # kirim pesan baru ke grup topik alih-alih mengedit DM lama.
+        should_migrate_to_group = (
+            existing_cid > 0
+            and resolved_chat_id is not None
+            and resolved_chat_id < 0
+        )
+        if not should_migrate_to_group:
+            try:
+                resp = await tg.edit_message(
+                    chat_id=existing_cid,
+                    message_id=int(req.topic_tg_message_id),
+                    text=text,
+                    reply_markup=keyboard,
+                )
+                if isinstance(resp, dict) and resp.get("ok") is False:
+                    desc = str(resp.get("description", "")).lower()
+                    if "message is not modified" in desc:
+                        return None
+                    logger.warning(
+                        "Edit pesan Topic #REQ-%s (%s/%s) ditolak Telegram (%s); mencoba kirim pesan baru.",
+                        req.id,
+                        existing_cid,
+                        req.topic_tg_message_id,
+                        resp.get("description"),
+                    )
+                elif resp is None:
+                    logger.warning(
+                        "Edit pesan Topic #REQ-%s (%s/%s) gagal (no response); mencoba kirim pesan baru.",
+                        req.id,
+                        existing_cid,
+                        req.topic_tg_message_id,
+                    )
+                else:
+                    return None
+            except Exception as exc:
+                logger.warning(
+                    "Gagal update pesan Topic #REQ-%s (%s/%s): %s",
+                    req.id,
+                    req.topic_tg_chat_id,
+                    req.topic_tg_message_id,
+                    exc,
+                )
+                return None
+
+    chat_id, thread_id = resolved_chat_id, resolved_thread_id
     if not chat_id:
+        logger.warning(
+            "Gagal mengirim pesan Topic #REQ-%s: Chat ID grup Telegram belum terkonfigurasi.",
+            req.id,
+        )
         return None
     try:
         resp = await tg.send_message(
@@ -533,11 +740,18 @@ async def _edit_or_send_topic_message(
             reply_markup=keyboard,
         )
         msg_id = _extract_message_id(resp)
-        req.topic_tg_chat_id = chat_id
-        req.topic_tg_thread_id = thread_id
         if msg_id:
+            req.topic_tg_chat_id = chat_id
+            req.topic_tg_thread_id = thread_id
             req.topic_tg_message_id = msg_id
             return chat_id, thread_id, msg_id
+        logger.warning(
+            "Telegram menolak kirim pesan Topic #REQ-%s (chat=%s thread=%s): %s",
+            req.id,
+            chat_id,
+            thread_id,
+            (resp or {}).get("description") if isinstance(resp, dict) else "No response",
+        )
     except Exception as exc:
         logger.warning("Gagal mengirim pesan Topic #REQ-%s: %s", req.id, exc)
     return None
@@ -581,6 +795,7 @@ async def sync_purchase_request_topic_message(
     *,
     event_note: str | None = None,
     actor: str | None = None,
+    db: AsyncSession | None = None,
 ) -> tuple[int, int | None, int] | None:
     """Sinkronkan status terbaru request belanja ke pesan Topic Telegram secara in-place."""
     if req.status == "DRAFT":
@@ -588,12 +803,16 @@ async def sync_purchase_request_topic_message(
     if req.status == "PENDING" and not req.topic_tg_message_id:
         await _update_owner_notifications(req, actor=actor)
         return None
-    return await _edit_or_send_topic_message(req, event_note=event_note, actor=actor)
+    return await _edit_or_send_topic_message(req, event_note=event_note, actor=actor, db=db)
 
 
-async def notify_new_purchase_request(req: PurchaseRequest) -> list[dict[str, int]]:
+async def notify_new_purchase_request(
+    req: PurchaseRequest,
+    *,
+    db: AsyncSession | None = None,
+) -> list[dict[str, int]]:
     """Notifikasi saat pengajuan belanja baru diajukan -> kirim ke Telegram Owner untuk approval."""
-    targets = get_owner_approval_targets()
+    targets = await resolve_owner_approval_targets(db)
     if not targets:
         return []
 
@@ -619,7 +838,10 @@ async def notify_new_purchase_request(req: PurchaseRequest) -> list[dict[str, in
 
 
 async def notify_purchase_request_updated(
-    req: PurchaseRequest, actor: str = "Staf / Admin"
+    req: PurchaseRequest,
+    actor: str = "Staf / Admin",
+    *,
+    db: AsyncSession | None = None,
 ) -> None:
     """Notifikasi saat daftar/detail request belanja diperbarui."""
     if req.status == "PENDING":
@@ -627,12 +849,12 @@ async def notify_purchase_request_updated(
         if existing:
             await _update_owner_notifications(req, actor=actor)
         else:
-            await notify_new_purchase_request(req)
+            await notify_new_purchase_request(req, db=db)
         return
 
     if req.status != "DRAFT":
         await sync_purchase_request_topic_message(
-            req, event_note="Daftar belanja diperbarui", actor=actor
+            req, event_note="Daftar belanja diperbarui", actor=actor, db=db
         )
 
 
@@ -678,7 +900,10 @@ async def notify_purchase_request_deleted(
 
 
 async def notify_purchase_request_approved(
-    req: PurchaseRequest, actor: str = "Owner / Manager"
+    req: PurchaseRequest,
+    actor: str = "Owner / Manager",
+    *,
+    db: AsyncSession | None = None,
 ) -> tuple[int, int | None, int] | None:
     """
     Saat request belanja disetujui:
@@ -690,6 +915,7 @@ async def notify_purchase_request_approved(
         req,
         event_note="Disetujui Owner — siap diproses Purchasing",
         actor=actor,
+        db=db,
     )
 
 
@@ -697,6 +923,8 @@ async def notify_purchase_request_rejected(
     req: PurchaseRequest,
     reason: str | None = None,
     actor: str = "Owner / Manager",
+    *,
+    db: AsyncSession | None = None,
 ) -> None:
     """Saat request belanja ditolak: edit notif Owner dan Topic jika ada."""
     final_reason = reason or req.reject_reason or "Ditolak oleh admin"
@@ -705,13 +933,13 @@ async def notify_purchase_request_rejected(
     )
     if req.topic_tg_chat_id and req.topic_tg_message_id:
         await _edit_or_send_topic_message(
-            req, event_note=f"Ditolak ({final_reason})", actor=actor
+            req, event_note=f"Ditolak ({final_reason})", actor=actor, db=db
         )
     elif not updated_owner:
         text, kb = build_owner_approval_text_and_keyboard(
             req, decision_status="REJECTED", actor=actor, reason=final_reason
         )
-        for chat_id, thread_id in get_owner_approval_targets():
+        for chat_id, thread_id in await resolve_owner_approval_targets(db):
             try:
                 await tg.send_message(
                     chat_id=chat_id, text=text, thread_id=thread_id, reply_markup=kb
@@ -725,6 +953,7 @@ async def notify_purchasing_supplier_assigned(
     actor: str = "Purchasing",
     *,
     req: PurchaseRequest | None = None,
+    db: AsyncSession | None = None,
 ) -> tuple[int, int | None, int] | None:
     """Update Topic saat supplier ditetapkan/diubah untuk item."""
     parent_req = req or getattr(item, "request", None)
@@ -732,14 +961,14 @@ async def notify_purchasing_supplier_assigned(
     note = f"Supplier diset: {item.item_name} -> {sup_name}"
     if parent_req is not None:
         return await sync_purchase_request_topic_message(
-            parent_req, event_note=note, actor=actor
+            parent_req, event_note=note, actor=actor, db=db
         )
     req_num = getattr(item, "request_id", "-")
     msg = (
         f"🏪 *SUPPLIER DITETAPKAN — REQ-{req_num}*\n"
         f"📦 *{escape_markdown(item.item_name)}* ({_fmt_qty(item.qty)} {escape_markdown(item.unit)}) -> *{escape_markdown(sup_name)}*"
     )
-    await _send_topic_alert(msg)
+    await _send_topic_alert(msg, db=db)
     return None
 
 
@@ -748,19 +977,20 @@ async def notify_purchasing_item_updated(
     actor: str = "Purchasing",
     *,
     req: PurchaseRequest | None = None,
+    db: AsyncSession | None = None,
 ) -> tuple[int, int | None, int] | None:
     """Update Topic saat item dikoreksi."""
     parent_req = req or getattr(item, "request", None)
     note = f"Item dikoreksi: {item.item_name} ({_fmt_qty(item.qty)} {item.unit})"
     if parent_req is not None:
         return await sync_purchase_request_topic_message(
-            parent_req, event_note=note, actor=actor
+            parent_req, event_note=note, actor=actor, db=db
         )
     msg = (
         f"✏️ *KOREKSI ITEM BELANJA — {escape_markdown(item.item_name)}*\n"
         f"📊 {_fmt_qty(item.qty)} {escape_markdown(item.unit)}"
     )
-    await _send_topic_alert(msg)
+    await _send_topic_alert(msg, db=db)
     return None
 
 
@@ -769,19 +999,20 @@ async def notify_purchasing_item_added(
     actor: str = "Purchasing",
     *,
     req: PurchaseRequest | None = None,
+    db: AsyncSession | None = None,
 ) -> tuple[int, int | None, int] | None:
     """Update Topic saat 1 barang susulan ditambahkan."""
     parent_req = req or getattr(item, "request", None)
     note = f"Tambahan barang susulan: {item.item_name} ({_fmt_qty(item.qty)} {item.unit})"
     if parent_req is not None:
         return await sync_purchase_request_topic_message(
-            parent_req, event_note=note, actor=actor
+            parent_req, event_note=note, actor=actor, db=db
         )
     msg = (
         f"➕ *BARANG SUSULAN — {escape_markdown(item.item_name)}*\n"
         f"📊 {_fmt_qty(item.qty)} {escape_markdown(item.unit)}"
     )
-    await _send_topic_alert(msg)
+    await _send_topic_alert(msg, db=db)
     return None
 
 
@@ -789,6 +1020,8 @@ async def notify_purchasing_items_batch_added(
     req: PurchaseRequest,
     added_items: list[PurchaseRequestItem],
     actor: str = "Purchasing",
+    *,
+    db: AsyncSession | None = None,
 ) -> tuple[int, int | None, int] | None:
     """Update Topic sekaligus setelah beberapa barang susulan ditambahkan."""
     if len(added_items) == 1:
@@ -799,7 +1032,9 @@ async def notify_purchasing_items_batch_added(
         if len(added_items) > 3:
             preview += f" (+{len(added_items) - 3} lainnya)"
         note = f"Tambahan {len(added_items)} barang susulan: {preview}"
-    return await sync_purchase_request_topic_message(req, event_note=note, actor=actor)
+    return await sync_purchase_request_topic_message(
+        req, event_note=note, actor=actor, db=db
+    )
 
 
 async def notify_purchasing_item_cancelled(
@@ -808,19 +1043,20 @@ async def notify_purchasing_item_cancelled(
     actor: str = "Purchasing",
     *,
     req: PurchaseRequest | None = None,
+    db: AsyncSession | None = None,
 ) -> tuple[int, int | None, int] | None:
     """Update Topic saat item dibatalkan / ditandai stok kosong."""
     parent_req = req or getattr(item, "request", None)
     note = f"Item dibatalkan: {item.item_name} ({reason})"
     if parent_req is not None:
         return await sync_purchase_request_topic_message(
-            parent_req, event_note=note, actor=actor
+            parent_req, event_note=note, actor=actor, db=db
         )
     msg = (
         f"🚫 *ITEM TIDAK TERSEDIA — {escape_markdown(item.item_name)}*\n"
         f"💬 Alasan: {escape_markdown(reason)}"
     )
-    await _send_topic_alert(msg)
+    await _send_topic_alert(msg, db=db)
     return None
 
 
@@ -830,6 +1066,7 @@ async def notify_purchasing_ordered(
     actor: str = "Purchasing",
     *,
     reqs: list[PurchaseRequest] | None = None,
+    db: AsyncSession | None = None,
 ) -> list[tuple[int, int | None, int]]:
     """Update pesan Topic agar menampilkan keterangan DIPESAN & tombol Cek Barang."""
     created_topic_refs: list[tuple[int, int | None, int]] = []
@@ -860,7 +1097,7 @@ async def notify_purchasing_ordered(
     if target_reqs:
         for req_obj in target_reqs.values():
             res = await sync_purchase_request_topic_message(
-                req_obj, event_note=note, actor=actor
+                req_obj, event_note=note, actor=actor, db=db
             )
             if res:
                 created_topic_refs.append(res)
@@ -876,7 +1113,7 @@ async def notify_purchasing_ordered(
         f"🏪 *Supplier:* {escape_markdown(sup_label or 'Multi-Supplier')}\n"
         f"🛒 *Daftar Dipesan:*\n" + "\n".join(lines) + f"\n\n🔧 *Oleh:* {escape_markdown(actor)}"
     )
-    await _send_topic_alert(msg)
+    await _send_topic_alert(msg, db=db)
     return created_topic_refs
 
 
@@ -886,6 +1123,7 @@ async def notify_warehouse_received(
     all_received: bool = False,
     *,
     req: PurchaseRequest | None = None,
+    db: AsyncSession | None = None,
 ) -> tuple[int, int | None, int] | None:
     """Update pesan Topic dengan hasil pengecekan fisik gudang (sesuai/kurang/lebih & exp date)."""
     parent_req = req or getattr(item, "request", None)
@@ -903,7 +1141,7 @@ async def notify_warehouse_received(
 
     if parent_req is not None:
         return await sync_purchase_request_topic_message(
-            parent_req, event_note=note, actor=actor
+            parent_req, event_note=note, actor=actor, db=db
         )
 
     exp_str = (
@@ -922,7 +1160,7 @@ async def notify_warehouse_received(
         f"👤 *Petugas:* {escape_markdown(actor)}"
         f"{exp_str}{note_str}"
     )
-    await _send_topic_alert(msg)
+    await _send_topic_alert(msg, db=db)
     return None
 
 
@@ -930,13 +1168,11 @@ async def notify_purchase_request_fulfilled(
     req: PurchaseRequest,
     actor: str = "Purchasing / Sistem",
     source_note: str | None = None,
+    *,
+    db: AsyncSession | None = None,
 ) -> tuple[int, int | None, int] | None:
     """Update pesan Topic menjadi status selesai / terpenuhi."""
     note = source_note or "Semua barang request belanja selesai direalisasikan"
-    if req.topic_tg_chat_id and req.topic_tg_message_id:
-        return await sync_purchase_request_topic_message(
-            req, event_note=note, actor=actor
-        )
     return await sync_purchase_request_topic_message(
-        req, event_note=note, actor=actor
+        req, event_note=note, actor=actor, db=db
     )
