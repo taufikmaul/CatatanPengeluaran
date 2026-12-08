@@ -180,6 +180,11 @@
 }
 
 @layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior: none;
+  }
   * {
     @apply border-border;
   }
@@ -188,6 +193,26 @@
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+  button,
+  a,
+  [role="button"],
+  [role="tab"] {
+    touch-action: manipulation;
+  }
+  button,
+  [role="button"],
+  [role="tab"] {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  @media (pointer: coarse) {
+    input,
+    textarea,
+    select {
+      font-size: 16px;
+    }
   }
 }
 
@@ -293,7 +318,16 @@
   scrollbar-width: none;
 }
 
-/* Mobile FAB safe-area clearance */
+/* Mobile FAB & bottom dock safe-area clearance + scroll containment */
+.sheet-scroll-contain {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.pb-safe-dock {
+  padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+}
+
 @supports (padding-bottom: env(safe-area-inset-bottom)) {
   .pb-safe-fab {
     padding-bottom: calc(7rem + env(safe-area-inset-bottom));

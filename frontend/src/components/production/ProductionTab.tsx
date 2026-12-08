@@ -6,7 +6,7 @@ import { BaseCakeStockView } from "./BaseCakeStockView";
 import { ProductionDashboardView } from "./ProductionDashboardView";
 import { CustomCakeMappingsDialog } from "@/components/menu/CustomCakeMappingsDialog";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import { BarChart3, Boxes, CakeSlice, ClipboardCheck } from "lucide-react";
 
 type ProductionSubTab = "input" | "base-stock" | "dashboard";
@@ -47,77 +47,104 @@ export const ProductionTab: React.FC<ProductionTabProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Header & Sub-Tab Switcher */}
+      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold tracking-tight text-[var(--ledger-ink)]">
+          <h2 className="text-base sm:text-lg font-bold tracking-tight text-[var(--ledger-ink)]">
             Catatan Produksi Dapur
           </h2>
           <p className="text-xs text-[var(--ledger-muted)]">
-            Catat hasil baking, dekorasi kue, reject, pantau stok base cake, dan lihat rekap produksi mingguan.
+            Catat hasil baking, dekorasi kue, reject, stok base cake, dan rekap produksi mingguan.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {canManageCatalog && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setMappingDialogOpen(true)}
-              className="h-10 rounded-lg text-xs font-semibold gap-1.5 bg-[var(--ledger-surface)]"
-            >
-              <CakeSlice className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
-              <span>Mapping &amp; Sync Katalog</span>
-            </Button>
-          )}
-        </div>
+        {canManageCatalog && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setMappingDialogOpen(true)}
+            className="ledger-press h-11 sm:h-10 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-xs font-semibold gap-2 text-[var(--ledger-ink)] self-start sm:self-center"
+          >
+            <CakeSlice className="w-4 h-4 text-[var(--brand-accent-ink)]" />
+            <span>Mapping &amp; Sync Katalog</span>
+          </Button>
+        )}
       </div>
 
-      {/* Sub-Tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-[color:var(--ledger-hairline)] pb-3" role="tablist">
+      {/* Sub-Tabs (Reflows evenly on mobile; inline strip on tablet/desktop) */}
+      <div
+        role="tablist"
+        aria-label="Navigasi modul Catatan Produksi"
+        className={cn(
+          "grid sm:inline-flex gap-1.5 sm:gap-2 p-1 rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-recessed)]/70",
+          canWriteProduction ? "grid-cols-3" : "grid-cols-2"
+        )}
+      >
         {canWriteProduction && (
-          <Button
+          <button
             type="button"
             role="tab"
             aria-selected={subTab === "input"}
-            variant={subTab === "input" ? "default" : "outline"}
             onClick={() => setSubTab("input")}
-            className="h-11 px-4 text-xs font-semibold gap-2"
+            className={cn(
+              "ledger-press min-h-[44px] px-2.5 sm:px-4 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)]",
+              subTab === "input"
+                ? "bg-[var(--brand-accent)] text-white shadow-xs"
+                : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)] hover:bg-[var(--ledger-surface)]/70"
+            )}
           >
-            <ClipboardCheck className="w-4 h-4" />
-            <span>Input Produksi</span>
-          </Button>
+            <ClipboardCheck className="w-4 h-4 shrink-0" />
+            <span className="truncate">Input</span>
+            <span className="hidden sm:inline">Produksi</span>
+          </button>
         )}
 
-        <Button
+        <button
           type="button"
           role="tab"
           aria-selected={subTab === "base-stock"}
-          variant={subTab === "base-stock" ? "default" : "outline"}
           onClick={() => setSubTab("base-stock")}
-          className="h-11 px-4 text-xs font-semibold gap-2"
-        >
-          <Boxes className="w-4 h-4" />
-          <span>Stok Base Cake</span>
-          {deficitCount > 0 && (
-            <Badge className="ml-0.5 px-1.5 py-0 text-[10px] bg-rose-600 text-white border-0 tabular-nums">
-              {deficitCount}
-            </Badge>
+          className={cn(
+            "ledger-press min-h-[44px] px-2.5 sm:px-4 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)]",
+            subTab === "base-stock"
+              ? "bg-[var(--brand-accent)] text-white shadow-xs"
+              : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)] hover:bg-[var(--ledger-surface)]/70"
           )}
-        </Button>
+        >
+          <Boxes className="w-4 h-4 shrink-0" />
+          <span className="truncate">Stok Base</span>
+          {/* Reserve compact badge width cleanly to avoid layout shift when query settles */}
+          <span
+            aria-hidden={deficitCount === 0}
+            className={cn(
+              "inline-flex min-w-[18px] h-[18px] px-1 items-center justify-center rounded-full text-[10px] font-bold tabular-nums transition-opacity",
+              deficitCount > 0
+                ? subTab === "base-stock"
+                  ? "bg-white/20 text-white opacity-100"
+                  : "bg-[var(--signal-unpaid)] text-white opacity-100"
+                : "w-0 min-w-0 px-0 overflow-hidden opacity-0"
+            )}
+          >
+            {deficitCount > 0 ? deficitCount : ""}
+          </span>
+        </button>
 
-        <Button
+        <button
           type="button"
           role="tab"
           aria-selected={subTab === "dashboard"}
-          variant={subTab === "dashboard" ? "default" : "outline"}
           onClick={() => setSubTab("dashboard")}
-          className="h-11 px-4 text-xs font-semibold gap-2"
+          className={cn(
+            "ledger-press min-h-[44px] px-2.5 sm:px-4 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)]",
+            subTab === "dashboard"
+              ? "bg-[var(--brand-accent)] text-white shadow-xs"
+              : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)] hover:bg-[var(--ledger-surface)]/70"
+          )}
         >
-          <BarChart3 className="w-4 h-4" />
-          <span>Dashboard &amp; Rekap</span>
-        </Button>
+          <BarChart3 className="w-4 h-4 shrink-0" />
+          <span className="truncate">Rekap</span>
+          <span className="hidden sm:inline">&amp; Dashboard</span>
+        </button>
       </div>
 
       {/* Active Sub-View */}

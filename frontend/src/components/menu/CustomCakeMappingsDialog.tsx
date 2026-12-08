@@ -217,8 +217,8 @@ export const CustomCakeMappingsDialog: React.FC<CustomCakeMappingsDialogProps> =
           </DialogDescription>
         </DialogHeader>
 
-        {/* Sync Banner */}
-        <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-recessed)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {/* Flat Sync Strip inside Dialog */}
+        <div className="pb-3 border-b border-[color:var(--ledger-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="text-xs font-semibold text-[var(--ledger-ink)]">
               Sinkronisasi Katalog Produksi Baku
@@ -240,27 +240,26 @@ export const CustomCakeMappingsDialog: React.FC<CustomCakeMappingsDialogProps> =
           <Button
             type="button"
             variant="outline"
-            size="sm"
             disabled={syncMutation.isPending}
             onClick={() => syncMutation.mutate()}
-            className="h-10 shrink-0 rounded-lg text-xs font-semibold gap-1.5 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)]"
+            className="ledger-press h-11 shrink-0 rounded-lg text-xs font-semibold gap-1.5 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)]"
           >
             {syncMutation.isPending ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
-              <RefreshCw className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              <RefreshCw className="w-4 h-4 text-[var(--brand-accent-ink)]" />
             )}
             <span>Sinkronkan Katalog</span>
           </Button>
         </div>
 
-        {/* Add / Edit Form */}
+        {/* Inline Add / Edit Form */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
             saveMutation.mutate();
           }}
-          className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-3 space-y-3"
+          className="pb-3 border-b border-[color:var(--ledger-hairline)] space-y-3"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-[var(--ledger-ink)]">
@@ -348,11 +347,12 @@ export const CustomCakeMappingsDialog: React.FC<CustomCakeMappingsDialogProps> =
               <Input
                 id="map-qty"
                 type="number"
+                inputMode="decimal"
                 step="0.1"
                 min="0.1"
                 value={qtyPerUnit}
                 onChange={(e) => setQtyPerUnit(e.target.value)}
-                className="h-10 text-xs tabular-nums"
+                className="h-11 text-xs tabular-nums"
                 required
               />
             </div>
@@ -365,14 +365,13 @@ export const CustomCakeMappingsDialog: React.FC<CustomCakeMappingsDialogProps> =
             </label>
             <Button
               type="submit"
-              size="sm"
               disabled={saveMutation.isPending || baseStockMenus.length === 0}
-              className="h-10 rounded-lg text-xs font-semibold gap-1.5"
+              className="ledger-press h-11 rounded-lg text-xs font-bold gap-1.5 bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white"
             >
               {saveMutation.isPending ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-4 h-4" />
               )}
               <span>{editingMapping ? "Simpan Perubahan" : "Tambah Mapping"}</span>
             </Button>
@@ -415,7 +414,7 @@ export const CustomCakeMappingsDialog: React.FC<CustomCakeMappingsDialogProps> =
               <p>Klik tombol Sinkronkan Katalog di atas untuk membuat pasangan default secara otomatis.</p>
             </div>
           ) : (
-            <div className="max-h-64 overflow-y-auto rounded-xl border border-[color:var(--ledger-hairline)] divide-y divide-[color:var(--ledger-hairline)]">
+            <div className="max-h-64 sheet-scroll-contain rounded-xl border border-[color:var(--ledger-hairline)] divide-y divide-[color:var(--ledger-hairline)]">
               {filteredMappings.map((m) => (
                 <div
                   key={m.id}
@@ -448,9 +447,9 @@ export const CustomCakeMappingsDialog: React.FC<CustomCakeMappingsDialogProps> =
                       size="sm"
                       onClick={() => startEdit(m)}
                       aria-label={`Edit mapping ${m.custom_flavor} ${m.size_label}`}
-                      className="h-9 w-9 p-0 text-[var(--ledger-muted)] hover:text-blue-600"
+                      className="h-11 w-11 p-0 text-[var(--ledger-muted)] hover:text-[var(--brand-accent-ink)]"
                     >
-                      <Edit3 className="w-3.5 h-3.5" />
+                      <Edit3 className="w-4 h-4" />
                     </Button>
                     <Button
                       type="button"
@@ -459,9 +458,9 @@ export const CustomCakeMappingsDialog: React.FC<CustomCakeMappingsDialogProps> =
                       disabled={deleteMutation.isPending}
                       onClick={() => deleteMutation.mutate(m.id)}
                       aria-label={`Hapus mapping ${m.custom_flavor} ${m.size_label}`}
-                      className="h-9 w-9 p-0 text-[var(--ledger-muted)] hover:text-rose-600"
+                      className="h-11 w-11 p-0 text-[var(--ledger-muted)] hover:text-[var(--signal-unpaid)]"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4" />
                     </Button>
                   </div>
                 </div>

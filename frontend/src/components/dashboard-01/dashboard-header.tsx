@@ -238,10 +238,13 @@ export function DashboardHeader({
                   ? "Lipat sidebar"
                   : "Buka sidebar"
               }
-              className="h-9 w-9 shrink-0 rounded-xl border border-[var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-muted)] hover:bg-[var(--ledger-recessed)] hover:text-[var(--ledger-ink)]"
+              className="h-9 w-9 max-md:h-11 max-md:w-auto max-md:px-2.5 gap-1.5 shrink-0 rounded-xl border border-[var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-muted)] hover:bg-[var(--ledger-recessed)] hover:text-[var(--ledger-ink)]"
             >
               {isMobile ? (
-                <PanelLeft className="h-4 w-4" />
+                <>
+                  <PanelLeft className="h-4 w-4 shrink-0" />
+                  <span className="text-xs font-semibold text-[var(--ledger-ink)]">Menu</span>
+                </>
               ) : isSidebarExpanded ? (
                 <PanelLeftClose className="h-4 w-4" />
               ) : (

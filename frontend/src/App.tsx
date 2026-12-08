@@ -2379,7 +2379,11 @@ function MainDashboardApp() {
               onExpandFull={() => navigate("/ai-chat")}
               onNavigateConfig={() => navigate("/config")}
               hidden={activeTab === "ai-chat"}
-              hasMobileFab={isMobile && canViewCharts && (activeTab === "overview" || activeTab === "transactions")}
+              hasMobileFab={
+                isMobile &&
+                (activeTab === "produksi" ||
+                  (canViewCharts && (activeTab === "overview" || activeTab === "transactions")))
+              }
             />
           </React.Suspense>
         )}
