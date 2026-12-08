@@ -169,6 +169,16 @@ export function getTodayIsoLocal(): string {
   return `${y}-${m}-${d}`;
 }
 
+export function shiftIsoDate(isoDate: string, deltaDays: number): string {
+  const parts = isoDate.split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+    return getTodayIsoLocal();
+  }
+  const [y, m, d] = parts;
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
 export function formatOpnameQty(val: number | null | undefined): string {
   if (val === null || val === undefined || !Number.isFinite(Number(val))) return "-";
   const num = Number(val);
@@ -236,6 +246,20 @@ export function clearOpnameDraft(opnameDate: string): void {
   } catch {
     // Abaikan jika storage diblokir
   }
+}
+
+export function hasMeaningfulOpnameDraft(draft: OpnameLocalDraft | null): boolean {
+  if (!draft || !draft.lines) return false;
+  if ((draft.notes || "").trim() !== "") return true;
+  return Object.values(draft.lines).some(
+    (patch) =>
+      patch.closing_physical_qty !== null ||
+      (patch.in_qty || 0) > 0 ||
+      (patch.return_qty || 0) > 0 ||
+      (patch.out_qty || 0) > 0 ||
+      (patch.return_reason || "").trim() !== "" ||
+      (patch.notes || "").trim() !== ""
+  );
 }
 
 export function extractOpnameErrorMessage(err: unknown, fallback: string): string {

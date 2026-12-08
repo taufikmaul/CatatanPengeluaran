@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getDailyStorefrontOpname, submitDailyStorefrontOpname } from "@/lib/api";
 import { formatDateId, formatDateTimeId } from "@/lib/formatters";
 import type {
@@ -14,8 +14,10 @@ import {
   formatOpnameQty,
   getStorefrontCategoryTheme,
   getTodayIsoLocal,
+  hasMeaningfulOpnameDraft,
   isExtremeVariance,
   readOpnameDraft,
+  shiftIsoDate,
   writeOpnameDraft,
   type OpnameDraftLinePatch,
   type OpnameLocalDraft,
@@ -42,6 +44,8 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   CircleDashed,
   EyeOff,
@@ -106,13 +110,13 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
   const [draftLines, setDraftLines] = useState<Record<number, OpnameDraftLinePatch>>({});
   const [pendingLocalDraft, setPendingLocalDraft] = useState<OpnameLocalDraft | null>(null);
   const [isAnomalyDialogOpen, setIsAnomalyDialogOpen] = useState<boolean>(false);
+  const [isResetDialogOpen, setIsResetDialogOpen] = useState<boolean>(false);
   const hydratedKeyRef = useRef<string | null>(null);
   const isDirtyRef = useRef<boolean>(false);
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery<StorefrontOpnameDailyResponse>({
     queryKey: ["storefront-opname-daily", opnameDate],
     queryFn: () => getDailyStorefrontOpname(opnameDate),
-    placeholderData: keepPreviousData,
   });
 
   // Kunci sesi sesuai aturan role & sequence lock backend
@@ -125,10 +129,24 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
     return false;
   }, [data, canEditPastDates, todayIso]);
 
+  // Segera bersihkan state form lokal setiap kali tanggal aktif berpindah
+  useEffect(() => {
+    hydratedKeyRef.current = null;
+    isDirtyRef.current = false;
+    setDraftLines({});
+    setExpandedInReturn({});
+    setShowUncountedIds(new Set());
+    setPendingLocalDraft(null);
+    setPerformedBy(defaultActorName);
+    setSessionNotes("");
+    setOnlyUncounted(false);
+    setIsResetDialogOpen(false);
+  }, [opnameDate, defaultActorName]);
+
   // Hydrate state from server response when date or session revision changes
   useEffect(() => {
-    if (!data) return;
-    const hydrationKey = `${data.opname_date}::${data.session?.id || 0}::${data.session?.submitted_at || "none"}::${data.lines.length}`;
+    if (!data || data.opname_date !== opnameDate) return;
+    const hydrationKey = `${data.opname_date}::${data.session?.id || 0}::${data.session?.status || "none"}::${data.session?.submitted_at || "none"}::${data.lines.length}`;
     if (hydratedKeyRef.current === hydrationKey) return;
 
     const initialMap: Record<number, OpnameDraftLinePatch> = {};
@@ -158,12 +176,12 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
     hydratedKeyRef.current = hydrationKey;
 
     const localBackup = readOpnameDraft(data.opname_date);
-    if (localBackup && Object.keys(localBackup.lines).length > 0 && !data.blocked_by_newer_date) {
+    if (hasMeaningfulOpnameDraft(localBackup) && !data.blocked_by_newer_date) {
       setPendingLocalDraft(localBackup);
     } else {
       setPendingLocalDraft(null);
     }
-  }, [data, defaultActorName]);
+  }, [data, opnameDate, defaultActorName]);
 
   // Persist local draft safely during active mobile counting
   useEffect(() => {
@@ -240,7 +258,7 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
   );
 
   const computedRows: ComputedOpnameRow[] = useMemo(() => {
-    if (!data) return [];
+    if (!data || data.opname_date !== opnameDate) return [];
     return data.lines.map((ln) => {
       const patch = draftLines[ln.sku_id];
       const opening =
@@ -275,7 +293,7 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
         has_activity: hasActivity,
       };
     });
-  }, [data, draftLines]);
+  }, [data, opnameDate, draftLines]);
 
   const liveSummary = useMemo(() => {
     let counted = 0;
@@ -388,6 +406,7 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
       isDirtyRef.current = false;
       hydratedKeyRef.current = null;
       queryClient.invalidateQueries({ queryKey: ["storefront-opname-daily"] });
+      queryClient.invalidateQueries({ queryKey: ["storefront-opname-dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["storefront-opname-history"] });
       toast.success(
         res.telegram_sent
@@ -437,6 +456,53 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
     submitMutation.mutate({ forceConfirmExtreme: false });
   };
 
+  const hasSavedSubmission = Boolean(data?.session && data.session.status !== "draft");
+  const canResetForm = !isReadOnly && !hasSavedSubmission;
+  const hasResettableValues =
+    liveSummary.counted > 0 ||
+    liveSummary.totalIn > 0 ||
+    liveSummary.totalReturn > 0 ||
+    liveSummary.totalOut > 0 ||
+    sessionNotes.trim() !== "" ||
+    Boolean(pendingLocalDraft);
+
+  const executeResetForm = useCallback(() => {
+    if (!data || isReadOnly || hasSavedSubmission) return;
+    const cleanMap: Record<number, OpnameDraftLinePatch> = {};
+    for (const ln of data.lines) {
+      cleanMap[ln.sku_id] = {
+        ...(!ln.has_prior_closing ? { opening_qty: 0 } : {}),
+        in_qty: 0,
+        return_qty: 0,
+        return_reason: "",
+        out_qty: 0,
+        closing_physical_qty: null,
+        is_anomaly_confirmed: false,
+        notes: "",
+      };
+    }
+    clearOpnameDraft(data.opname_date);
+    isDirtyRef.current = false;
+    setDraftLines(cleanMap);
+    setExpandedInReturn({});
+    setShowUncountedIds(new Set());
+    setPendingLocalDraft(null);
+    setPerformedBy(defaultActorName);
+    setSessionNotes("");
+    setOnlyUncounted(false);
+    setIsResetDialogOpen(false);
+    toast.info(`Form opname ${formatDateId(data.opname_date)} direset.`);
+  }, [data, isReadOnly, hasSavedSubmission, defaultActorName]);
+
+  const handleRequestResetForm = () => {
+    if (!canResetForm) return;
+    if (liveSummary.counted > 0) {
+      setIsResetDialogOpen(true);
+      return;
+    }
+    executeResetForm();
+  };
+
   if (isLoading && !data) {
     return (
       <div className="space-y-2.5">
@@ -480,48 +546,89 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
   const hasActiveFilter =
     hideZeroStock || onlyUncounted || searchQuery.trim() !== "" || selectedCategory !== "ALL";
 
+  const isNextDayBlocked = !canEditPastDates && opnameDate >= todayIso;
+  const sessionStatus = data.session?.status || "draft";
+
   return (
     <div className="space-y-2.5 sm:space-y-3 pb-24 sm:pb-20 min-w-0">
       {/* Compact Top Session & Progress Strip */}
       <section className="rounded-xl border border-[var(--ledger-hairline)] bg-[var(--ledger-surface)] p-2.5 sm:p-3 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
-          {/* Date Picker (native picker icon stays visible without redundant left icon crowding mobile) */}
-          <div className="relative flex items-center min-w-0">
-            <Calendar className="hidden sm:block w-3.5 h-3.5 text-[var(--ledger-muted)] absolute left-2.5 pointer-events-none" />
-            <Input
-              id="opname-date-input"
-              type="date"
-              aria-label="Tanggal Opname"
-              value={opnameDate}
-              max={canEditPastDates ? undefined : todayIso}
-              disabled={!canEditPastDates}
-              onChange={(e) => {
-                if (e.target.value) {
-                  hydratedKeyRef.current = null;
-                  onChangeDate(e.target.value);
-                }
-              }}
-              className="px-2 sm:pl-8 sm:pr-2 h-11 w-[132px] sm:w-[164px] rounded-xl text-sm font-semibold tabular-nums bg-[var(--ledger-canvas)]"
-            />
+          {/* Date Stepper: Prev / Picker / Next + Hari Ini button */}
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <div className="inline-flex items-center rounded-xl border border-[var(--ledger-hairline)] bg-[var(--ledger-canvas)] p-0.5">
+              <button
+                type="button"
+                aria-label="Hari sebelumnya"
+                onClick={() => onChangeDate(shiftIsoDate(opnameDate, -1))}
+                className="ledger-press min-h-[40px] w-10 flex items-center justify-center rounded-lg text-[var(--ledger-ink)] hover:bg-[var(--ledger-surface)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)]"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+
+              <div className="relative flex items-center min-w-0">
+                <Calendar className="hidden sm:block w-3.5 h-3.5 text-[var(--ledger-muted)] absolute left-2 pointer-events-none" />
+                <Input
+                  id="opname-date-input"
+                  type="date"
+                  aria-label="Tanggal Opname"
+                  value={opnameDate}
+                  max={canEditPastDates ? undefined : todayIso}
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      onChangeDate(e.target.value);
+                    }
+                  }}
+                  className="border-0 shadow-none bg-transparent px-1.5 sm:pl-7 sm:pr-1.5 h-10 w-[124px] sm:w-[152px] text-xs sm:text-sm font-semibold tabular-nums focus-visible:ring-1"
+                />
+              </div>
+
+              <button
+                type="button"
+                aria-label="Hari berikutnya"
+                disabled={isNextDayBlocked}
+                onClick={() => onChangeDate(shiftIsoDate(opnameDate, 1))}
+                className="ledger-press min-h-[40px] w-10 flex items-center justify-center rounded-lg text-[var(--ledger-ink)] hover:bg-[var(--ledger-surface)] disabled:opacity-35 disabled:pointer-events-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)]"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            {opnameDate !== todayIso && (
+              <button
+                type="button"
+                onClick={() => onChangeDate(todayIso)}
+                className="ledger-press min-h-[44px] px-2.5 rounded-xl border border-[var(--brand-soft-border)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)] text-xs font-semibold inline-flex items-center gap-1 hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)] shrink-0"
+              >
+                <Calendar className="w-3.5 h-3.5 shrink-0" />
+                <span>Hari Ini</span>
+              </button>
+            )}
           </div>
 
-          <div className="flex items-center gap-1.5 ml-auto">
-            {/* Session Status Pill */}
-            {data.session ? (
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-lg border whitespace-nowrap",
-                  data.session.status === "locked"
-                    ? "bg-[var(--ledger-recessed)] border-[var(--ledger-hairline)] text-[var(--ledger-muted)]"
-                    : "bg-[var(--signal-cleared-soft)] border-[var(--signal-cleared-border)] text-[var(--signal-cleared)]"
-                )}
+          <div className="flex items-center gap-1.5 ml-auto flex-wrap">
+            {canResetForm && hasResettableValues && (
+              <button
+                type="button"
+                onClick={handleRequestResetForm}
+                aria-label="Reset form opname yang belum disimpan"
+                className="ledger-press min-h-[44px] px-2.5 rounded-xl border border-[var(--ledger-hairline)] bg-[var(--ledger-canvas)] text-xs font-semibold text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)] hover:bg-[var(--ledger-recessed)] inline-flex items-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)]"
               >
-                {data.session.status === "locked" ? (
-                  <Lock className="w-3 h-3 shrink-0" />
-                ) : (
-                  <CheckCircle2 className="w-3 h-3 shrink-0" />
-                )}
-                <span>{data.session.status === "locked" ? "Kunci" : "Terkirim"}</span>
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                <span>Reset Form</span>
+              </button>
+            )}
+
+            {/* Session Status Pill */}
+            {sessionStatus === "locked" ? (
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-lg border whitespace-nowrap bg-[var(--ledger-recessed)] border-[var(--ledger-hairline)] text-[var(--ledger-muted)]">
+                <Lock className="w-3 h-3 shrink-0" />
+                <span>Kunci</span>
+              </span>
+            ) : sessionStatus === "submitted" ? (
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-lg border whitespace-nowrap bg-[var(--signal-cleared-soft)] border-[var(--signal-cleared-border)] text-[var(--signal-cleared)]">
+                <CheckCircle2 className="w-3 h-3 shrink-0" />
+                <span>Terkirim</span>
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-lg border border-[var(--ledger-hairline)] bg-[var(--ledger-canvas)] text-[var(--ledger-muted)] whitespace-nowrap">
@@ -684,7 +791,26 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
         </div>
       )}
 
-      {!data.blocked_by_newer_date && !canEditPastDates && data.session?.status === "submitted" && (
+      {!data.blocked_by_newer_date && !canEditPastDates && data.opname_date !== todayIso && (
+        <div className="rounded-xl border border-[var(--ledger-hairline)] bg-[var(--ledger-surface)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[var(--ledger-muted)]">
+          <div className="flex items-start gap-2">
+            <Lock className="w-4 h-4 shrink-0 mt-0.5 text-[var(--ledger-ink)]" />
+            <p>
+              <strong className="text-[var(--ledger-ink)]">Mode lihat-saja:</strong> Tanggal {formatDateId(data.opname_date)} adalah data historis sehingga hanya bisa dilihat oleh Staf/Gudang.
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => onChangeDate(todayIso)}
+            className="min-h-[40px] px-3 text-xs font-semibold rounded-xl border-[var(--brand-soft-border)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)] self-start sm:self-auto shrink-0"
+          >
+            Kembali ke Hari Ini
+          </Button>
+        </div>
+      )}
+
+      {!data.blocked_by_newer_date && !canEditPastDates && data.opname_date === todayIso && data.session?.status === "submitted" && (
         <div className="rounded-xl border border-[var(--signal-cleared-border)] bg-[var(--signal-cleared-soft)] p-3 flex items-start gap-2 text-xs text-[var(--signal-cleared)]">
           <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
           <p>
@@ -1295,7 +1421,7 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
                 <span>
                   {isReadOnly
                     ? "Lihat Saja"
-                    : data.session
+                    : hasSavedSubmission
                     ? "Perbarui Opname"
                     : "Simpan Opname"}
                 </span>
@@ -1363,6 +1489,40 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
             >
               {submitMutation.isPending && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
               Ya, Kirim Opname
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Reset Form Confirmation Dialog */}
+      <Dialog open={isResetDialogOpen} onOpenChange={setIsResetDialogOpen}>
+        <DialogContent className="max-w-sm bg-[var(--ledger-surface)] border-[var(--ledger-hairline)]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold text-[var(--ledger-ink)]">
+              <RotateCcw className="w-4 h-4 text-[var(--signal-unpaid)] shrink-0" />
+              Reset Form Opname?
+            </DialogTitle>
+            <DialogDescription className="text-xs text-[var(--ledger-muted)]">
+              {liveSummary.counted} hitungan closing dan seluruh input Masuk/Retur/Keluar pada{" "}
+              {formatDateId(data.opname_date)} akan dikosongkan kembali.
+            </DialogDescription>
+          </DialogHeader>
+
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsResetDialogOpen(false)}
+              className="min-h-[44px]"
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              onClick={executeResetForm}
+              className="min-h-[44px] bg-[var(--signal-unpaid)] hover:opacity-90 text-white font-semibold"
+            >
+              Ya, Kosongkan Form
             </Button>
           </DialogFooter>
         </DialogContent>
