@@ -12,6 +12,7 @@ import {
   clearOpnameDraft,
   extractOpnameErrorMessage,
   formatOpnameQty,
+  getStorefrontCategoryTheme,
   getTodayIsoLocal,
   isExtremeVariance,
   readOpnameDraft,
@@ -21,6 +22,7 @@ import {
 } from "./opnameUtils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { QtyStepperInput } from "@/components/ui/qty-stepper";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
@@ -45,9 +47,7 @@ import {
   EyeOff,
   Loader2,
   Lock,
-  Minus,
   PackageCheck,
-  Plus,
   RefreshCw,
   RotateCcw,
   Save,
@@ -81,164 +81,6 @@ interface ComputedOpnameRow {
   notes: string;
   has_activity: boolean;
 }
-
-function sanitizeNumberText(raw: string, allowDecimal: boolean): string {
-  const normalized = raw.replace(",", ".");
-  if (!allowDecimal) {
-    return normalized.replace(/[^\d]/g, "");
-  }
-  let seenDot = false;
-  let out = "";
-  for (const ch of normalized) {
-    if (ch >= "0" && ch <= "9") {
-      out += ch;
-    } else if (ch === "." && !seenDot) {
-      seenDot = true;
-      out += ch;
-    }
-  }
-  return out;
-}
-
-function parseNonNegative(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed === ".") return null;
-  const num = Number(trimmed);
-  if (!Number.isFinite(num) || num < 0) return null;
-  return Math.round(num * 100) / 100;
-}
-
-interface QtyStepperInputProps {
-  id: string;
-  ariaLabel: string;
-  value: number | null;
-  onChange: (nextVal: number | null) => void;
-  allowNull?: boolean;
-  allowDecimal?: boolean;
-  disabled?: boolean;
-  placeholder?: string;
-  accentTone?: "default" | "cleared" | "warning" | "danger";
-}
-
-const QtyStepperInput: React.FC<QtyStepperInputProps> = ({
-  id,
-  ariaLabel,
-  value,
-  onChange,
-  allowNull = false,
-  allowDecimal = false,
-  disabled = false,
-  placeholder = "0",
-  accentTone = "default",
-}) => {
-  const [textVal, setTextVal] = useState<string>(() =>
-    value === null ? "" : formatOpnameQty(value)
-  );
-  const isFocusedRef = useRef(false);
-
-  useEffect(() => {
-    if (!isFocusedRef.current) {
-      setTextVal(value === null ? "" : formatOpnameQty(value));
-    }
-  }, [value]);
-
-  const handleStep = (delta: number) => {
-    if (disabled) return;
-    if (value === null) {
-      const initVal = delta > 0 ? 1 : 0;
-      setTextVal(formatOpnameQty(initVal));
-      onChange(initVal);
-      return;
-    }
-    const next = Math.max(0, Math.round((value + delta) * 100) / 100);
-    setTextVal(formatOpnameQty(next));
-    onChange(next);
-  };
-
-  const borderClass =
-    accentTone === "cleared"
-      ? "border-[var(--signal-cleared-border)] bg-[var(--signal-cleared-soft)]/50"
-      : accentTone === "danger"
-      ? "border-[var(--signal-unpaid-border)] bg-[var(--signal-unpaid-soft)]/40"
-      : accentTone === "warning"
-      ? "border-[var(--signal-dp-border)] bg-[var(--signal-dp-soft)]/40"
-      : "border-[var(--ledger-hairline)] bg-[var(--ledger-canvas)]";
-
-  return (
-    <div
-      className={cn(
-        "flex items-center rounded-xl border overflow-hidden transition-colors h-11",
-        borderClass,
-        disabled && "opacity-70"
-      )}
-    >
-      <button
-        type="button"
-        onClick={() => handleStep(-1)}
-        disabled={disabled || (!allowNull && (value ?? 0) <= 0) || (value !== null && value <= 0)}
-        aria-label={`Kurangi ${ariaLabel}`}
-        className="ledger-press flex items-center justify-center min-h-[44px] min-w-[44px] w-11 shrink-0 border-r border-[var(--ledger-hairline)] text-[var(--ledger-ink)] hover:bg-[var(--ledger-recessed)] disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-accent)]"
-      >
-        <Minus className="w-4 h-4" />
-      </button>
-
-      <input
-        id={id}
-        type="text"
-        inputMode={allowDecimal ? "decimal" : "numeric"}
-        pattern={allowDecimal ? "[0-9]*[.,]?[0-9]*" : "[0-9]*"}
-        enterKeyHint="done"
-        aria-label={ariaLabel}
-        disabled={disabled}
-        value={textVal}
-        placeholder={placeholder}
-        onFocus={(e) => {
-          isFocusedRef.current = true;
-          e.currentTarget.select();
-        }}
-        onBlur={() => {
-          isFocusedRef.current = false;
-          const parsed = parseNonNegative(textVal);
-          if (parsed === null) {
-            if (allowNull) {
-              setTextVal("");
-              onChange(null);
-            } else {
-              setTextVal("0");
-              onChange(0);
-            }
-          } else {
-            setTextVal(formatOpnameQty(parsed));
-            onChange(parsed);
-          }
-        }}
-        onChange={(e) => {
-          const cleaned = sanitizeNumberText(e.target.value, allowDecimal);
-          setTextVal(cleaned);
-          const parsed = parseNonNegative(cleaned);
-          if (parsed !== null) {
-            onChange(parsed);
-          } else if (allowNull && cleaned === "") {
-            onChange(null);
-          } else if (!allowNull && cleaned === "") {
-            onChange(0);
-          }
-        }}
-        className="w-full min-w-[40px] h-11 px-1.5 bg-transparent text-center font-mono text-base font-bold tabular-nums text-[var(--ledger-ink)] placeholder:text-xs placeholder:font-sans placeholder:font-normal placeholder:text-[var(--ledger-muted)] focus:outline-none"
-      />
-
-      <button
-        type="button"
-        onClick={() => handleStep(1)}
-        disabled={disabled}
-        aria-label={`Tambah ${ariaLabel}`}
-        className="ledger-press flex items-center justify-center min-h-[44px] min-w-[44px] w-11 shrink-0 border-l border-[var(--ledger-hairline)] text-[var(--ledger-ink)] hover:bg-[var(--ledger-recessed)] disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--brand-accent)]"
-      >
-        <Plus className="w-4 h-4" />
-      </button>
-    </div>
-  );
-};
 
 export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps> = ({
   opnameDate,
@@ -954,16 +796,17 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
 
           {categories.map((cat) => {
             const count = categoryCounts[cat] || 0;
+            const catTheme = getStorefrontCategoryTheme(cat);
+            const isSelected = selectedCategory === cat;
             return (
               <button
                 key={cat}
                 type="button"
+                aria-pressed={isSelected}
                 onClick={() => setSelectedCategory(cat)}
                 className={cn(
                   "ledger-press snap-start min-h-[44px] sm:min-h-[36px] px-3 rounded-xl text-xs font-semibold shrink-0 border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)]",
-                  selectedCategory === cat
-                    ? "bg-[var(--brand-accent)] border-[var(--brand-accent)] text-white"
-                    : "bg-[var(--ledger-canvas)] border-[var(--ledger-hairline)] text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
+                  isSelected ? catTheme.chipActiveClass : catTheme.chipIdleClass
                 )}
               >
                 {cat} ({count})
@@ -1029,31 +872,48 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
             const matchesExpected =
               row.closing_physical_qty !== null &&
               Math.abs(row.closing_physical_qty - row.expected_qty) < 0.0001;
+            const catTheme = getStorefrontCategoryTheme(sku.category);
 
             return (
               <article
                 key={sku.sku_id}
                 className={cn(
-                  "rounded-xl border bg-[var(--ledger-surface)] p-2.5 sm:p-3 space-y-2 transition-colors min-w-0",
+                  "rounded-xl border p-2.5 sm:p-3 space-y-2 transition-colors min-w-0",
+                  catTheme.cardClass,
                   needsAttention
-                    ? "border-[var(--signal-unpaid)] ring-1 ring-[var(--signal-unpaid)]"
+                    ? "border-[var(--signal-unpaid)] ring-2 ring-[var(--signal-unpaid)]"
                     : row.is_anomaly && !row.is_anomaly_confirmed
-                    ? "border-[var(--signal-unpaid-border)]"
+                    ? "border-[var(--signal-unpaid)] ring-1 ring-[var(--signal-unpaid)]/60"
                     : matchesExpected
-                    ? "border-[var(--signal-cleared-border)]"
-                    : "border-[var(--ledger-hairline)]"
+                    ? "border-[var(--signal-cleared)] ring-1 ring-[var(--signal-cleared)]/35"
+                    : ""
                 )}
               >
-                {/* Compact Header + Live Math Summary */}
-                <div className="space-y-1 min-w-0">
+                {/* Compact Header + Category Pastel Pill + Menu Name + Live Math Summary */}
+                <div className="space-y-1.5 min-w-0">
                   <div className="flex items-start justify-between gap-2 min-w-0">
-                    <h3 className="text-[14px] sm:text-[15px] font-bold leading-snug text-[var(--ledger-ink)] flex-1 min-w-0 break-words">
-                      {sku.name}
-                    </h3>
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <span
+                        className={cn(
+                          "inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-semibold leading-tight max-w-full truncate",
+                          catTheme.badgeClass
+                        )}
+                      >
+                        {sku.category}
+                      </span>
+                      <h3
+                        className={cn(
+                          "text-[14px] sm:text-[15px] font-bold leading-snug break-words",
+                          catTheme.titleClass
+                        )}
+                      >
+                        {sku.name}
+                      </h3>
+                    </div>
 
                     <div className="shrink-0">
                       {!row.is_counted ? (
-                        <span className="inline-flex items-center gap-1 h-6 px-2 rounded-md border border-[var(--ledger-hairline)] bg-[var(--ledger-canvas)] text-[11px] font-semibold text-[var(--ledger-muted)]">
+                        <span className="inline-flex items-center gap-1 h-6 px-2 rounded-md border border-[var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[11px] font-semibold text-[var(--ledger-muted)]">
                           <CircleDashed className="w-3 h-3 shrink-0" />
                           <span>Belum</span>
                         </span>
@@ -1085,20 +945,24 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
                   </div>
 
                   {/* Single Meta & Balance Line */}
-                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-[var(--ledger-muted)] min-w-0">
+                  <div
+                    className={cn(
+                      "flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] min-w-0",
+                      catTheme.metaClass
+                    )}
+                  >
                     <div className="flex items-center gap-1.5 min-w-0 truncate">
                       <span
                         className={cn(
                           "font-semibold px-1.5 py-0.5 rounded border text-[10px] leading-none",
                           sku.unit === "slice"
                             ? "bg-[var(--signal-transfer-soft)] border-[var(--signal-transfer-border)] text-[var(--signal-transfer)]"
-                            : "bg-[var(--ledger-canvas)] border-[var(--ledger-hairline)] text-[var(--ledger-ink)]"
+                            : cn("bg-[var(--ledger-surface)] text-[var(--ledger-ink)]", catTheme.borderClass)
                         )}
                       >
                         {sku.unit}
                       </span>
                       <span className="font-mono">{sku.code || `SKU-${sku.sku_id}`}</span>
-                      <span className="truncate">· {sku.category}</span>
                     </div>
 
                     <div className="font-mono tabular-nums shrink-0">
@@ -1115,7 +979,10 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
                 <div className="flex items-center gap-1.5 min-[375px]:gap-2 min-h-[44px] min-w-0">
                   <label
                     htmlFor={`out-${sku.sku_id}`}
-                    className="w-11 min-[375px]:w-[50px] shrink-0 text-xs font-medium text-[var(--ledger-muted)]"
+                    className={cn(
+                      "w-11 min-[375px]:w-[50px] shrink-0 text-xs font-semibold",
+                      catTheme.metaClass
+                    )}
                   >
                     Keluar
                   </label>
@@ -1146,7 +1013,11 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
                         ? "border-[var(--brand-soft-border)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)]"
                         : row.in_qty > 0 || row.return_qty > 0
                         ? "border-[var(--signal-dp-border)] bg-[var(--signal-dp-soft)] text-[var(--signal-dp)]"
-                        : "border-dashed border-[var(--ledger-hairline)] bg-[var(--ledger-canvas)] text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
+                        : cn(
+                            "border-dashed bg-[var(--ledger-surface)] hover:text-[var(--ledger-ink)]",
+                            catTheme.borderClass,
+                            catTheme.metaClass
+                          )
                     )}
                   >
                     {row.in_qty > 0 || row.return_qty > 0 ? (
@@ -1170,7 +1041,10 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
                 <div className="flex items-center gap-1.5 min-[375px]:gap-2 min-h-[44px] min-w-0">
                   <label
                     htmlFor={`close-${sku.sku_id}`}
-                    className="w-11 min-[375px]:w-[50px] shrink-0 text-xs font-bold text-[var(--ledger-ink)]"
+                    className={cn(
+                      "w-11 min-[375px]:w-[50px] shrink-0 text-xs font-bold",
+                      catTheme.titleClass
+                    )}
                   >
                     Closing
                   </label>
@@ -1208,8 +1082,8 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
                     className={cn(
                       "ledger-press min-h-[44px] w-[96px] min-[375px]:w-[108px] sm:w-[116px] shrink-0 px-1.5 min-[375px]:px-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1 transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)]",
                       matchesExpected
-                        ? "border-[var(--signal-cleared-border)] bg-[var(--signal-cleared-soft)] text-[var(--signal-cleared)]"
-                        : "border-[var(--brand-soft-border)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)]"
+                        ? "border-[var(--signal-cleared)] bg-[var(--signal-cleared-soft)] text-[var(--signal-cleared)]"
+                        : "border-[var(--brand-soft-border)] bg-[var(--ledger-surface)] text-[var(--brand-soft-ink)] hover:bg-[var(--brand-soft)]"
                     )}
                   >
                     <Check className="w-3.5 h-3.5 shrink-0" />
@@ -1248,7 +1122,7 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
 
                 {/* Expanded Secondary Inputs: Masuk, Retur, Saldo Awal Baru, Reset Hitungan */}
                 {isExtraOpen && (
-                  <div className="pt-2 border-t border-[var(--ledger-hairline)] space-y-2.5">
+                  <div className={cn("pt-2 border-t space-y-2.5", catTheme.dividerClass)}>
                     {!sku.has_prior_closing && !isReadOnly && (
                       <div className="flex items-center gap-2">
                         <label
@@ -1274,7 +1148,7 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
                       <div className="space-y-1">
                         <label
                           htmlFor={`in-${sku.sku_id}`}
-                          className="text-[11px] font-semibold text-[var(--ledger-ink)] block"
+                          className={cn("text-[11px] font-semibold block", catTheme.titleClass)}
                         >
                           Masuk (Tambah Stok)
                         </label>
@@ -1311,7 +1185,7 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
                       <div className="space-y-1.5">
                         <label
                           htmlFor={`ret-reason-${sku.sku_id}`}
-                          className="text-[11px] font-semibold text-[var(--ledger-ink)] block"
+                          className={cn("text-[11px] font-semibold block", catTheme.titleClass)}
                         >
                           Alasan Retur
                         </label>
@@ -1326,7 +1200,7 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
                                 "min-h-[40px] px-2.5 rounded-lg text-[11px] font-semibold border transition-colors",
                                 row.return_reason === reason
                                   ? "bg-[var(--signal-unpaid-soft)] border-[var(--signal-unpaid-border)] text-[var(--signal-unpaid)]"
-                                  : "bg-[var(--ledger-canvas)] border-[var(--ledger-hairline)] text-[var(--ledger-muted)]"
+                                  : "bg-[var(--ledger-surface)] border-[var(--ledger-hairline)] text-[var(--ledger-muted)]"
                               )}
                             >
                               {reason}
@@ -1341,7 +1215,7 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
                             patchLine(sku.sku_id, { return_reason: e.target.value })
                           }
                           placeholder="Tulis alasan spesifik..."
-                          className="h-11 rounded-xl"
+                          className="h-11 rounded-xl bg-[var(--ledger-surface)]"
                         />
                       </div>
                     )}
@@ -1354,7 +1228,7 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
                         disabled={isReadOnly}
                         onChange={(e) => patchLine(sku.sku_id, { notes: e.target.value })}
                         placeholder="Catatan display / selisih..."
-                        className="h-11 rounded-xl flex-1 min-w-0"
+                        className="h-11 rounded-xl flex-1 min-w-0 bg-[var(--ledger-surface)]"
                       />
 
                       {row.closing_physical_qty !== null && !isReadOnly && (
@@ -1362,7 +1236,7 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
                           type="button"
                           onClick={() => patchLine(sku.sku_id, { closing_physical_qty: null })}
                           aria-label={`Kosongkan closing fisik ${sku.name}`}
-                          className="min-h-[44px] px-3 rounded-xl border border-[var(--ledger-hairline)] bg-[var(--ledger-canvas)] text-xs font-semibold text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)] inline-flex items-center gap-1 shrink-0"
+                          className="min-h-[44px] px-3 rounded-xl border border-[var(--ledger-hairline)] bg-[var(--ledger-surface)] text-xs font-semibold text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)] inline-flex items-center gap-1 shrink-0"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                           <span>Reset</span>

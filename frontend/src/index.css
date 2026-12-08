@@ -91,6 +91,63 @@
     --signal-transfer-soft: #EDF3F9;
     --signal-transfer-border: #C2D6EA;
 
+    /* Storefront Category Soft Pastels (WCAG AA/AAA verified on light surfaces) */
+    --cat-peach-bg: #FFEEE5;
+    --cat-peach-badge: #FCDCCB;
+    --cat-peach-border: #EFA788;
+    --cat-peach-ink: #6D2812;
+    --cat-peach-meta: #5C4034;
+    --cat-peach-active-ink: #FFFFFF;
+
+    --cat-butter-bg: #FDF4D7;
+    --cat-butter-badge: #F7E6B0;
+    --cat-butter-border: #D9BD6C;
+    --cat-butter-ink: #593E09;
+    --cat-butter-meta: #594B2A;
+    --cat-butter-active-ink: #FFFFFF;
+
+    --cat-rose-bg: #FCEEF3;
+    --cat-rose-badge: #F7D9E4;
+    --cat-rose-border: #E59EB9;
+    --cat-rose-ink: #762042;
+    --cat-rose-meta: #633F4E;
+    --cat-rose-active-ink: #FFFFFF;
+
+    --cat-lavender-bg: #F3EEFC;
+    --cat-lavender-badge: #E5DAFA;
+    --cat-lavender-border: #BFA9EC;
+    --cat-lavender-ink: #4A2A82;
+    --cat-lavender-meta: #514369;
+    --cat-lavender-active-ink: #FFFFFF;
+
+    --cat-cocoa-bg: #EFE9E4;
+    --cat-cocoa-badge: #E2D5CC;
+    --cat-cocoa-border: #C5AFA2;
+    --cat-cocoa-ink: #4E2B1E;
+    --cat-cocoa-meta: #574740;
+    --cat-cocoa-active-ink: #FFFFFF;
+
+    --cat-pistachio-bg: #EEF7E3;
+    --cat-pistachio-badge: #DCEEC6;
+    --cat-pistachio-border: #A9CE82;
+    --cat-pistachio-ink: #2E4F12;
+    --cat-pistachio-meta: #435535;
+    --cat-pistachio-active-ink: #FFFFFF;
+
+    --cat-mint-bg: #E6F5EE;
+    --cat-mint-badge: #CDEBD9;
+    --cat-mint-border: #88C9AC;
+    --cat-mint-ink: #0F523B;
+    --cat-mint-meta: #36564A;
+    --cat-mint-active-ink: #FFFFFF;
+
+    --cat-sky-bg: #EAF3FC;
+    --cat-sky-badge: #D3E6FA;
+    --cat-sky-border: #92BCE5;
+    --cat-sky-ink: #18446E;
+    --cat-sky-meta: #3B5066;
+    --cat-sky-active-ink: #FFFFFF;
+
     --ease-ledger: cubic-bezier(0.23, 1, 0.32, 1);
   }
 
@@ -176,6 +233,63 @@
     --signal-transfer: #78AEE6;
     --signal-transfer-soft: #18222C;
     --signal-transfer-border: #2C4359;
+
+    /* Storefront Category Soft Pastels - Dark Mode (WCAG AA/AAA verified) */
+    --cat-peach-bg: #271C18;
+    --cat-peach-badge: #3B2720;
+    --cat-peach-border: #57372B;
+    --cat-peach-ink: #F9BDA4;
+    --cat-peach-meta: #CBB3A8;
+    --cat-peach-active-ink: #111518;
+
+    --cat-butter-bg: #242014;
+    --cat-butter-badge: #362E1A;
+    --cat-butter-border: #524625;
+    --cat-butter-ink: #F2D583;
+    --cat-butter-meta: #C7BEA3;
+    --cat-butter-active-ink: #111518;
+
+    --cat-rose-bg: #261920;
+    --cat-rose-badge: #3A222E;
+    --cat-rose-border: #562F42;
+    --cat-rose-ink: #F5B3CD;
+    --cat-rose-meta: #CBAEC0;
+    --cat-rose-active-ink: #111518;
+
+    --cat-lavender-bg: #1F1B2B;
+    --cat-lavender-badge: #302845;
+    --cat-lavender-border: #483B69;
+    --cat-lavender-ink: #CCB9FA;
+    --cat-lavender-meta: #BBB3D1;
+    --cat-lavender-active-ink: #111518;
+
+    --cat-cocoa-bg: #221C19;
+    --cat-cocoa-badge: #332924;
+    --cat-cocoa-border: #4F3E36;
+    --cat-cocoa-ink: #E6C1B3;
+    --cat-cocoa-meta: #C0B2AC;
+    --cat-cocoa-active-ink: #111518;
+
+    --cat-pistachio-bg: #1B2316;
+    --cat-pistachio-badge: #29361F;
+    --cat-pistachio-border: #3F542F;
+    --cat-pistachio-ink: #BBE396;
+    --cat-pistachio-meta: #B0C2A3;
+    --cat-pistachio-active-ink: #111518;
+
+    --cat-mint-bg: #15231D;
+    --cat-mint-badge: #1F362C;
+    --cat-mint-border: #2E5242;
+    --cat-mint-ink: #8DE0BD;
+    --cat-mint-meta: #A6C2B6;
+    --cat-mint-active-ink: #111518;
+
+    --cat-sky-bg: #16202B;
+    --cat-sky-badge: #1F3042;
+    --cat-sky-border: #2E4863;
+    --cat-sky-ink: #99CAF5;
+    --cat-sky-meta: #A8BACD;
+    --cat-sky-active-ink: #111518;
   }
 }
 

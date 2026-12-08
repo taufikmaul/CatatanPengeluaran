@@ -6,6 +6,7 @@ import { CAKE_BASE_FLAVORS, formatQty, getTodayIsoLocal } from "./productionUtil
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { QtyStepperInput } from "@/components/ui/qty-stepper";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
@@ -446,15 +447,14 @@ export const BaseCakeStockView: React.FC<BaseCakeStockViewProps> = ({ canEditSto
                 <label htmlFor="adj-target-qty" className="text-[11px] font-semibold text-[var(--ledger-ink)] block">
                   Jumlah Stok Fisik Hasil Hitung
                 </label>
-                <Input
+                <QtyStepperInput
                   id="adj-target-qty"
-                  type="number"
-                  inputMode="decimal"
-                  step="0.5"
-                  value={targetPhysicalQty}
-                  onChange={(e) => setTargetPhysicalQty(e.target.value)}
-                  className="h-12 font-bold tabular-nums"
-                  required
+                  ariaLabel="Jumlah Stok Fisik Hasil Hitung"
+                  value={Number.isFinite(Number(targetPhysicalQty)) ? Number(targetPhysicalQty) : 0}
+                  allowDecimal
+                  min={0}
+                  size="lg"
+                  onChange={(val) => setTargetPhysicalQty(String(val ?? 0))}
                 />
               </div>
             ) : (
@@ -462,16 +462,21 @@ export const BaseCakeStockView: React.FC<BaseCakeStockViewProps> = ({ canEditSto
                 <label htmlFor="adj-delta-qty" className="text-[11px] font-semibold text-[var(--ledger-ink)] block">
                   Selisih Koreksi (+ tambah, - buang/kurangi)
                 </label>
-                <Input
+                <QtyStepperInput
                   id="adj-delta-qty"
-                  type="number"
-                  inputMode="decimal"
-                  step="0.5"
-                  value={deltaQty}
-                  onChange={(e) => setDeltaQty(e.target.value)}
-                  placeholder="Contoh: -2 atau 5"
-                  className="h-12 font-bold tabular-nums"
-                  required
+                  ariaLabel="Selisih Koreksi"
+                  value={Number.isFinite(Number(deltaQty)) ? Number(deltaQty) : 0}
+                  allowDecimal
+                  min={null}
+                  size="lg"
+                  accentTone={
+                    Number(deltaQty) < 0
+                      ? "danger"
+                      : Number(deltaQty) > 0
+                      ? "cleared"
+                      : "default"
+                  }
+                  onChange={(val) => setDeltaQty(String(val ?? 0))}
                 />
               </div>
             )}

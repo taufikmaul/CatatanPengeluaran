@@ -3,7 +3,11 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { createStorefrontSku, getStorefrontSkus, toggleStorefrontSku } from "@/lib/api";
 import type { StorefrontSkuCreatePayload, StorefrontSkuItem } from "@/types";
 import { formatRupiah } from "@/lib/formatters";
-import { extractOpnameErrorMessage, STOREFRONT_UNIT_OPTIONS } from "./opnameUtils";
+import {
+  extractOpnameErrorMessage,
+  getStorefrontCategoryTheme,
+  STOREFRONT_UNIT_OPTIONS,
+} from "./opnameUtils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -234,16 +238,17 @@ export const StorefrontSkuCatalogView: React.FC<StorefrontSkuCatalogViewProps> =
           </button>
           {categories.map((cat) => {
             const count = items.filter((s) => s.category === cat).length;
+            const catTheme = getStorefrontCategoryTheme(cat);
+            const isSelected = selectedCategory === cat;
             return (
               <button
                 key={cat}
                 type="button"
+                aria-pressed={isSelected}
                 onClick={() => setSelectedCategory(cat)}
                 className={cn(
-                  "ledger-press snap-start min-h-[44px] sm:min-h-[36px] px-3 rounded-xl text-xs font-semibold shrink-0 border transition-colors",
-                  selectedCategory === cat
-                    ? "bg-[var(--brand-accent)] border-[var(--brand-accent)] text-white"
-                    : "bg-[var(--ledger-canvas)] border-[var(--ledger-hairline)] text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
+                  "ledger-press snap-start min-h-[44px] sm:min-h-[36px] px-3 rounded-xl text-xs font-semibold shrink-0 border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)]",
+                  isSelected ? catTheme.chipActiveClass : catTheme.chipIdleClass
                 )}
               >
                 {cat} ({count})
@@ -279,20 +284,33 @@ export const StorefrontSkuCatalogView: React.FC<StorefrontSkuCatalogViewProps> =
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,280px),1fr))] gap-2.5">
           {filteredItems.map((sku: StorefrontSkuItem) => {
             const isToggling = toggleMutation.isPending && toggleMutation.variables === sku.id;
+            const catTheme = getStorefrontCategoryTheme(sku.category);
             return (
               <div
                 key={sku.id}
                 className={cn(
-                  "rounded-xl border border-[var(--ledger-hairline)] bg-[var(--ledger-surface)] p-3 flex items-center justify-between gap-2.5",
-                  !sku.is_active && "opacity-75 bg-[var(--ledger-recessed)]/50"
+                  "rounded-xl border p-3 flex items-center justify-between gap-2.5",
+                  catTheme.cardClass,
+                  !sku.is_active && "opacity-75"
                 )}
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-1">
-                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--ledger-recessed)] text-[var(--ledger-muted)]">
+                    <span
+                      className={cn(
+                        "font-mono text-[10px] px-1.5 py-0.5 rounded border bg-[var(--ledger-surface)]",
+                        catTheme.borderClass,
+                        catTheme.metaClass
+                      )}
+                    >
                       {sku.code || `SKU-${sku.id}`}
                     </span>
-                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-[var(--ledger-hairline)] bg-[var(--ledger-canvas)] text-[var(--ledger-muted)]">
+                    <span
+                      className={cn(
+                        "text-[10px] font-semibold px-1.5 py-0.5 rounded border",
+                        catTheme.badgeClass
+                      )}
+                    >
                       {sku.category}
                     </span>
                     <span
@@ -300,7 +318,7 @@ export const StorefrontSkuCatalogView: React.FC<StorefrontSkuCatalogViewProps> =
                         "text-[10px] font-semibold px-1.5 py-0.5 rounded border",
                         sku.unit === "slice"
                           ? "bg-[var(--signal-transfer-soft)] border-[var(--signal-transfer-border)] text-[var(--signal-transfer)]"
-                          : "bg-[var(--ledger-canvas)] border-[var(--ledger-hairline)] text-[var(--ledger-ink)]"
+                          : cn("bg-[var(--ledger-surface)] text-[var(--ledger-ink)]", catTheme.borderClass)
                       )}
                     >
                       {sku.unit}
@@ -313,16 +331,18 @@ export const StorefrontSkuCatalogView: React.FC<StorefrontSkuCatalogViewProps> =
                     )}
                   </div>
 
-                  <p className="text-sm font-bold text-[var(--ledger-ink)] truncate">{sku.name}</p>
+                  <p className={cn("text-sm font-bold truncate", catTheme.titleClass)}>
+                    {sku.name}
+                  </p>
 
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[var(--ledger-muted)]">
+                  <div className={cn("flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px]", catTheme.metaClass)}>
                     <span className="font-mono tabular-nums">
                       {sku.default_price > 0 ? formatRupiah(sku.default_price) : "Tanpa harga"}
                     </span>
                     <span
                       className={cn(
                         "inline-flex items-center gap-1 font-semibold",
-                        sku.is_active ? "text-[var(--signal-cleared)]" : "text-[var(--ledger-muted)]"
+                        sku.is_active ? "text-[var(--signal-cleared)]" : catTheme.metaClass
                       )}
                     >
                       {sku.is_active ? (
@@ -349,7 +369,7 @@ export const StorefrontSkuCatalogView: React.FC<StorefrontSkuCatalogViewProps> =
                     className={cn(
                       "min-h-[44px] sm:min-h-[38px] shrink-0 text-xs font-semibold rounded-xl px-2.5",
                       sku.is_active
-                        ? "border-[var(--ledger-hairline)] text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
+                        ? cn("bg-[var(--ledger-surface)] hover:text-[var(--ledger-ink)]", catTheme.borderClass, catTheme.metaClass)
                         : "border-[var(--signal-cleared-border)] bg-[var(--signal-cleared-soft)] text-[var(--signal-cleared)]"
                     )}
                   >

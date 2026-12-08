@@ -30,6 +30,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { QtyStepperInput } from "@/components/ui/qty-stepper";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -56,7 +57,6 @@ import {
   ClipboardCopy,
   Edit3,
   Loader2,
-  Minus,
   Plus,
   Search,
   Sparkles,
@@ -933,58 +933,40 @@ export const ProductionInputView: React.FC<ProductionInputViewProps> = ({
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
                 <div className="space-y-1">
                   <label htmlFor="custom-good-qty" className="text-[11px] font-semibold block">
                     Qty Bagus
                   </label>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setCustomQtyGood((q) => Math.max(0, q - 1))}
-                      aria-label="Kurangi qty custom bagus"
-                      className="ledger-press h-12 w-12 p-0 shrink-0"
-                    >
-                      <Minus className="w-4 h-4" />
-                    </Button>
-                    <Input
-                      id="custom-good-qty"
-                      type="number"
-                      inputMode="decimal"
-                      min={0}
-                      value={customQtyGood}
-                      onChange={(e) => setCustomQtyGood(Math.max(0, Number(e.target.value) || 0))}
-                      className="h-12 text-center font-bold tabular-nums"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setCustomQtyGood((q) => q + 1)}
-                      aria-label="Tambah qty custom bagus"
-                      className="ledger-press h-12 w-12 p-0 shrink-0 border-[color:var(--brand-soft-border)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)]"
-                    >
-                      <Plus className="w-4 h-4" />
-                    </Button>
-                  </div>
+                  <QtyStepperInput
+                    id="custom-good-qty"
+                    ariaLabel="Qty custom bagus"
+                    value={customQtyGood}
+                    allowDecimal
+                    min={0}
+                    size="lg"
+                    accentTone={customQtyGood > 0 ? "brand" : "default"}
+                    onChange={(val) => setCustomQtyGood(val ?? 0)}
+                  />
                 </div>
 
                 <div className="space-y-1">
                   <label htmlFor="custom-reject-qty" className="text-[11px] font-semibold block">
                     Qty Reject
                   </label>
-                  <Input
+                  <QtyStepperInput
                     id="custom-reject-qty"
-                    type="number"
-                    inputMode="decimal"
-                    min={0}
+                    ariaLabel="Qty custom reject"
                     value={customQtyReject}
-                    onChange={(e) => setCustomQtyReject(Math.max(0, Number(e.target.value) || 0))}
-                    className="h-12 text-center font-semibold tabular-nums"
+                    allowDecimal
+                    min={0}
+                    size="lg"
+                    accentTone={customQtyReject > 0 ? "danger" : "default"}
+                    onChange={(val) => setCustomQtyReject(val ?? 0)}
                   />
                 </div>
 
-                <div className="space-y-1">
+                <div className="space-y-1 sm:col-span-2 lg:col-span-1">
                   <label htmlFor="custom-reject-reason" className="text-[11px] font-semibold block">
                     Alasan Reject
                   </label>
@@ -993,7 +975,7 @@ export const ProductionInputView: React.FC<ProductionInputViewProps> = ({
                     value={customRejectReason}
                     onChange={(e) => setCustomRejectReason(e.target.value)}
                     disabled={customQtyReject <= 0}
-                    className="h-12 w-full rounded-md border border-input bg-background px-2.5 text-xs disabled:opacity-50"
+                    className="h-12 w-full rounded-xl border border-input bg-background px-2.5 text-xs disabled:opacity-50"
                   >
                     {REJECT_REASONS.map((r) => (
                       <option key={r} value={r}>
@@ -1126,48 +1108,37 @@ export const ProductionInputView: React.FC<ProductionInputViewProps> = ({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            onClick={() => upsertDraftDelta(payloadMeta, -1)}
-                            aria-label={`Kurangi ${item.name}`}
-                            className="ledger-press h-12 w-12 p-0 bg-[var(--ledger-canvas)]/60 shrink-0"
+                          <div
+                            className={cn(
+                              "min-w-[148px]",
+                              activeStream === "batch_pastry" || activeStream === "cake_stock"
+                                ? "flex-1 sm:flex-none sm:w-[172px]"
+                                : "w-full sm:max-w-[220px]"
+                            )}
                           >
-                            <Minus className="w-4 h-4" />
-                          </Button>
-                          <Input
-                            type="number"
-                            inputMode="decimal"
-                            min={0}
-                            step="1"
-                            aria-label={`Qty bagus ${item.name}`}
-                            value={qtyGood === 0 ? "" : qtyGood}
-                            placeholder="0"
-                            onChange={(e) => {
-                              const val = Math.max(0, Number(e.target.value) || 0);
-                              setDraftExact(payloadMeta, { qty_good: val });
-                            }}
-                            className="h-12 w-[72px] text-center font-bold tabular-nums bg-[var(--ledger-surface)] shrink-0"
-                          />
-                          <Button
-                            type="button"
-                            variant="outline"
-                            onClick={() => upsertDraftDelta(payloadMeta, 1)}
-                            aria-label={`Tambah 1 ${item.name}`}
-                            className="ledger-press h-12 w-12 p-0 border-[color:var(--brand-soft-border)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)] shrink-0"
-                          >
-                            <Plus className="w-4 h-4" />
-                          </Button>
+                            <QtyStepperInput
+                              id={`prod-good-${item.id}`}
+                              ariaLabel={`Qty bagus ${item.name}`}
+                              value={qtyGood}
+                              allowDecimal
+                              min={0}
+                              size="lg"
+                              accentTone={qtyGood > 0 ? "brand" : "default"}
+                              onChange={(val) =>
+                                setDraftExact(payloadMeta, { qty_good: val ?? 0 })
+                              }
+                            />
+                          </div>
 
                           {(activeStream === "batch_pastry" || activeStream === "cake_stock") && (
-                            <div className="flex items-center gap-2 ml-auto sm:ml-1">
+                            <div className="flex items-center gap-1.5 ml-auto sm:ml-1 shrink-0">
                               {[5, 10, 20].map((inc) => (
                                 <Button
                                   key={inc}
                                   type="button"
                                   variant="secondary"
                                   onClick={() => upsertDraftDelta(payloadMeta, inc)}
-                                  className="ledger-press h-11 min-w-[44px] px-2.5 text-xs font-semibold tabular-nums"
+                                  className="ledger-press h-12 min-w-[44px] px-2.5 text-xs font-semibold tabular-nums"
                                 >
                                   +{inc}
                                 </Button>
@@ -1177,31 +1148,41 @@ export const ProductionInputView: React.FC<ProductionInputViewProps> = ({
                         </div>
 
                         {showRejectPanel && (
-                          <div className="pt-2 border-t border-[color:var(--ledger-hairline)] grid grid-cols-12 gap-2 items-center">
-                            <div className="col-span-4">
-                              <Input
-                                type="number"
-                                inputMode="decimal"
+                          <div className="pt-2 border-t border-[color:var(--ledger-hairline)] grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                            <div className="sm:col-span-5 space-y-1">
+                              <label
+                                htmlFor={`prod-reject-${item.id}`}
+                                className="text-[11px] font-semibold text-[var(--signal-unpaid)] block"
+                              >
+                                Qty Reject
+                              </label>
+                              <QtyStepperInput
+                                id={`prod-reject-${item.id}`}
+                                ariaLabel={`Qty reject ${item.name}`}
+                                value={qtyReject}
+                                allowDecimal
                                 min={0}
-                                aria-label={`Qty reject ${item.name}`}
-                                value={qtyReject === 0 ? "" : qtyReject}
-                                placeholder="Reject"
-                                onChange={(e) =>
-                                  setDraftExact(payloadMeta, {
-                                    qty_reject: Math.max(0, Number(e.target.value) || 0),
-                                  })
+                                accentTone={qtyReject > 0 ? "danger" : "default"}
+                                onChange={(val) =>
+                                  setDraftExact(payloadMeta, { qty_reject: val ?? 0 })
                                 }
-                                className="h-11 text-center font-semibold tabular-nums bg-[var(--ledger-surface)]"
                               />
                             </div>
-                            <div className="col-span-8">
+                            <div className="sm:col-span-7 space-y-1">
+                              <label
+                                htmlFor={`prod-reject-reason-${item.id}`}
+                                className="text-[11px] font-semibold text-[var(--ledger-muted)] block"
+                              >
+                                Alasan Reject
+                              </label>
                               <select
+                                id={`prod-reject-reason-${item.id}`}
                                 aria-label={`Alasan reject ${item.name}`}
                                 value={draft?.reject_reason || REJECT_REASONS[0]}
                                 onChange={(e) =>
                                   setDraftExact(payloadMeta, { reject_reason: e.target.value })
                                 }
-                                className="h-11 w-full rounded-md border border-input bg-background px-2.5 text-xs"
+                                className="h-11 w-full rounded-xl border border-input bg-background px-2.5 text-xs"
                               >
                                 {REJECT_REASONS.map((r) => (
                                   <option key={r} value={r}>
@@ -1563,36 +1544,35 @@ export const ProductionInputView: React.FC<ProductionInputViewProps> = ({
             }}
             className="space-y-3"
           >
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label htmlFor="edit-good" className="text-[11px] font-semibold block">
                   Qty Bagus
                 </label>
-                <Input
+                <QtyStepperInput
                   id="edit-good"
-                  type="number"
-                  inputMode="decimal"
+                  ariaLabel="Qty Bagus"
+                  value={Number.isFinite(Number(editGood)) ? Number(editGood) : 0}
+                  allowDecimal
                   min={0}
-                  step="0.5"
-                  value={editGood}
-                  onChange={(e) => setEditGood(e.target.value)}
-                  className="h-12 font-bold tabular-nums"
-                  required
+                  size="lg"
+                  accentTone={(Number(editGood) || 0) > 0 ? "brand" : "default"}
+                  onChange={(val) => setEditGood(String(val ?? 0))}
                 />
               </div>
               <div className="space-y-1">
                 <label htmlFor="edit-reject" className="text-[11px] font-semibold block">
                   Qty Reject
                 </label>
-                <Input
+                <QtyStepperInput
                   id="edit-reject"
-                  type="number"
-                  inputMode="decimal"
+                  ariaLabel="Qty Reject"
+                  value={Number.isFinite(Number(editReject)) ? Number(editReject) : 0}
+                  allowDecimal
                   min={0}
-                  step="0.5"
-                  value={editReject}
-                  onChange={(e) => setEditReject(e.target.value)}
-                  className="h-12 font-semibold tabular-nums"
+                  size="lg"
+                  accentTone={(Number(editReject) || 0) > 0 ? "danger" : "default"}
+                  onChange={(val) => setEditReject(String(val ?? 0))}
                 />
               </div>
             </div>

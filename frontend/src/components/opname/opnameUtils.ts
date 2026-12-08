@@ -8,6 +8,159 @@ export const RETURN_REASON_CHIPS = [
 
 export const STOREFRONT_UNIT_OPTIONS = ["pcs", "slice", "box"] as const;
 
+export interface StorefrontCategoryTheme {
+  cardClass: string;
+  badgeClass: string;
+  titleClass: string;
+  metaClass: string;
+  dividerClass: string;
+  borderClass: string;
+  chipIdleClass: string;
+  chipActiveClass: string;
+}
+
+const CATEGORY_THEME_LIST: readonly StorefrontCategoryTheme[] = [
+  // 0: Peach (Dessert Box Mini)
+  {
+    cardClass: "bg-[var(--cat-peach-bg)] border-[var(--cat-peach-border)]",
+    badgeClass:
+      "bg-[var(--cat-peach-badge)] border-[var(--cat-peach-border)] text-[var(--cat-peach-ink)]",
+    titleClass: "text-[var(--cat-peach-ink)]",
+    metaClass: "text-[var(--cat-peach-meta)]",
+    dividerClass: "border-[var(--cat-peach-border)]",
+    borderClass: "border-[var(--cat-peach-border)]",
+    chipIdleClass:
+      "bg-[var(--cat-peach-bg)] border-[var(--cat-peach-border)] text-[var(--cat-peach-ink)] hover:bg-[var(--cat-peach-badge)]",
+    chipActiveClass:
+      "bg-[var(--cat-peach-ink)] border-[var(--cat-peach-ink)] text-[var(--cat-peach-active-ink)]",
+  },
+  // 1: Butter (Soft Cookies)
+  {
+    cardClass: "bg-[var(--cat-butter-bg)] border-[var(--cat-butter-border)]",
+    badgeClass:
+      "bg-[var(--cat-butter-badge)] border-[var(--cat-butter-border)] text-[var(--cat-butter-ink)]",
+    titleClass: "text-[var(--cat-butter-ink)]",
+    metaClass: "text-[var(--cat-butter-meta)]",
+    dividerClass: "border-[var(--cat-butter-border)]",
+    borderClass: "border-[var(--cat-butter-border)]",
+    chipIdleClass:
+      "bg-[var(--cat-butter-bg)] border-[var(--cat-butter-border)] text-[var(--cat-butter-ink)] hover:bg-[var(--cat-butter-badge)]",
+    chipActiveClass:
+      "bg-[var(--cat-butter-ink)] border-[var(--cat-butter-ink)] text-[var(--cat-butter-active-ink)]",
+  },
+  // 2: Rose (Cake Ready)
+  {
+    cardClass: "bg-[var(--cat-rose-bg)] border-[var(--cat-rose-border)]",
+    badgeClass:
+      "bg-[var(--cat-rose-badge)] border-[var(--cat-rose-border)] text-[var(--cat-rose-ink)]",
+    titleClass: "text-[var(--cat-rose-ink)]",
+    metaClass: "text-[var(--cat-rose-meta)]",
+    dividerClass: "border-[var(--cat-rose-border)]",
+    borderClass: "border-[var(--cat-rose-border)]",
+    chipIdleClass:
+      "bg-[var(--cat-rose-bg)] border-[var(--cat-rose-border)] text-[var(--cat-rose-ink)] hover:bg-[var(--cat-rose-badge)]",
+    chipActiveClass:
+      "bg-[var(--cat-rose-ink)] border-[var(--cat-rose-ink)] text-[var(--cat-rose-active-ink)]",
+  },
+  // 3: Lavender (Petite Cake)
+  {
+    cardClass: "bg-[var(--cat-lavender-bg)] border-[var(--cat-lavender-border)]",
+    badgeClass:
+      "bg-[var(--cat-lavender-badge)] border-[var(--cat-lavender-border)] text-[var(--cat-lavender-ink)]",
+    titleClass: "text-[var(--cat-lavender-ink)]",
+    metaClass: "text-[var(--cat-lavender-meta)]",
+    dividerClass: "border-[var(--cat-lavender-border)]",
+    borderClass: "border-[var(--cat-lavender-border)]",
+    chipIdleClass:
+      "bg-[var(--cat-lavender-bg)] border-[var(--cat-lavender-border)] text-[var(--cat-lavender-ink)] hover:bg-[var(--cat-lavender-badge)]",
+    chipActiveClass:
+      "bg-[var(--cat-lavender-ink)] border-[var(--cat-lavender-ink)] text-[var(--cat-lavender-active-ink)]",
+  },
+  // 4: Cocoa (Fudgy Brownie)
+  {
+    cardClass: "bg-[var(--cat-cocoa-bg)] border-[var(--cat-cocoa-border)]",
+    badgeClass:
+      "bg-[var(--cat-cocoa-badge)] border-[var(--cat-cocoa-border)] text-[var(--cat-cocoa-ink)]",
+    titleClass: "text-[var(--cat-cocoa-ink)]",
+    metaClass: "text-[var(--cat-cocoa-meta)]",
+    dividerClass: "border-[var(--cat-cocoa-border)]",
+    borderClass: "border-[var(--cat-cocoa-border)]",
+    chipIdleClass:
+      "bg-[var(--cat-cocoa-bg)] border-[var(--cat-cocoa-border)] text-[var(--cat-cocoa-ink)] hover:bg-[var(--cat-cocoa-badge)]",
+    chipActiveClass:
+      "bg-[var(--cat-cocoa-ink)] border-[var(--cat-cocoa-ink)] text-[var(--cat-cocoa-active-ink)]",
+  },
+  // 5: Pistachio (Baked Cheese Cake)
+  {
+    cardClass: "bg-[var(--cat-pistachio-bg)] border-[var(--cat-pistachio-border)]",
+    badgeClass:
+      "bg-[var(--cat-pistachio-badge)] border-[var(--cat-pistachio-border)] text-[var(--cat-pistachio-ink)]",
+    titleClass: "text-[var(--cat-pistachio-ink)]",
+    metaClass: "text-[var(--cat-pistachio-meta)]",
+    dividerClass: "border-[var(--cat-pistachio-border)]",
+    borderClass: "border-[var(--cat-pistachio-border)]",
+    chipIdleClass:
+      "bg-[var(--cat-pistachio-bg)] border-[var(--cat-pistachio-border)] text-[var(--cat-pistachio-ink)] hover:bg-[var(--cat-pistachio-badge)]",
+    chipActiveClass:
+      "bg-[var(--cat-pistachio-ink)] border-[var(--cat-pistachio-ink)] text-[var(--cat-pistachio-active-ink)]",
+  },
+  // 6: Mint (Mille Crepes)
+  {
+    cardClass: "bg-[var(--cat-mint-bg)] border-[var(--cat-mint-border)]",
+    badgeClass:
+      "bg-[var(--cat-mint-badge)] border-[var(--cat-mint-border)] text-[var(--cat-mint-ink)]",
+    titleClass: "text-[var(--cat-mint-ink)]",
+    metaClass: "text-[var(--cat-mint-meta)]",
+    dividerClass: "border-[var(--cat-mint-border)]",
+    borderClass: "border-[var(--cat-mint-border)]",
+    chipIdleClass:
+      "bg-[var(--cat-mint-bg)] border-[var(--cat-mint-border)] text-[var(--cat-mint-ink)] hover:bg-[var(--cat-mint-badge)]",
+    chipActiveClass:
+      "bg-[var(--cat-mint-ink)] border-[var(--cat-mint-ink)] text-[var(--cat-mint-active-ink)]",
+  },
+  // 7: Sky (Dubai)
+  {
+    cardClass: "bg-[var(--cat-sky-bg)] border-[var(--cat-sky-border)]",
+    badgeClass:
+      "bg-[var(--cat-sky-badge)] border-[var(--cat-sky-border)] text-[var(--cat-sky-ink)]",
+    titleClass: "text-[var(--cat-sky-ink)]",
+    metaClass: "text-[var(--cat-sky-meta)]",
+    dividerClass: "border-[var(--cat-sky-border)]",
+    borderClass: "border-[var(--cat-sky-border)]",
+    chipIdleClass:
+      "bg-[var(--cat-sky-bg)] border-[var(--cat-sky-border)] text-[var(--cat-sky-ink)] hover:bg-[var(--cat-sky-badge)]",
+    chipActiveClass:
+      "bg-[var(--cat-sky-ink)] border-[var(--cat-sky-ink)] text-[var(--cat-sky-active-ink)]",
+  },
+];
+
+const KNOWN_CATEGORY_INDEX: Record<string, number> = {
+  "dessert box mini": 0,
+  "soft cookies": 1,
+  "cake ready": 2,
+  "petite cake": 3,
+  "fudgy brownie": 4,
+  "baked cheese cake": 5,
+  "mille crepes": 6,
+  dubai: 7,
+};
+
+/**
+ * Mengembalikan tema warna pastel lembut yang konsisten per kategori etalase,
+ * dengan fallback deterministik jika kategori baru ditambahkan di masa depan.
+ */
+export function getStorefrontCategoryTheme(category: string): StorefrontCategoryTheme {
+  const key = (category || "").trim().toLowerCase();
+  if (key in KNOWN_CATEGORY_INDEX) {
+    return CATEGORY_THEME_LIST[KNOWN_CATEGORY_INDEX[key]];
+  }
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  }
+  return CATEGORY_THEME_LIST[hash % CATEGORY_THEME_LIST.length];
+}
+
 export function getTodayIsoLocal(): string {
   const now = new Date();
   const y = now.getFullYear();
