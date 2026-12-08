@@ -16,6 +16,10 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Upload, Trash2, CheckCircle2, FileImage } from "lucide-react";
 import { TransferProofPreviewDialog } from "@/components/talangan/ReimburseSettleModal";
+import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
 import { toast } from "sonner";
 import type { BankAccount, IncomingTransaction } from "@/types";
 
@@ -48,6 +52,24 @@ export const IncomingPaymentModal: React.FC<IncomingPaymentModalProps> = ({
   const [pProofName, setPProofName] = useState("");
   const [uploading, setUploading] = useState(false);
   const [previewProof, setPreviewProof] = useState<{ url: string; name?: string | null } | null>(null);
+  const [initSnap, setInitSnap] = useState<string | null>(null);
+
+  const curSnap = JSON.stringify({ pType, pAmount, pDate, pMethod, pBankId, pRef, pBy, pProofUrl });
+
+  useEffect(() => {
+    if (!transaction) {
+      setInitSnap(null);
+      return;
+    }
+    const t = window.setTimeout(() => setInitSnap((p) => p ?? curSnap), 40);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [transaction]);
+
+  const closeGuard = useDirtyCloseConfirm(
+    Boolean(transaction && initSnap !== null && curSnap !== initSnap),
+    onClose
+  );
 
   useEffect(() => {
     if (transaction) {
@@ -106,7 +128,12 @@ export const IncomingPaymentModal: React.FC<IncomingPaymentModalProps> = ({
 
   return (
     <>
-      <Dialog open={Boolean(transaction)} onOpenChange={(o) => !o && onClose()}>
+      <Dialog
+        open={Boolean(transaction)}
+        onOpenChange={(o) => {
+          if (!o) closeGuard.requestClose();
+        }}
+      >
         <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Pelunasan Piutang / Termin &amp; Refund</DialogTitle>
@@ -243,8 +270,8 @@ export const IncomingPaymentModal: React.FC<IncomingPaymentModalProps> = ({
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>Tutup</Button>
-            <Button type="button" disabled={payMutation.isPending || uploading} onClick={() => payMutation.mutate()}>
+            <Button type="button" variant="outline" onClick={closeGuard.requestClose} className="min-h-[44px] sm:min-h-[36px]">Tutup</Button>
+            <Button type="button" disabled={payMutation.isPending || uploading} onClick={() => payMutation.mutate()} className="min-h-[44px] sm:min-h-[36px]">
               {payMutation.isPending ? "Menyimpan..." : pType === "refund" ? "Catat Refund" : "Simpan Pembayaran"}
             </Button>
           </DialogFooter>
@@ -257,6 +284,13 @@ export const IncomingPaymentModal: React.FC<IncomingPaymentModalProps> = ({
         url={previewProof?.url}
         fileName={previewProof?.name}
         title="Bukti Pembayaran / Refund"
+      />
+
+      <DirtyCloseConfirmDialog
+        open={closeGuard.confirmOpen}
+        onOpenChange={closeGuard.setConfirmOpen}
+        onConfirmDiscard={closeGuard.confirmDiscard}
+        onCancel={closeGuard.cancelDiscard}
       />
     </>
   );

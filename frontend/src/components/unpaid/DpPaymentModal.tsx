@@ -10,6 +10,10 @@ import {
 import { formatDateId, formatRupiah, toIsoDate } from "@/lib/formatters";
 import { DatePicker } from "@/components/ui/date-picker";
 import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
+import {
   getDueUrgencyInfo,
   getExpensePaymentBreakdown,
   getTempoQuickDate,
@@ -85,6 +89,58 @@ export const DpPaymentModal: React.FC<DpPaymentModalProps> = ({
   const [referenceNo, setReferenceNo] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
   const [formError, setFormError] = useState<string | null>(null);
+  const [initialSnapshot, setInitialSnapshot] = useState<string | null>(null);
+
+  const currentSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        payMode,
+        percentVal,
+        amountVal,
+        paymentDate,
+        payMethod,
+        bankAccountId,
+        dueDate,
+        referenceNo,
+        notes,
+      }),
+    [
+      payMode,
+      percentVal,
+      amountVal,
+      paymentDate,
+      payMethod,
+      bankAccountId,
+      dueDate,
+      referenceNo,
+      notes,
+    ]
+  );
+
+  useEffect(() => {
+    if (!isOpen) {
+      setInitialSnapshot(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setInitialSnapshot((prev) => prev ?? currentSnapshot);
+    }, 40);
+    return () => window.clearTimeout(timer);
+    // Capture resting baseline once per open session
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, isMultiInvoiceMode, invoiceGroup, activeSingleExpense, initialMode]);
+
+  const isDirty = Boolean(
+    isOpen && initialSnapshot !== null && currentSnapshot !== initialSnapshot
+  );
+
+  const {
+    confirmOpen,
+    setConfirmOpen,
+    requestClose,
+    confirmDiscard,
+    cancelDiscard,
+  } = useDirtyCloseConfirm(isDirty, onClose);
 
   const breakdown = useMemo(() => {
     if (isMultiInvoiceMode && invoiceGroup) {
@@ -422,7 +478,13 @@ export const DpPaymentModal: React.FC<DpPaymentModalProps> = ({
   const dueInfo = getDueUrgencyInfo(targetDueStr);
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+    <>
+      <Dialog
+        open={isOpen}
+        onOpenChange={(open) => {
+          if (!open) requestClose();
+        }}
+      >
       <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:max-w-2xl max-h-[92dvh] flex flex-col p-0 overflow-hidden rounded-xl border-border shadow-xl bg-background">
         {/* Header */}
         <DialogHeader className="px-4 sm:px-6 py-3.5 border-b border-border/80 bg-background shrink-0 text-left">
@@ -541,7 +603,7 @@ export const DpPaymentModal: React.FC<DpPaymentModalProps> = ({
 
           {/* Payment Form (only if remaining > 0) */}
           {breakdown.remaining > 0 ? (
-            <form id="dp-payment-form" onSubmit={handleSubmit} className="space-y-4">
+            <form id="dp-payment-form" noValidate onSubmit={handleSubmit} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-foreground block">
@@ -576,7 +638,7 @@ export const DpPaymentModal: React.FC<DpPaymentModalProps> = ({
                         type="number"
                         min={1}
                         max={100}
-                        step="1"
+                        step="any"
                         value={percentVal}
                         onChange={(e) => setPercentVal(Number(e.target.value))}
                         aria-label="Persentase DP kustom"
@@ -897,8 +959,8 @@ export const DpPaymentModal: React.FC<DpPaymentModalProps> = ({
             <Button
               type="button"
               variant="outline"
-              onClick={onClose}
-              className="h-9 px-4 text-xs font-medium"
+              onClick={requestClose}
+              className="min-h-[44px] sm:min-h-[36px] px-4 text-xs font-medium"
             >
               Tutup
             </Button>
@@ -925,5 +987,13 @@ export const DpPaymentModal: React.FC<DpPaymentModalProps> = ({
         </div>
       </DialogContent>
     </Dialog>
+
+      <DirtyCloseConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        onConfirmDiscard={confirmDiscard}
+        onCancel={cancelDiscard}
+      />
+    </>
   );
 };

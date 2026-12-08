@@ -74,6 +74,7 @@ const CatalogHubView = React.lazy(() => import("@/components/master/CatalogHubVi
 const GovernanceHubView = React.lazy(() => import("@/components/accounting/GovernanceHubView").then(m => ({ default: m.GovernanceHubView })));
 const AiChatFullPage = React.lazy(() => import("@/components/ai-chat/AiChatFullPage").then(m => ({ default: m.AiChatFullPage })));
 const AiChatWidget = React.lazy(() => import("@/components/ai-chat/AiChatWidget").then(m => ({ default: m.AiChatWidget })));
+const ProductionTab = React.lazy(() => import("@/components/production/ProductionTab").then(m => ({ default: m.ProductionTab })));
 
 function TabLoadingFallback() {
   return (
@@ -92,7 +93,7 @@ import { Badge } from "@/components/ui/badge";
 import { toast, Toaster } from "sonner";
 import { formatRupiah, formatDateId } from "@/lib/formatters";
 import { isPaidStatus, isDpStatus, getTempoQuickDate } from "@/lib/paymentStatus";
-import { Plus } from "lucide-react";
+import { PenTool, Plus } from "lucide-react";
 
 // Ambil dan hapus SSO token dari URL segera sebelum render agar tidak bertahan di history
 let initialPendingSsoToken: string | null = null;
@@ -164,7 +165,7 @@ function MainDashboardApp() {
   const supplierMatch = pathname.match(/^\/suppliers\/(\d+)$/);
   const selectedSupplierId = supplierMatch ? parseInt(supplierMatch[1], 10) : null;
 
-  let activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "config" | "ai-chat" = "overview";
+  let activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "config" | "ai-chat" = "overview";
   if (selectedSupplierId) {
     activeTab = "supplier-detail";
   } else if (pathname === "/suppliers") {
@@ -191,6 +192,8 @@ function MainDashboardApp() {
     activeTab = "purchasing";
   } else if (pathname === "/gudang" || pathname === "/warehouse") {
     activeTab = "gudang";
+  } else if (pathname === "/produksi" || pathname === "/production") {
+    activeTab = "produksi";
   } else if (pathname === "/tukar-cash-ongkir") {
     activeTab = "tukar-cash-ongkir";
   } else if (
@@ -213,7 +216,7 @@ function MainDashboardApp() {
     activeTab = "overview";
   }
 
-  const handleTabChange = (tab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "config" | "ai-chat") => {
+  const handleTabChange = (tab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "config" | "ai-chat") => {
     if (tab === "overview") {
       navigate("/");
     } else {
@@ -253,7 +256,7 @@ function MainDashboardApp() {
     "config",
   ].includes(activeTab);
 
-  const cashflowSubTab: "transactions" | "unpaid" | "talangan" | "cash-delivery" | "bank-transfers" | "incoming" | "advanced" =
+  const cashflowSubTab: "overview" | "transactions" | "unpaid" | "talangan" | "cash-delivery" | "bank-transfers" | "incoming" | "advanced" =
     activeTab === "unpaid"
       ? "unpaid"
       : activeTab === "talangan"
@@ -266,7 +269,9 @@ function MainDashboardApp() {
       ? "incoming"
       : activeTab === "transaksi-lanjutan"
       ? "advanced"
-      : "transactions";
+      : activeTab === "transactions"
+      ? "transactions"
+      : "overview";
 
   const [cashDeliverySubtype, setCashDeliverySubtype] = useState<"all" | "tukar_cash" | "ongkir">("all");
 
@@ -454,24 +459,32 @@ function MainDashboardApp() {
     if (
       isStaff &&
       activeTab !== "requests" &&
+      activeTab !== "produksi" &&
       activeTab !== "master" &&
       activeTab !== "menus" &&
       activeTab !== "inventaris"
     ) {
-      navigate("/requests");
-    } else if (isWarehouse && activeTab !== "gudang" && activeTab !== "master" && activeTab !== "inventaris") {
-      navigate("/gudang");
+      navigate(`/requests${location.search}`, { replace: true });
+    } else if (
+      isWarehouse &&
+      activeTab !== "gudang" &&
+      activeTab !== "produksi" &&
+      activeTab !== "master" &&
+      activeTab !== "inventaris"
+    ) {
+      navigate(`/gudang${location.search}`, { replace: true });
     } else if (
       isPurchasing &&
       activeTab !== "purchasing" &&
       activeTab !== "requests" &&
+      activeTab !== "produksi" &&
       activeTab !== "transactions" &&
       activeTab !== "suppliers" &&
       activeTab !== "supplier-detail" &&
       activeTab !== "master" &&
       activeTab !== "menus"
     ) {
-      navigate("/purchasing");
+      navigate(`/purchasing${location.search}`, { replace: true });
     } else if (
       isAdminInput &&
       (activeTab === "config" ||
@@ -1039,7 +1052,7 @@ function MainDashboardApp() {
 
   return (
     <SidebarProvider defaultOpen={true}>
-      <div className="flex min-h-screen w-full bg-slate-50/60 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      <div className="flex min-h-screen w-full bg-[var(--ledger-canvas)] text-[var(--ledger-ink)]">
         {/* Toast provider */}
         <Toaster position="top-right" richColors />
 
@@ -1067,7 +1080,7 @@ function MainDashboardApp() {
         />
 
         {/* Main Inset Area */}
-        <SidebarInset className="flex flex-1 flex-col min-w-0 overflow-x-hidden bg-slate-50/60 dark:bg-slate-950">
+        <SidebarInset className="flex flex-1 flex-col min-w-0 overflow-x-hidden bg-[var(--ledger-canvas)]">
           {/* Dashboard Header */}
           <DashboardHeader
             activeTab={activeTab}
@@ -1110,14 +1123,15 @@ function MainDashboardApp() {
           />
 
           {/* Main Content Area */}
-          <main className="w-full min-w-0 max-w-[1920px] mx-auto px-3 sm:px-5 md:px-6 py-3.5 space-y-3.5">
+          <main className="w-full min-w-0 max-w-[1920px] mx-auto px-3 sm:px-5 md:px-6 py-4 space-y-4">
             {/* Hub 1: Kas & Pengeluaran */}
             {isCashflowActive && (
               <React.Suspense fallback={<TabLoadingFallback />}>
                 <CashflowHubView
                   activeSubTab={cashflowSubTab}
                   onSubTabChange={(sub) => {
-                    if (sub === "transactions") navigate("/transactions");
+                    if (sub === "overview") navigate("/");
+                    else if (sub === "transactions") navigate("/transactions");
                     else if (sub === "unpaid") navigate("/unpaid");
                     else if (sub === "talangan") navigate("/talangan");
                     else if (sub === "cash-delivery") navigate("/tukar-cash-ongkir");
@@ -1302,8 +1316,8 @@ function MainDashboardApp() {
                       <React.Suspense
                         fallback={
                           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                            <div className="h-[290px] rounded-2xl border border-slate-200/80 bg-white/70 animate-pulse" />
-                            <div className="h-[290px] rounded-2xl border border-slate-200/80 bg-white/70 animate-pulse" />
+                            <div className="h-[290px] rounded-2xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] animate-pulse" />
+                            <div className="h-[290px] rounded-2xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] animate-pulse" />
                           </div>
                         }
                       >
@@ -1350,8 +1364,9 @@ function MainDashboardApp() {
                     {/* Action Toolbar Admin Input */}
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-0.5">
                       <div className="flex items-center gap-2">
-                        <Badge variant="outline" className="text-xs font-semibold px-2.5 py-1 rounded-lg text-amber-700 border-amber-300 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800 shadow-xs">
-                          ✍️ Workspace Admin Input
+                        <Badge variant="outline" className="text-xs font-semibold px-2.5 py-1 rounded-lg text-[var(--signal-dp)] border-[var(--signal-dp-border)] bg-[var(--signal-dp-soft)] gap-1.5">
+                          <PenTool className="w-3 h-3" />
+                          <span>Workspace Admin Input</span>
                         </Badge>
                       </div>
                       <Button
@@ -1361,35 +1376,35 @@ function MainDashboardApp() {
                           setIsFormOpen(true);
                         }}
                         size="sm"
-                        className="bg-amber-600 hover:bg-amber-700 text-white rounded-xl shadow-xs gap-1.5 text-xs font-semibold h-8 px-3 shrink-0 self-start sm:self-center"
+                        className="bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white rounded-xl shadow-xs gap-1.5 text-xs font-semibold h-9 px-3.5 shrink-0 self-start sm:self-center ledger-press"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Catat Pengeluaran Baru</span>
                       </Button>
                     </div>
 
-                    {/* Ringkasan Angka Utama */}
-                    <div className="grid grid-cols-3 gap-2 sm:gap-4">
-                      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-2.5 sm:p-4 shadow-xs">
-                        <div className="text-[10px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
+                    {/* Ringkasan Angka Utama (Editorial Hairline Strip) */}
+                    <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-3 divide-x divide-[color:var(--ledger-hairline)]">
+                      <div className="px-3 py-2.5 sm:px-4 sm:py-3">
+                        <div className="text-[10px] sm:text-xs font-semibold text-[var(--ledger-muted)] truncate">
                           Total Transaksi
                         </div>
-                        <div className="text-sm sm:text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1 tabular-nums">
+                        <div className="text-sm sm:text-xl font-bold text-[var(--ledger-ink)] mt-0.5 tabular-nums">
                           {reportData?.expense_count || 0}
-                          <span className="hidden sm:inline text-xs font-normal text-slate-500 ml-1.5">item</span>
+                          <span className="hidden sm:inline text-xs font-normal text-[var(--ledger-muted)] ml-1.5">item</span>
                         </div>
                       </div>
-                      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-2.5 sm:p-4 shadow-xs">
-                        <div className="text-[10px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 truncate">Total Belanja</div>
-                        <div className="text-xs sm:text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1 tabular-nums truncate">
+                      <div className="px-3 py-2.5 sm:px-4 sm:py-3">
+                        <div className="text-[10px] sm:text-xs font-semibold text-[var(--ledger-muted)] truncate">Total Belanja</div>
+                        <div className="text-xs sm:text-xl font-bold text-[var(--ledger-ink)] mt-0.5 tabular-nums truncate">
                           {formatRupiah(reportData?.total_pengeluaran || 0)}
                         </div>
                       </div>
-                      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-2.5 sm:p-4 shadow-xs">
-                        <div className="text-[10px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 truncate">Belum Lunas</div>
-                        <div className="text-xs sm:text-2xl font-bold text-rose-600 dark:text-rose-400 mt-1 tabular-nums truncate">
+                      <div className="px-3 py-2.5 sm:px-4 sm:py-3">
+                        <div className="text-[10px] sm:text-xs font-semibold text-[var(--ledger-muted)] truncate">Belum Lunas</div>
+                        <div className="text-xs sm:text-xl font-bold text-[var(--signal-unpaid)] mt-0.5 tabular-nums truncate">
                           {reportData?.list_hutang?.length || 0}
-                          <span className="hidden sm:inline text-xs font-normal text-slate-500 ml-1.5">
+                          <span className="hidden sm:inline text-xs font-normal text-[var(--ledger-muted)] ml-1.5">
                             ({formatRupiah(totalUnpaidNominal)})
                           </span>
                         </div>
@@ -1812,7 +1827,7 @@ function MainDashboardApp() {
                           setIsFormOpen(true);
                         }}
                         size="sm"
-                        className="bg-slate-900 hover:bg-slate-800 text-white dark:bg-slate-100 dark:hover:bg-slate-200 dark:text-slate-900 rounded-lg gap-1.5 text-xs font-semibold h-9 px-3.5 shrink-0 w-full sm:w-auto ledger-press"
+                        className="bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white rounded-lg gap-1.5 text-xs font-semibold h-9 px-3.5 shrink-0 w-full sm:w-auto ledger-press"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Catat Pengeluaran Baru</span>
@@ -2204,6 +2219,7 @@ function MainDashboardApp() {
                     <PurchasingOrdersPage
                       categories={categories}
                       itemSuggestions={suggestionsData?.items || []}
+                      canOpenWarehouse={isOwner}
                     />
                   )}
 
@@ -2213,6 +2229,18 @@ function MainDashboardApp() {
                     />
                   )}
                 </UnifiedProcurementHub>
+              </React.Suspense>
+            )}
+
+            {/* Hub 2B: Catatan Produksi Dapur */}
+            {activeTab === "produksi" && authData?.authenticated && (
+              <React.Suspense fallback={<TabLoadingFallback />}>
+                <ProductionTab
+                  userRole={userRole}
+                  defaultMonth={monthStart}
+                  defaultYear={year}
+                  defaultActorName={authData?.user || authData?.username || "Staf Dapur"}
+                />
               </React.Suspense>
             )}
 
@@ -2351,6 +2379,7 @@ function MainDashboardApp() {
               onExpandFull={() => navigate("/ai-chat")}
               onNavigateConfig={() => navigate("/config")}
               hidden={activeTab === "ai-chat"}
+              hasMobileFab={isMobile && canViewCharts && (activeTab === "overview" || activeTab === "transactions")}
             />
           </React.Suspense>
         )}

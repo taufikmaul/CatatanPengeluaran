@@ -205,3 +205,117 @@ async def tool_get_price_insight(db: AsyncSession, keyword: str, current_price: 
         f"💡 FYI: *{keyword}* {direction} {fmt_rupiah(abs(diff))}/satuan "
         f"dibanding terakhir ({fmt_date_id(last.expense_date)}, {fmt_rupiah(last_price)})"
     )
+
+
+# ──────────────────────────────────────────────
+# Tool: Catatan Produksi (Hermes Kitchen Flow)
+# ──────────────────────────────────────────────
+
+async def tool_extract_production(
+    db: AsyncSession,
+    *,
+    text: str | None = None,
+    base64_image: str | None = None,
+    base64_audio: str | None = None,
+    caption: str = "",
+) -> dict:
+    """Ekstrak laporan produksi dari teks, foto papan tulis, atau voice note lalu validasi katalog."""
+    from app.services.production_ai_service import (
+        extract_production_from_image,
+        extract_production_from_text,
+        extract_production_from_voice,
+        match_and_validate_production_items,
+    )
+
+    if base64_image:
+        extracted = await extract_production_from_image(base64_image, caption=caption)
+    elif base64_audio:
+        extracted = await extract_production_from_voice(base64_audio)
+    else:
+        extracted = await extract_production_from_text(text or "")
+
+    if extracted.get("error"):
+        return {
+            "status": "error",
+            "summary": extracted.get("message") or "Gagal mengekstrak laporan produksi.",
+            "data": {"items": []},
+            "next_actions": ["Kirim ulang dengan format lebih jelas atau input lewat Web."],
+        }
+
+    raw_items = extracted.get("items") or []
+    if not raw_items:
+        return {
+            "status": "error",
+            "summary": "Tidak ditemukan item produksi yang bisa dibaca.",
+            "data": {"items": []},
+            "next_actions": ["Sebutkan produk dan jumlahnya, misalnya: Bogel Belgian 10, Cake stock coklat 12 pendek 20."],
+        }
+
+    validated = await match_and_validate_production_items(db, raw_items)
+    validated["data"]["production_date"] = extracted.get("production_date") or date.today().isoformat()
+    validated["data"]["notes"] = extracted.get("notes")
+    return validated
+
+
+async def tool_commit_production_draft(
+    db: AsyncSession,
+    *,
+    draft: dict,
+    actor: str,
+) -> dict:
+    """Simpan draft produksi tervalidasi ke database secara atomik."""
+    from app.services.production_service import create_production_batch
+
+    items = draft.get("items") or []
+    payload = {
+        "production_date": draft.get("production_date") or date.today().isoformat(),
+        "source_channel": draft.get("source_channel") or "telegram_text",
+        "performed_by": draft.get("performed_by"),
+        "msg_link": draft.get("msg_link"),
+        "raw_input_text": draft.get("raw_input_text"),
+        "notes": draft.get("notes"),
+        "entries": [
+            {
+                "stream_type": it["stream_type"],
+                "menu_product_id": it.get("menu_product_id"),
+                "product_name_snapshot": it.get("product_name_snapshot"),
+                "category_snapshot": it.get("category_snapshot"),
+                "flavor": it.get("flavor"),
+                "size_label": it.get("size_label"),
+                "qty_good": it.get("qty_good", 0),
+                "qty_reject": it.get("qty_reject", 0),
+                "reject_reason": it.get("reject_reason"),
+                "notes": it.get("notes"),
+            }
+            for it in items
+        ],
+    }
+    saved = await create_production_batch(db, payload, actor=actor)
+    batch = saved["batch"]
+    deficit_items = saved.get("deficit_items") or []
+    return {
+        "status": "warning" if deficit_items else "success",
+        "summary": f"Tersimpan {batch['entry_count']} baris produksi ({batch['total_good']:g} layak jual, {batch['total_reject']:g} reject).",
+        "data": saved,
+        "next_actions": (
+            ["Stok base cake ada yang defisit, cek menu Saldo Base Cake di Web."]
+            if deficit_items
+            else ["Lihat ringkasan di dashboard /produksi."]
+        ),
+    }
+
+
+async def tool_get_production_yesterday_pattern(
+    db: AsyncSession,
+    target_date: date | None = None,
+) -> dict:
+    """Ambil pola produksi dari hari terakhir sebelumnya untuk quick clone."""
+    from app.services.production_service import get_yesterday_pattern
+
+    data = await get_yesterday_pattern(db, target_date=target_date)
+    return {
+        "status": "success" if data.get("entries") else "warning",
+        "summary": f"Ditemukan {len(data.get('entries') or [])} item dari pola tanggal {data.get('source_date') or '-'}.",
+        "data": data,
+        "next_actions": ["Konfirmasi atau sesuaikan jumlah sebelum disimpan."],
+    }

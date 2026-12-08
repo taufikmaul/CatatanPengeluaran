@@ -16,15 +16,14 @@ interface ChartPaymentItem {
 }
 
 const COLORS = [
-  "#4f46e5", // indigo-600
-  "#0ea5e9", // sky-500
-  "#10b981", // emerald-500
-  "#f59e0b", // amber-500
-  "#8b5cf6", // violet-500
-  "#ec4899", // pink-500
-  "#06b6d4", // cyan-500
-  "#f97316", // orange-500
-  "#64748b", // slate-500
+  "#0F6B4E", // Forest Emerald
+  "#2B547E", // Slate Cobalt
+  "#B87314", // Warm Brass
+  "#5C3D99", // Plum Ink
+  "#1D8A82", // Deep Teal
+  "#B4232C", // Crimson Ink
+  "#C2592B", // Terracotta
+  "#575D6B", // Graphite
 ];
 
 export const PaymentMethodChart: React.FC<PaymentMethodChartProps> = ({
@@ -44,22 +43,24 @@ export const PaymentMethodChart: React.FC<PaymentMethodChartProps> = ({
 
   if (chartData.length === 0) {
     return (
-      <Card className="h-full flex flex-col justify-center items-center p-8 text-center border-slate-200">
-        <CreditCard className="w-10 h-10 text-slate-300 mb-2" />
-        <p className="text-sm font-medium text-slate-500">Belum ada data metode pembayaran</p>
+      <Card className="h-full flex flex-col justify-center items-center p-8 text-center border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] shadow-none">
+        <CreditCard className="w-10 h-10 text-[var(--ledger-muted)] opacity-40 mb-2" />
+        <p className="text-sm font-medium text-[var(--ledger-muted)]">
+          Belum ada data metode pembayaran
+        </p>
       </Card>
     );
   }
 
   return (
-    <Card className="h-full flex flex-col border-slate-200 shadow-xs">
+    <Card className="h-full flex flex-col border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] shadow-none">
       <CardHeader className="p-4 md:p-5 pb-2">
         <div className="flex items-center justify-between">
-          <CardTitle className="text-sm md:text-base font-semibold text-slate-800 flex items-center gap-2">
-            <CreditCard className="w-4 h-4 text-indigo-600" />
-            Metode Pembayaran
+          <CardTitle className="text-sm md:text-base font-bold text-[var(--ledger-ink)] flex items-center gap-2">
+            <CreditCard className="w-4 h-4 text-[var(--brand-accent-ink)]" />
+            <span>Porsi Metode Pembayaran</span>
           </CardTitle>
-          <span className="text-xs font-semibold text-slate-500 tabular-nums">
+          <span className="text-xs font-semibold text-[var(--ledger-muted)] tabular-nums">
             {formatRupiah(totalAmount)}
           </span>
         </div>
@@ -98,9 +99,9 @@ export const PaymentMethodChart: React.FC<PaymentMethodChartProps> = ({
                   if (active && payload && payload.length) {
                     const data = payload[0].payload as ChartPaymentItem;
                     return (
-                      <div className="rounded-xl border border-slate-200 bg-white/95 backdrop-blur-md p-2.5 shadow-lg text-xs">
-                        <div className="font-semibold text-slate-800">{data.name}</div>
-                        <div className="text-indigo-600 font-bold tabular-nums mt-0.5">
+                      <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-2.5 shadow-lg text-xs">
+                        <div className="font-semibold text-[var(--ledger-ink)]">{data.name}</div>
+                        <div className="text-[var(--brand-accent-ink)] font-bold tabular-nums mt-0.5">
                           {formatRupiah(data.value)} ({data.percentage}%)
                         </div>
                       </div>
@@ -112,31 +113,29 @@ export const PaymentMethodChart: React.FC<PaymentMethodChartProps> = ({
             </PieChart>
           </ResponsiveContainer>
 
-          {/* Dynamic Interactive Center Badge */}
           <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none transition-all">
             {hoveredItem ? (
-              <div className="flex flex-col items-center justify-center animate-in fade-in zoom-in-95 duration-150 px-2 text-center">
-                <span className="text-[10px] text-slate-500 font-medium truncate max-w-[85px]">
+              <div className="flex flex-col items-center justify-center px-2 text-center">
+                <span className="text-[10px] text-[var(--ledger-muted)] font-medium truncate max-w-[85px]">
                   {hoveredItem.name}
                 </span>
-                <span className="text-xs font-bold text-slate-800 tabular-nums leading-tight">
+                <span className="text-xs font-bold text-[var(--ledger-ink)] tabular-nums leading-tight">
                   {formatRupiah(hoveredItem.value)}
                 </span>
-                <span className="text-[10px] font-semibold text-indigo-600 tabular-nums">
+                <span className="text-[10px] font-semibold text-[var(--brand-accent-ink)] tabular-nums">
                   {hoveredItem.percentage}%
                 </span>
               </div>
             ) : (
               <div className="flex flex-col items-center justify-center">
-                <span className="text-[11px] text-slate-500 font-medium">Total</span>
-                <span className="text-xs font-bold text-slate-700">{chartData.length} Metode</span>
+                <span className="text-[11px] text-[var(--ledger-muted)] font-medium">Total</span>
+                <span className="text-xs font-bold text-[var(--ledger-ink)]">{chartData.length} Metode</span>
               </div>
             )}
           </div>
         </div>
 
-        {/* Legend List with on-hover Rupiah value */}
-        <div className="grid grid-cols-2 gap-x-3 gap-y-1 mt-2 pt-2 border-t border-slate-100 max-h-40 overflow-y-auto">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1 mt-2 pt-2 border-t border-[color:var(--ledger-hairline)] max-h-40 overflow-y-auto">
           {chartData.map((item, index) => {
             const isHovered = hoveredItem?.name === item.name;
             return (
@@ -144,19 +143,19 @@ export const PaymentMethodChart: React.FC<PaymentMethodChartProps> = ({
                 key={item.name}
                 onMouseEnter={() => setHoveredItem(item)}
                 onMouseLeave={() => setHoveredItem(null)}
-                className={`group flex items-center justify-between gap-1.5 text-xs py-1 px-1.5 -mx-1.5 rounded-lg transition-all cursor-pointer ${
-                  isHovered ? "bg-slate-100/80 shadow-xs" : "hover:bg-slate-50"
+                className={`group flex items-center justify-between gap-1.5 text-xs py-1 px-1.5 -mx-1.5 rounded-lg transition-colors cursor-pointer ${
+                  isHovered ? "bg-[var(--ledger-recessed)]" : "ledger-hover-recessed"
                 }`}
                 title={`${item.name}: ${formatRupiah(item.value)} (${item.percentage}%)`}
               >
                 <div className="flex items-center gap-1.5 min-w-0 flex-1">
                   <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0 transition-transform group-hover:scale-125"
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
                     style={{ backgroundColor: COLORS[index % COLORS.length] }}
                   />
                   <span
                     className={`truncate font-medium transition-colors ${
-                      isHovered ? "text-slate-900 font-semibold" : "text-slate-600"
+                      isHovered ? "text-[var(--ledger-ink)] font-semibold" : "text-[var(--ledger-muted)]"
                     }`}
                   >
                     {item.name}
@@ -164,14 +163,12 @@ export const PaymentMethodChart: React.FC<PaymentMethodChartProps> = ({
                 </div>
 
                 <div className="text-right shrink-0">
-                  {/* Default State: Percentage */}
-                  <span className="group-hover:hidden text-slate-500 font-medium tabular-nums text-xs">
+                  <span className="group-hover:hidden text-[var(--ledger-muted)] font-medium tabular-nums text-xs">
                     {item.percentage}%
                   </span>
-                  {/* Hover State: Rupiah Value + Percentage */}
-                  <span className="hidden group-hover:inline-flex items-center gap-1 font-bold text-indigo-600 tabular-nums text-[11px] animate-in fade-in duration-150">
+                  <span className="hidden group-hover:inline-flex items-center gap-1 font-bold text-[var(--brand-accent-ink)] tabular-nums text-[11px]">
                     <span>{formatRupiah(item.value)}</span>
-                    <span className="text-[10px] text-slate-500 font-normal">({item.percentage}%)</span>
+                    <span className="text-[10px] text-[var(--ledger-muted)] font-normal">({item.percentage}%)</span>
                   </span>
                 </div>
               </div>

@@ -59,8 +59,29 @@ async def handle_callback_query(cb: dict, db: AsyncSession) -> None:
     elif data.startswith("req_view:"):
         await _handle_req_view(cb, db, chat_id, thread_id, data)
 
+    elif data.startswith("req_ord:"):
+        await _handle_req_order(cb, db, chat_id, thread_id, data)
+
+    elif data.startswith("req_ref:"):
+        await _handle_req_refresh(cb, db, chat_id, thread_id, data)
+
+    elif data.startswith("req_ful:"):
+        await _handle_req_fulfill(cb, db, chat_id, thread_id, data)
+
     elif data.startswith("reimb_user:"):
         await _handle_reimb_user_paid(cb, db, chat_id, thread_id, data)
+
+    elif data.startswith("prod_ok:"):
+        await _handle_prod_confirm(cb, db, chat_id, thread_id, data)
+
+    elif data.startswith("prod_no:"):
+        await _handle_prod_cancel(cb, db, chat_id, thread_id, data)
+
+    elif data.startswith("prod_sz:"):
+        await _handle_prod_set_size(cb, db, chat_id, thread_id, data)
+
+    elif data == "prod_yest":
+        await _handle_prod_clone_yesterday(cb, db, chat_id, thread_id)
 
     elif data == "menu_audit":
         from app.agent.hermes import HermesAgent
@@ -474,6 +495,10 @@ async def _handle_req_approve(
     cb: dict, db: AsyncSession, chat_id: int, thread_id: int | None, data: str
 ) -> None:
     """Admin menyetujui pengajuan belanja via tombol inline."""
+    from app.services.purchase_request_alert_service import (
+        build_owner_approval_text_and_keyboard,
+        parse_owner_tg_messages,
+    )
     from app.services.purchase_request_service import approve_purchase_request
     from app.utils.auth import get_or_create_user
 
@@ -500,28 +525,30 @@ async def _handle_req_approve(
         return
 
     msg_id = cb["message"].get("message_id")
-    est_price_str = f"\n💰 *Estimasi Biaya:* ~Rp {req.estimated_price:,.0f}" if req.estimated_price else ""
-    urg_label = "🔴 MENDESAK (URGENT)" if req.urgency == "URGENT" else "🟢 Biasa"
-    updated_text = (
-        f"✅ *Request Belanja Disetujui! (#REQ-{req.id})*\n\n"
-        f"📦 *Barang:* {req.item_name}\n"
-        f"📊 *Jumlah:* {float(req.qty):g} {req.unit}\n"
-        f"⚡ *Urgensi:* {urg_label}\n"
-        f"👤 *Pemohon:* {req.requester_name}\n"
-        f"👑 *Disetujui Oleh:* {reviewer_name}"
-        f"{est_price_str}\n\n"
-        f"🛒 _Status: Siap dibelanjakan. Otomatis terpenuhi saat struk dicatat._"
+    already_synced = any(
+        ref["chat_id"] == chat_id and ref["message_id"] == msg_id
+        for ref in parse_owner_tg_messages(getattr(req, "owner_tg_messages", None))
+    )
+    if already_synced:
+        return
+
+    updated_text, updated_kb = build_owner_approval_text_and_keyboard(
+        req, decision_status="APPROVED", actor=reviewer_name
     )
     if msg_id:
-        await tg.edit_message(chat_id, msg_id, updated_text, None)
+        await tg.edit_message(chat_id, msg_id, updated_text, updated_kb)
     else:
-        await tg.send_message(chat_id, updated_text, thread_id)
+        await tg.send_message(chat_id, updated_text, thread_id, updated_kb)
 
 
 async def _handle_req_reject(
     cb: dict, db: AsyncSession, chat_id: int, thread_id: int | None, data: str
 ) -> None:
     """Admin menolak pengajuan belanja via tombol inline."""
+    from app.services.purchase_request_alert_service import (
+        build_owner_approval_text_and_keyboard,
+        parse_owner_tg_messages,
+    )
     from app.services.purchase_request_service import reject_purchase_request
     from app.utils.auth import get_or_create_user
 
@@ -548,17 +575,139 @@ async def _handle_req_reject(
         return
 
     msg_id = cb["message"].get("message_id")
-    updated_text = (
-        f"❌ *Request Belanja Ditolak (#REQ-{req.id})*\n\n"
-        f"📦 *Barang:* {req.item_name} ({float(req.qty):g} {req.unit})\n"
-        f"👤 *Pemohon:* {req.requester_name}\n"
-        f"👑 *Ditolak Oleh:* {reviewer_name}\n"
-        f"📝 *Alasan:* {req.reject_reason or 'Ditolak admin'}"
+    already_synced = any(
+        ref["chat_id"] == chat_id and ref["message_id"] == msg_id
+        for ref in parse_owner_tg_messages(getattr(req, "owner_tg_messages", None))
+    )
+    if already_synced:
+        return
+
+    updated_text, updated_kb = build_owner_approval_text_and_keyboard(
+        req,
+        decision_status="REJECTED",
+        actor=reviewer_name,
+        reason=req.reject_reason or "Ditolak admin",
     )
     if msg_id:
-        await tg.edit_message(chat_id, msg_id, updated_text, None)
+        await tg.edit_message(chat_id, msg_id, updated_text, updated_kb)
     else:
-        await tg.send_message(chat_id, updated_text, thread_id)
+        await tg.send_message(chat_id, updated_text, thread_id, updated_kb)
+
+
+async def _handle_req_order(
+    cb: dict, db: AsyncSession, chat_id: int, thread_id: int | None, data: str
+) -> None:
+    """Purchasing/Admin menandai item siap pesan dalam Request sebagai sudah DIPESAN via tombol Telegram."""
+    from app.services.purchase_request_service import (
+        get_purchase_request_by_id,
+        mark_items_as_ordered,
+    )
+    from app.utils.auth import is_user_authenticated
+
+    sender_id = (cb.get("from") or {}).get("id")
+    sender_name = ((cb.get("from") or {}).get("first_name") or "Purchasing").strip()
+    in_topic = settings.is_request_belanja_thread(chat_id, thread_id)
+    if not (
+        in_topic
+        or settings.is_admin_telegram(sender_id)
+        or (sender_id is not None and await is_user_authenticated(db, sender_id))
+    ):
+        await tg.send_message(chat_id, "⛔ *Akses ditolak.*", thread_id)
+        return
+
+    req_id_str = data.split(":", 1)[1].strip()
+    if not req_id_str.isdigit():
+        return
+    req = await get_purchase_request_by_id(db, int(req_id_str))
+    if not req:
+        return
+
+    pending_ids = [
+        it.id
+        for it in (req.items or [])
+        if it.order_status == "PENDING"
+        and (getattr(it, "receiving_status", None) or "PENDING") == "PENDING"
+    ]
+    if not pending_ids:
+        from app.services.purchase_request_alert_service import sync_purchase_request_topic_message
+        await sync_purchase_request_topic_message(
+            req, event_note="Seluruh item aktif sudah berstatus dipesan", actor=sender_name
+        )
+        return
+
+    # Pastikan topic_tg_* tercatat jika aksi dilakukan langsung pada pesan topik ini
+    msg_id = (cb.get("message") or {}).get("message_id")
+    if msg_id and not req.topic_tg_message_id and in_topic:
+        req.topic_tg_chat_id = chat_id
+        req.topic_tg_thread_id = thread_id
+        req.topic_tg_message_id = int(msg_id)
+        await db.commit()
+
+    await mark_items_as_ordered(db, pending_ids, actor=f"{sender_name} (Telegram)")
+
+
+async def _handle_req_refresh(
+    cb: dict, db: AsyncSession, chat_id: int, thread_id: int | None, data: str
+) -> None:
+    """Segarkan pesan Topic Request Belanja dengan kondisi terbaru dari database."""
+    from app.services.purchase_request_alert_service import (
+        build_topic_request_text_and_keyboard,
+        sync_purchase_request_topic_message,
+    )
+    from app.services.purchase_request_service import (
+        _persist_tg_tracking,
+        get_purchase_request_by_id,
+    )
+
+    sender_name = ((cb.get("from") or {}).get("first_name") or "Tim").strip()
+    req_id_str = data.split(":", 1)[1].strip()
+    if not req_id_str.isdigit():
+        return
+    req = await get_purchase_request_by_id(db, int(req_id_str))
+    if not req:
+        return
+
+    msg_id = (cb.get("message") or {}).get("message_id")
+    if req.topic_tg_message_id:
+        await sync_purchase_request_topic_message(
+            req, event_note="Status disinkronkan manual", actor=sender_name
+        )
+        await _persist_tg_tracking(db, req)
+    elif msg_id:
+        req.topic_tg_chat_id = chat_id
+        req.topic_tg_thread_id = thread_id
+        req.topic_tg_message_id = int(msg_id)
+        await db.commit()
+        text, kb = build_topic_request_text_and_keyboard(
+            req, event_note="Status disinkronkan manual", actor=sender_name
+        )
+        await tg.edit_message(chat_id, int(msg_id), text, kb)
+
+
+async def _handle_req_fulfill(
+    cb: dict, db: AsyncSession, chat_id: int, thread_id: int | None, data: str
+) -> None:
+    """Tandai request belanja selesai (FULFILLED) melalui tombol Topic Telegram."""
+    from app.services.purchase_request_service import fulfill_purchase_request
+    from app.utils.auth import is_user_authenticated
+
+    sender_id = (cb.get("from") or {}).get("id")
+    sender_name = ((cb.get("from") or {}).get("first_name") or "Purchasing").strip()
+    in_topic = settings.is_request_belanja_thread(chat_id, thread_id)
+    if not (
+        in_topic
+        or settings.is_admin_telegram(sender_id)
+        or (sender_id is not None and await is_user_authenticated(db, sender_id))
+    ):
+        await tg.send_message(chat_id, "⛔ *Akses ditolak.*", thread_id)
+        return
+
+    req_id_str = data.split(":", 1)[1].strip()
+    if not req_id_str.isdigit():
+        return
+    await fulfill_purchase_request(
+        db, int(req_id_str), actor=f"{sender_name} (Telegram)"
+    )
 
 
 async def _handle_req_view(
@@ -580,4 +729,217 @@ async def _handle_req_view(
         msg = "\n".join(lines)
 
     await tg.send_message(chat_id, msg, thread_id)
+
+
+def _parse_prod_cb_parts(data: str, expected_min: int = 3) -> list[str] | None:
+    parts = data.split(":", expected_min - 1)
+    if len(parts) < expected_min:
+        return None
+    if not parts[1].isdigit():
+        return None
+    return parts
+
+
+async def _handle_prod_confirm(
+    cb: dict, db: AsyncSession, chat_id: int, thread_id: int | None, data: str
+) -> None:
+    """Simpan draft produksi secara idempoten dari tombol konfirmasi Telegram."""
+    from app.agent.memory import get_user_context, update_user_context
+
+    parts = _parse_prod_cb_parts(data, 3)
+    msg_id = (cb.get("message") or {}).get("message_id")
+    if not parts:
+        return
+
+    owner_uid = int(parts[1])
+    draft_id = parts[2].strip()
+    ctx = await get_user_context(db, owner_uid)
+    pending = ctx.get("pending_action")
+
+    if (
+        not isinstance(pending, dict)
+        or pending.get("type") != "production_draft"
+        or pending.get("draft_id") != draft_id
+    ):
+        if msg_id:
+            await tg.edit_message(
+                chat_id,
+                msg_id,
+                "Draft catatan produksi ini sudah diproses atau kedaluwarsa.",
+                None,
+                parse_mode=None,
+            )
+        return
+
+    val = pending.get("validation") or {}
+    if val.get("needs_size_indices"):
+        await tg.send_message(
+            chat_id,
+            "Masih ada item Custom yang belum dipilih ukurannya.",
+            thread_id,
+            parse_mode=None,
+        )
+        return
+
+    # Hapus pending_action terlebih dahulu agar klik ganda tidak memproses ulang draft yang sama
+    await update_user_context(db, owner_uid, {"pending_action": None})
+
+    actor_tg_id = (cb.get("from") or {}).get("id")
+    res = await tools.tool_commit_production_draft(
+        db,
+        draft=pending,
+        actor=f"telegram:{actor_tg_id or owner_uid}",
+    )
+    await db.commit()
+
+    batch = (res.get("data") or {}).get("batch") or {}
+    deficits = (res.get("data") or {}).get("deficit_items") or []
+    lines = [
+        f"Catatan Produksi Tersimpan (Batch #{batch.get('id')}, {batch.get('production_date')})",
+        res.get("summary") or "",
+    ]
+    if deficits:
+        lines.append("")
+        lines.append("Peringatan Defisit Base Cake:")
+        for d in deficits[:4]:
+            lines.append(f"- {d['base_menu_name']}: sisa {d['projected_balance']:g}")
+
+    keyboard = {
+        "inline_keyboard": [
+            [{"text": "Lihat di Web", "url": f"{settings.public_dashboard_url}/produksi"}]
+        ]
+    }
+    if msg_id:
+        await tg.edit_message(chat_id, msg_id, "\n".join(lines), keyboard, parse_mode=None)
+    else:
+        await tg.send_message(chat_id, "\n".join(lines), thread_id, keyboard, parse_mode=None)
+
+
+async def _handle_prod_cancel(
+    cb: dict, db: AsyncSession, chat_id: int, thread_id: int | None, data: str
+) -> None:
+    """Batalkan draft produksi yang belum disimpan."""
+    from app.agent.memory import get_user_context, update_user_context
+
+    parts = _parse_prod_cb_parts(data, 3)
+    msg_id = (cb.get("message") or {}).get("message_id")
+    if not parts:
+        return
+
+    owner_uid = int(parts[1])
+    draft_id = parts[2].strip()
+    ctx = await get_user_context(db, owner_uid)
+    pending = ctx.get("pending_action")
+
+    if (
+        isinstance(pending, dict)
+        and pending.get("type") == "production_draft"
+        and pending.get("draft_id") == draft_id
+    ):
+        await update_user_context(db, owner_uid, {"pending_action": None})
+
+    if msg_id:
+        await tg.edit_message(
+            chat_id,
+            msg_id,
+            "Draft catatan produksi dibatalkan.",
+            None,
+            parse_mode=None,
+        )
+
+
+async def _handle_prod_set_size(
+    cb: dict, db: AsyncSession, chat_id: int, thread_id: int | None, data: str
+) -> None:
+    """Lengkapi ukuran loyang item Custom langsung dari inline button lalu tampilkan ulang preview."""
+    from app.agent.hermes import build_production_draft_preview
+    from app.agent.memory import get_user_context, update_user_context
+    from app.services.production_ai_service import match_and_validate_production_items
+
+    parts = data.split(":", 4)
+    if len(parts) < 5 or not parts[1].isdigit() or not parts[3].isdigit():
+        return
+
+    owner_uid = int(parts[1])
+    draft_id = parts[2].strip()
+    item_idx = int(parts[3])
+    chosen_size = parts[4].strip()
+    msg_id = (cb.get("message") or {}).get("message_id")
+
+    ctx = await get_user_context(db, owner_uid)
+    pending = ctx.get("pending_action")
+    if (
+        not isinstance(pending, dict)
+        or pending.get("type") != "production_draft"
+        or pending.get("draft_id") != draft_id
+    ):
+        if msg_id:
+            await tg.edit_message(
+                chat_id, msg_id, "Draft catatan produksi sudah kedaluwarsa.", None, parse_mode=None
+            )
+        return
+
+    items = list(pending.get("items") or [])
+    if 0 <= item_idx < len(items):
+        items[item_idx] = {**items[item_idx], "size_label": chosen_size}
+
+    revalidated = await match_and_validate_production_items(db, items)
+    val_data = revalidated.get("data") or {}
+    updated_draft = {
+        **pending,
+        "items": val_data.get("items") or items,
+        "validation": val_data,
+    }
+    await update_user_context(db, owner_uid, {"pending_action": updated_draft})
+
+    preview_text, keyboard = build_production_draft_preview(updated_draft, owner_uid)
+    if msg_id:
+        await tg.edit_message(chat_id, msg_id, preview_text, keyboard, parse_mode=None)
+    else:
+        await tg.send_message(chat_id, preview_text, thread_id, keyboard, parse_mode=None)
+
+
+async def _handle_prod_clone_yesterday(
+    cb: dict, db: AsyncSession, chat_id: int, thread_id: int | None
+) -> None:
+    """Buat draft produksi dari pola hari terakhir untuk dikonfirmasi user."""
+    import secrets
+    from datetime import date
+    from app.agent.hermes import build_production_draft_preview
+    from app.agent.memory import update_user_context
+    from app.services.production_ai_service import match_and_validate_production_items
+    from app.utils.auth import get_or_create_user
+
+    user_tg_id = (cb.get("from") or {}).get("id")
+    sender_name = ((cb.get("from") or {}).get("first_name") or "").strip()
+    user = await get_or_create_user(db, user_tg_id, sender_name)
+
+    res = await tools.tool_get_production_yesterday_pattern(db)
+    entries = (res.get("data") or {}).get("entries") or []
+    if not entries:
+        await tg.send_message(
+            chat_id,
+            "Belum ada pola produksi dari hari sebelumnya untuk disalin.",
+            thread_id,
+            parse_mode=None,
+        )
+        return
+
+    validated = await match_and_validate_production_items(db, entries)
+    val_data = validated.get("data") or {}
+    draft = {
+        "type": "production_draft",
+        "draft_id": secrets.token_hex(4),
+        "production_date": date.today().isoformat(),
+        "source_channel": "telegram_text",
+        "performed_by": sender_name or None,
+        "msg_link": "Telegram Reminder Clone",
+        "raw_input_text": f"Salin pola {(res.get('data') or {}).get('source_date')}",
+        "notes": f"Disalin dari pola {(res.get('data') or {}).get('source_date')}",
+        "items": val_data.get("items") or [],
+        "validation": val_data,
+    }
+    await update_user_context(db, user.id, {"pending_action": draft})
+    preview_text, keyboard = build_production_draft_preview(draft, user.id)
+    await tg.send_message(chat_id, preview_text, thread_id, keyboard, parse_mode=None)
 

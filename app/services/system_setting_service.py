@@ -44,6 +44,10 @@ ENV_MAP: dict[str, str] = {
     "staff_password": "STAFF_PASSWORD",
     "request_belanja_chat_id": "REQUEST_BELANJA_CHAT_ID",
     "request_belanja_thread_id": "REQUEST_BELANJA_THREAD_ID",
+    "produksi_chat_id": "PRODUKSI_CHAT_ID",
+    "produksi_thread_ids": "PRODUKSI_THREAD_IDS",
+    "produksi_reminder_enabled": "PRODUKSI_REMINDER_ENABLED",
+    "produksi_reminder_hour": "PRODUKSI_REMINDER_HOUR",
     "webhook_url": "WEBHOOK_URL",
     "monthly_budget_limit": "MONTHLY_BUDGET_LIMIT",
     "category_budgets_json": "CATEGORY_BUDGETS_JSON",
@@ -56,9 +60,14 @@ INT_FIELDS = {
     "report_thread_id",
     "dashboard_pin_thread_id",
     "request_belanja_thread_id",
+    "produksi_reminder_hour",
     "monthly_budget_limit",
     "asset_capitalization_threshold",
     "asset_default_useful_life_months",
+}
+
+BOOL_FIELDS = {
+    "produksi_reminder_enabled",
 }
 
 
@@ -140,7 +149,9 @@ def apply_settings_to_runtime(settings_map: dict[str, Any]) -> None:
 
         # Update objek settings pydantic di memori
         if hasattr(settings, key):
-            if key in INT_FIELDS:
+            if key in BOOL_FIELDS:
+                setattr(settings, key, str_val.lower() in ("1", "true", "yes", "on"))
+            elif key in INT_FIELDS:
                 if str_val.isdigit():
                     setattr(settings, key, int(str_val))
                 elif not str_val:
@@ -151,6 +162,8 @@ def apply_settings_to_runtime(settings_map: dict[str, Any]) -> None:
                         setattr(settings, key, 7)
                     elif key == "report_thread_id":
                         setattr(settings, key, 7)
+                    elif key == "produksi_reminder_hour":
+                        setattr(settings, key, 19)
                     elif key == "monthly_budget_limit":
                         setattr(settings, key, 0)
                     elif key == "asset_capitalization_threshold":

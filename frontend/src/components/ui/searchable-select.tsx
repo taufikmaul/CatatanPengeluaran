@@ -266,6 +266,14 @@ export const AdaptiveSelect: React.FC<AdaptiveSelectProps> = ({
                 role="button"
                 tabIndex={-1}
                 aria-label="Reset pilihan"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
                 onClick={(e) => {
                   e.stopPropagation();
                   onValueChange(clearValue);

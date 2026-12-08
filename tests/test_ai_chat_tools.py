@@ -175,7 +175,7 @@ async def _seed_financial_data(db):
 async def test_all_9_read_only_tools_and_observation_contract(db):
     await _seed_financial_data(db)
 
-    assert len(AI_CHAT_TOOL_SCHEMAS) == 9
+    assert len(AI_CHAT_TOOL_SCHEMAS) == 10
 
     # 1. Monthly expense summary
     obs_monthly = await execute_ai_chat_tool(
@@ -259,6 +259,15 @@ async def test_all_9_read_only_tools_and_observation_contract(db):
     assert obs_assets["data"]["assets_summary"]["total_assets"] == 1
     assert obs_assets["data"]["purchase_request_stats"]["pending"] == 1
     assert len(obs_assets["data"]["purchase_requests"]) == 1
+
+    # 10. Production summary (read-only)
+    obs_prod = await execute_ai_chat_tool(
+        db, "get_production_summary", {"year": 2026, "month": 11}
+    )
+    assert obs_prod["status"] in ("success", "warning")
+    assert obs_prod["tool"] == "get_production_summary"
+    assert "production_summary" in obs_prod["data"]
+    assert "next_actions" in obs_prod
 
     # Snapshot helper
     snap = await build_fallback_snapshot(db)

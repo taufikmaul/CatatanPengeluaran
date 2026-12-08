@@ -14,6 +14,7 @@ import { type DataGridFeatures } from "@/components/reui/data-grid/data-grid";
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header";
 import { ColumnDef } from "@tanstack/react-table";
 import { toast } from "sonner";
+import { BrandMark } from "@/components/common/BrandLogo";
 import {
   AlertCircle,
   BookOpen,
@@ -401,24 +402,27 @@ export const SharedMenuReadOnlyPage: React.FC<SharedMenuReadOnlyPageProps> = ({ 
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen bg-[var(--ledger-canvas)] text-[var(--ledger-ink)]">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-4">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-base sm:text-lg font-bold">
-                Katalog Menu &amp; Food Cost (Mode Anonim Read-Only)
-              </h1>
-              <Badge className="bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-[11px] gap-1">
-                <Lock className="w-3 h-3" />
-                Terkunci Anonim
-              </Badge>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-[var(--ledger-surface)] border border-[color:var(--ledger-hairline)] rounded-2xl p-4 sm:p-5">
+          <div className="flex items-start gap-3">
+            <BrandMark size={36} className="mt-0.5" />
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-base sm:text-lg font-bold text-[var(--ledger-ink)]">
+                  Catatan Kerja · Katalog Menu &amp; Food Cost
+                </h1>
+                <Badge className="bg-[var(--ledger-anchor)] text-[var(--ledger-anchor-ink)] text-[11px] gap-1">
+                  <Lock className="w-3 h-3" />
+                  Terkunci Anonim
+                </Badge>
+              </div>
+              <p className="text-xs text-[var(--ledger-muted)]">
+                Tampilan presentasi ter-anonim tanpa akses ubah data. Nama menu, SKU, dan nama bahan resep disamarkan.
+                {expiresLabel ? ` Berlaku s/d ${expiresLabel}.` : ""}
+              </p>
             </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400">
-              Tampilan presentasi ter-anonim tanpa akses ubah data. Nama menu, SKU, dan nama bahan resep disamarkan.
-              {expiresLabel ? ` Berlaku s/d ${expiresLabel}.` : ""}
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

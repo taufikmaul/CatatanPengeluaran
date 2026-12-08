@@ -28,6 +28,12 @@ from app.models.prepaid_expense import PrepaidExpense, PrepaidAmortization
 from app.models.inventory_opname import InventoryOpname
 from app.models.journal_adjustment import JournalAdjustment, JournalAdjustmentLine
 from app.models.accounting_period_lock import AccountingPeriodLock
+from app.models.production import (
+    ProductionBatch,
+    ProductionEntry,
+    BaseCakeStockLedger,
+    CustomCakeBaseMapping,
+)
 
 __all__ = [
     "User",
@@ -71,5 +77,9 @@ __all__ = [
     "AiChatSession",
     "AiChatMessage",
     "AiErrorLog",
+    "ProductionBatch",
+    "ProductionEntry",
+    "BaseCakeStockLedger",
+    "CustomCakeBaseMapping",
 ]
 

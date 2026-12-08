@@ -2,15 +2,13 @@ import React, { useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { BrandMark } from "@/components/common/BrandLogo";
 import { api } from "@/lib/api";
-import { getHubUrl } from "@/lib/hub";
 import { toast } from "sonner";
 import {
   Send,
-  KeyRound,
   ShieldAlert,
   PenTool,
-  ShieldCheck,
   Eye,
   EyeOff,
   ShoppingBag,
@@ -36,43 +34,37 @@ const ROLES_INFO: Record<
     shortLabel: string;
     icon: React.ReactNode;
     desc: string;
-    badgeColor: string;
   }
 > = {
   staff: {
-    label: "Staf Dapur / Toko",
-    shortLabel: "Staf Dapur",
-    icon: <ShoppingBag className="w-4 h-4 text-amber-500" />,
-    desc: "Akses pengajuan belanja bahan, katalog master item, menu resep HPP, & inventaris aset.",
-    badgeColor: "bg-amber-50 text-amber-700 border-amber-200",
+    label: "Staf Produksi / Lapangan",
+    shortLabel: "Staf",
+    icon: <ShoppingBag className="w-4 h-4 text-[var(--signal-dp)]" />,
+    desc: "Akses pengajuan belanja bahan, katalog item, menu resep HPP, dan inventaris aset.",
   },
   purchasing: {
     label: "Bagian Purchasing",
     shortLabel: "Purchasing",
-    icon: <ShoppingBasket className="w-4 h-4 text-emerald-600" />,
-    desc: "Akses pemesanan ke supplier, salin format WhatsApp, & tandai pesanan.",
-    badgeColor: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    icon: <ShoppingBasket className="w-4 h-4 text-[var(--brand-accent-ink)]" />,
+    desc: "Akses pemesanan ke supplier, salin format WhatsApp, dan penandaan pesanan.",
   },
   warehouse: {
     label: "Bagian Gudang",
     shortLabel: "Gudang",
-    icon: <PackageCheck className="w-4 h-4 text-blue-600" />,
-    desc: "Akses pemeriksaan fisik barang tiba, cek kesesuaian qty, & input Exp Date.",
-    badgeColor: "bg-blue-50 text-blue-700 border-blue-200",
+    icon: <PackageCheck className="w-4 h-4 text-[var(--signal-transfer)]" />,
+    desc: "Akses pemeriksaan fisik barang tiba, cek kesesuaian jumlah, dan catatan kedaluwarsa.",
   },
   admin_input: {
     label: "Admin Input",
     shortLabel: "Admin Input",
-    icon: <PenTool className="w-4 h-4 text-slate-600" />,
-    desc: "Akses pencatatan transaksi & struk pengeluaran operasional toko.",
-    badgeColor: "bg-slate-50 text-slate-700 border-slate-200",
+    icon: <PenTool className="w-4 h-4 text-[var(--ledger-muted)]" />,
+    desc: "Akses pencatatan transaksi dan nota pengeluaran operasional harian.",
   },
   owner: {
-    label: "Owner / Super Admin",
+    label: "Owner / Admin Utama",
     shortLabel: "Owner",
-    icon: <Crown className="w-4 h-4 text-rose-500" />,
-    desc: "Akses penuh ke semua laporan keuangan, approval belanja, & konfigurasi.",
-    badgeColor: "bg-rose-50 text-rose-700 border-rose-200",
+    icon: <Crown className="w-4 h-4 text-[var(--brand-accent-ink)]" />,
+    desc: "Akses penuh ke seluruh laporan keuangan, persetujuan belanja, dan pengaturan sistem.",
   },
 };
 
@@ -304,25 +296,24 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onSuccess }) => 
 
   return (
     <Dialog open={isOpen} onOpenChange={() => {}}>
-      <DialogContent className="max-w-md w-full rounded-2xl p-6 sm:p-7 border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shadow-xl font-sans">
+      <DialogContent className="max-w-md w-full rounded-2xl p-6 sm:p-7 border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)] shadow-xl font-sans">
         <DialogHeader className="text-center">
-          <div
-            className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-2xl flex items-center justify-center mx-auto mb-2.5 select-none shadow-sm"
-            role="img"
-            aria-label="History Cake"
-          >
-            🎂
+          <div className="mx-auto mb-2.5 flex flex-col items-center gap-2">
+            <BrandMark size={52} />
+            <span className="text-[11px] font-bold tracking-wide text-[var(--brand-accent-ink)]">
+              Catatan Kerja
+            </span>
           </div>
-          <DialogTitle className="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-            Login Bagian / Divisi
+          <DialogTitle className="text-xl font-extrabold tracking-tight text-[var(--ledger-ink)]">
+            Masuk Ruang Kerja
           </DialogTitle>
-          <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-            Pilih bagian Anda untuk mengakses menu kerja yang sesuai
+          <p className="text-xs text-[var(--ledger-muted)] mt-0.5">
+            Pilih divisi Anda untuk membuka akses catatan dan operasional yang sesuai
           </p>
         </DialogHeader>
 
         {/* Role Selector Tabs (5 Divisi) */}
-        <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 bg-slate-100 dark:bg-zinc-900 p-1.5 rounded-xl text-xs font-semibold mt-2">
+        <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 bg-[var(--ledger-recessed)] border border-[color:var(--ledger-hairline)] p-1.5 rounded-xl text-xs font-semibold mt-2">
           {(Object.keys(ROLES_INFO) as LoginMode[]).map((r) => {
             const info = ROLES_INFO[r];
             const isActive = loginMode === r;
@@ -335,10 +326,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onSuccess }) => 
                   setRolePassword("");
                   setAuthError(null);
                 }}
-                className={`py-2 px-2 rounded-lg transition-all flex flex-col items-center justify-center gap-1 ${
+                className={`min-h-[44px] py-2 px-2 rounded-lg transition-colors flex flex-col items-center justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                   isActive
-                    ? "bg-white dark:bg-zinc-800 text-slate-900 dark:text-zinc-100 shadow-sm font-bold border border-slate-200/80 dark:border-zinc-700"
-                    : "text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
+                    ? "bg-[var(--ledger-surface)] text-[var(--brand-soft-ink)] shadow-2xs font-bold border border-[var(--brand-soft-border)]"
+                    : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
                 }`}
               >
                 {info.icon}
@@ -349,10 +340,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onSuccess }) => 
         </div>
 
         {/* Info Banner Peran Terpilih */}
-        <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-900/60 border border-slate-200/60 dark:border-zinc-800/80 flex items-start gap-2.5 text-xs text-slate-600 dark:text-zinc-400">
+        <div className="p-3 rounded-xl bg-[var(--ledger-recessed)] border border-[color:var(--ledger-hairline)] flex items-start gap-2.5 text-xs text-[var(--ledger-muted)]">
           <div className="shrink-0 mt-0.5">{ROLES_INFO[loginMode].icon}</div>
           <div>
-            <span className="font-bold text-slate-900 dark:text-zinc-200">
+            <span className="font-bold text-[var(--ledger-ink)]">
               {ROLES_INFO[loginMode].label}:
             </span>{" "}
             {ROLES_INFO[loginMode].desc}
@@ -364,15 +355,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onSuccess }) => 
           <div
             className={`p-3 rounded-xl border flex items-start gap-2.5 text-xs transition-all ${
               isLockedOut
-                ? "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-200"
-                : "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-200"
+                ? "bg-[var(--signal-unpaid-soft)] border-[var(--signal-unpaid-border)] text-[var(--signal-unpaid)]"
+                : "bg-[var(--signal-dp-soft)] border-[var(--signal-dp-border)] text-[var(--signal-dp)]"
             }`}
           >
-            <ShieldAlert
-              className={`w-4 h-4 shrink-0 mt-0.5 ${
-                isLockedOut ? "text-rose-600 dark:text-rose-400" : "text-amber-600 dark:text-amber-400"
-              }`}
-            />
+            <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
             <div className="leading-relaxed">
               <span className="font-bold">
                 {isLockedOut ? "Proteksi Keamanan Aktif:" : "Peringatan Login:"}
@@ -388,7 +375,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onSuccess }) => 
           {loginMode !== "owner" ? (
             <form onSubmit={handleRoleSubmit} className="space-y-3.5">
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-700 dark:text-zinc-300 block">
+                <label className="text-xs font-semibold text-[var(--ledger-ink)] block">
                   Password {ROLES_INFO[loginMode].label}
                 </label>
                 <div className="relative">
@@ -401,13 +388,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onSuccess }) => 
                     }}
                     placeholder={`Masukkan password ${ROLES_INFO[loginMode].shortLabel}...`}
                     disabled={isLockedOut}
-                    className="h-11 rounded-xl border-slate-300 dark:border-zinc-700 pr-10 text-sm focus:border-slate-400 disabled:opacity-50"
+                    className="h-11 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] pr-10 text-sm disabled:opacity-50"
                     autoFocus
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((p) => !p)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-300 focus:outline-none"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     aria-label={showPassword ? "Sembunyikan password" : "Tampilkan password"}
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -418,7 +405,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onSuccess }) => 
               <Button
                 type="submit"
                 disabled={isRoleLoggingIn || !rolePassword.trim() || isLockedOut}
-                className="w-full h-11 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 dark:text-zinc-900 text-white font-semibold text-sm transition-all disabled:opacity-50"
+                className="w-full h-11 rounded-xl bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white font-semibold text-sm transition-colors disabled:opacity-50 ledger-press"
               >
                 {isRoleLoggingIn
                   ? "Memverifikasi..."
@@ -432,14 +419,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onSuccess }) => 
             <div className="space-y-3.5">
               {!pinSent ? (
                 <div className="space-y-3">
-                  <p className="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed text-center">
-                    Untuk akses Owner, kode PIN keamanan 6-digit akan dikirimkan langsung ke Telegram terdaftar.
+                  <p className="text-xs text-[var(--ledger-muted)] leading-relaxed text-center">
+                    Untuk akses Owner, kode PIN keamanan 6 digit akan dikirimkan langsung ke Telegram terdaftar.
                   </p>
                   <Button
                     type="button"
                     onClick={handleRequestPin}
                     disabled={isRequesting || cooldown > 0 || isLockedOut}
-                    className="w-full h-11 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                    className="w-full h-11 rounded-xl bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white font-semibold text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-50 ledger-press"
                   >
                     <Send className="w-4 h-4" />
                     {isRequesting
@@ -454,7 +441,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onSuccess }) => 
               ) : (
                 <form onSubmit={handleVerifyOwnerPin} className="space-y-3">
                   <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-slate-700 dark:text-zinc-300 block">
+                    <label className="text-xs font-semibold text-[var(--ledger-ink)] block">
                       Kode PIN Telegram (6 Digit)
                     </label>
                     <Input
@@ -467,7 +454,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onSuccess }) => 
                       }}
                       placeholder="Contoh: 123456"
                       disabled={isLockedOut}
-                      className="h-11 rounded-xl border-slate-300 dark:border-zinc-700 text-center text-lg font-mono tracking-widest disabled:opacity-50"
+                      className="h-11 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-center text-lg font-mono tracking-widest disabled:opacity-50"
                       autoFocus
                     />
                   </div>
@@ -475,7 +462,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onSuccess }) => 
                   <Button
                     type="submit"
                     disabled={isVerifying || pin.length < 4 || isLockedOut}
-                    className="w-full h-11 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm transition-all disabled:opacity-50"
+                    className="w-full h-11 rounded-xl bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white font-semibold text-sm transition-colors disabled:opacity-50 ledger-press"
                   >
                     {isVerifying
                       ? "Memverifikasi..."
@@ -489,7 +476,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onSuccess }) => 
                       type="button"
                       onClick={handleRequestPin}
                       disabled={cooldown > 0 || isRequesting}
-                      className="text-xs text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200 underline"
+                      className="text-xs text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)] underline"
                     >
                       {cooldown > 0 ? `Kirim ulang dalam ${cooldown}s` : "Kirim ulang PIN"}
                     </button>
@@ -500,10 +487,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onSuccess }) => 
           )}
         </div>
 
-        {/* Link ke Hub / Catatan Bantuan */}
-        <div className="pt-3 border-t border-slate-100 dark:border-zinc-800 text-center">
-          <p className="text-[11px] text-slate-400 dark:text-zinc-500">
-            Historycake Bakery · Sistem Operasional & Catatan Belanja
+        {/* Footer Catatan Kerja */}
+        <div className="pt-3 border-t border-[color:var(--ledger-hairline)] text-center">
+          <p className="text-[11px] text-[var(--ledger-muted)]">
+            Catatan Kerja · Sistem Operasional &amp; Pembukuan Tim
           </p>
         </div>
       </DialogContent>

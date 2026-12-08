@@ -1,5 +1,9 @@
-import React, { useState, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
 import {
   api,
   autoFillMasterRecipeUnits,
@@ -250,6 +254,51 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
     default_supplier: "",
     satuan_resep: "",
   });
+  const [initialAddSnapshot, setInitialAddSnapshot] = useState<string | null>(null);
+  const [initialEditSnapshot, setInitialEditSnapshot] = useState<string | null>(null);
+
+  const currentAddSnapshot = JSON.stringify({
+    itemName,
+    category,
+    aliases,
+    defaultSupplier,
+    satuanResep,
+    addPackagings,
+  });
+  const currentEditSnapshot = JSON.stringify({ editForm, editPackagings });
+
+  useEffect(() => {
+    if (!isAddDialogOpen) {
+      setInitialAddSnapshot(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setInitialAddSnapshot((prev) => prev ?? currentAddSnapshot);
+    }, 40);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAddDialogOpen]);
+
+  useEffect(() => {
+    if (!isEditDialogOpen) {
+      setInitialEditSnapshot(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setInitialEditSnapshot((prev) => prev ?? currentEditSnapshot);
+    }, 40);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEditDialogOpen, editingItem]);
+
+  const addMasterCloseGuard = useDirtyCloseConfirm(
+    Boolean(isAddDialogOpen && initialAddSnapshot !== null && currentAddSnapshot !== initialAddSnapshot),
+    () => setIsAddDialogOpen(false)
+  );
+  const editMasterCloseGuard = useDirtyCloseConfirm(
+    Boolean(isEditDialogOpen && initialEditSnapshot !== null && currentEditSnapshot !== initialEditSnapshot),
+    () => setIsEditDialogOpen(false)
+  );
 
   const openAddDialog = () => {
     setItemName("");
@@ -1429,7 +1478,12 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
       )}
 
       {/* Dialog Tambah Master Item (Zero Nested Card, Hairline Sections) */}
-      <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
+      <Dialog
+        open={isAddDialogOpen}
+        onOpenChange={(open) => {
+          if (!open) addMasterCloseGuard.requestClose();
+        }}
+      >
         <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto rounded-xl p-6">
           <DialogHeader className="pb-3 border-b border-border/80">
             <DialogTitle className="text-base font-bold tracking-tight text-foreground">
@@ -1441,9 +1495,13 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
           </DialogHeader>
 
           <form
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
-              if (!itemName.trim()) return;
+              if (!itemName.trim()) {
+                toast.error("Nama Item Baku wajib diisi.");
+                return;
+              }
               const derived = buildItemUnitPayload(addPackagings, satuanResep);
               if (satuanResep.trim() && !(derived.konversi_resep && derived.konversi_resep > 0)) {
                 toast.error("Isi ukuran kemasan agar konversi ke satuan resep terhitung.");
@@ -1539,8 +1597,8 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setIsAddDialogOpen(false)}
-                className="h-9 px-4 text-xs"
+                onClick={addMasterCloseGuard.requestClose}
+                className="min-h-[44px] sm:min-h-[36px] px-4 text-xs"
               >
                 Batal
               </Button>
@@ -1558,7 +1616,12 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
       </Dialog>
 
       {/* Dialog Edit Master Item (Zero Nested Card, Hairline Sections) */}
-      <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
+      <Dialog
+        open={isEditDialogOpen}
+        onOpenChange={(open) => {
+          if (!open) editMasterCloseGuard.requestClose();
+        }}
+      >
         <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto rounded-xl p-6">
           <DialogHeader className="pb-3 border-b border-border/80">
             <DialogTitle className="text-base font-bold tracking-tight text-foreground">
@@ -1570,9 +1633,13 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
           </DialogHeader>
 
           <form
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
-              if (!editingItem || !editForm.item_name.trim()) return;
+              if (!editingItem || !editForm.item_name.trim()) {
+                toast.error("Nama Item Baku wajib diisi.");
+                return;
+              }
               const derived = buildItemUnitPayload(editPackagings, editForm.satuan_resep);
               if (editForm.satuan_resep.trim() && !(derived.konversi_resep && derived.konversi_resep > 0)) {
                 toast.error("Isi ukuran kemasan agar konversi ke satuan resep terhitung.");
@@ -1689,8 +1756,8 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setIsEditDialogOpen(false)}
-                className="h-9 px-4 text-xs"
+                onClick={editMasterCloseGuard.requestClose}
+                className="min-h-[44px] sm:min-h-[36px] px-4 text-xs"
               >
                 Batal
               </Button>
@@ -2523,6 +2590,19 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
         }}
       />
 
+      <DirtyCloseConfirmDialog
+        open={addMasterCloseGuard.confirmOpen}
+        onOpenChange={addMasterCloseGuard.setConfirmOpen}
+        onConfirmDiscard={addMasterCloseGuard.confirmDiscard}
+        onCancel={addMasterCloseGuard.cancelDiscard}
+      />
+
+      <DirtyCloseConfirmDialog
+        open={editMasterCloseGuard.confirmOpen}
+        onOpenChange={editMasterCloseGuard.setConfirmOpen}
+        onConfirmDiscard={editMasterCloseGuard.confirmDiscard}
+        onCancel={editMasterCloseGuard.cancelDiscard}
+      />
     </div>
   );
 };

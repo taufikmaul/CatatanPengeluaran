@@ -211,9 +211,9 @@ export function OwnerMobileView({
       const el = document.getElementById(`mobile-expense-row-${highlightedExpenseId}`);
       if (el) {
         el.scrollIntoView({ behavior: "smooth", block: "center" });
-        el.classList.add("ring-2", "ring-blue-500", "bg-blue-50/80", "dark:bg-blue-950/60");
+        el.classList.add("ring-2", "ring-[var(--brand-accent)]", "bg-[var(--brand-soft)]");
         const clearTimer = setTimeout(() => {
-          el.classList.remove("ring-2", "ring-blue-500", "bg-blue-50/80", "dark:bg-blue-950/60");
+          el.classList.remove("ring-2", "ring-[var(--brand-accent)]", "bg-[var(--brand-soft)]");
         }, 4000);
         return () => clearTimeout(clearTimer);
       }
@@ -304,19 +304,19 @@ export function OwnerMobileView({
       {/* 1. Mobile Segmented Tab Switcher */}
       <nav
         aria-label="Navigasi Tampilan Mobile Owner"
-        className="sticky top-16 z-10 -mx-4 px-4 py-2 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200/60 dark:border-slate-800/80"
+        className="sticky top-16 z-10 -mx-4 px-4 py-2 bg-[var(--ledger-canvas)]/95 backdrop-blur-md border-b border-[color:var(--ledger-hairline)]"
       >
-        <div className="grid grid-cols-3 gap-1 p-1 bg-slate-200/60 dark:bg-slate-900 rounded-xl">
+        <div className="grid grid-cols-3 gap-1 p-1 bg-[var(--ledger-recessed)] border border-[color:var(--ledger-hairline)] rounded-xl">
           <button
             type="button"
             onClick={() => {
               onNavigateTab?.("overview");
               setMobileTab("ringkasan");
             }}
-            className={`min-h-[44px] px-2 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+            className={`min-h-[44px] px-2 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
               mobileTab === "ringkasan"
-                ? "bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-400 shadow-sm"
-                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                ? "bg-[var(--ledger-surface)] text-[var(--brand-accent-ink)] shadow-2xs"
+                : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
             }`}
           >
             <LayoutDashboard className="w-4 h-4 shrink-0" />
@@ -329,16 +329,16 @@ export function OwnerMobileView({
               onNavigateTab?.("transactions");
               setMobileTab("transaksi");
             }}
-            className={`min-h-[44px] px-2 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all relative ${
+            className={`min-h-[44px] px-2 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors relative ${
               mobileTab === "transaksi"
-                ? "bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-400 shadow-sm"
-                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                ? "bg-[var(--ledger-surface)] text-[var(--brand-accent-ink)] shadow-2xs"
+                : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
             }`}
           >
             <Receipt className="w-4 h-4 shrink-0" />
             <span>Transaksi</span>
             {unpaidCount > 0 && (
-              <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" title="Ada tagihan belum lunas" />
+              <span className="w-2 h-2 rounded-full bg-[var(--signal-unpaid)] shrink-0" title="Ada tagihan belum lunas" />
             )}
           </button>
 
@@ -348,10 +348,10 @@ export function OwnerMobileView({
               onNavigateTab?.("overview");
               setMobileTab("analisis");
             }}
-            className={`min-h-[44px] px-2 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+            className={`min-h-[44px] px-2 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
               mobileTab === "analisis"
-                ? "bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-400 shadow-sm"
-                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                ? "bg-[var(--ledger-surface)] text-[var(--brand-accent-ink)] shadow-2xs"
+                : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
             }`}
           >
             <LineChart className="w-4 h-4 shrink-0" />
@@ -365,20 +365,20 @@ export function OwnerMobileView({
         <div className="space-y-4">
           {/* Action Alert: Hutang Supplier Belum Lunas */}
           {unpaidCount > 0 && (
-            <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200/90 dark:border-rose-900/60 shadow-xs space-y-3">
+            <div className="p-4 rounded-2xl bg-[var(--signal-unpaid-soft)] border border-[var(--signal-unpaid-border)] space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-start gap-2.5">
-                  <div className="p-2 rounded-xl bg-rose-100 dark:bg-rose-900/50 text-rose-600 dark:text-rose-300 shrink-0 mt-0.5">
+                  <div className="p-2 rounded-xl bg-[var(--ledger-surface)] border border-[var(--signal-unpaid-border)] text-[var(--signal-unpaid)] shrink-0 mt-0.5">
                     <AlertCircle className="w-4 h-4" />
                   </div>
                   <div>
-                    <h2 className="text-xs font-bold text-rose-900 dark:text-rose-200">
+                    <h2 className="text-xs font-bold text-[var(--ledger-ink)]">
                       {unpaidCount} Tagihan Belum Lunas
                     </h2>
-                    <p className="text-base font-extrabold text-rose-700 dark:text-rose-300 tabular-nums">
+                    <p className="text-base font-extrabold text-[var(--signal-unpaid)] tabular-nums">
                       {formatRupiah(totalUnpaidNominal)}
                     </p>
-                    <p className="text-[11px] text-rose-600/90 dark:text-rose-400 mt-0.5">
+                    <p className="text-[11px] text-[var(--ledger-muted)] mt-0.5">
                       Perlu pelunasan ke supplier operasional.
                     </p>
                   </div>
@@ -387,33 +387,32 @@ export function OwnerMobileView({
                   size="sm"
                   variant="outline"
                   onClick={handleJumpToUnpaid}
-                  className="min-h-[44px] px-3 rounded-xl border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200 bg-white dark:bg-rose-900/40 hover:bg-rose-100 text-xs font-bold shrink-0"
+                  className="min-h-[44px] px-3 rounded-xl border-[var(--signal-unpaid-border)] text-[var(--signal-unpaid)] bg-[var(--ledger-surface)] hover:bg-[var(--ledger-recessed)] text-xs font-bold shrink-0"
                 >
                   Lihat Semua
                 </Button>
               </div>
 
-              {/* Tampilkan 2 Tagihan Teratas dengan Tombol Lunas Instan */}
               {reportData?.list_hutang && reportData.list_hutang.length > 0 && (
-                <div className="space-y-2 pt-1 border-t border-rose-200/60 dark:border-rose-900/40">
+                <div className="space-y-2 pt-2 border-t border-[var(--signal-unpaid-border)]">
                   {reportData.list_hutang.slice(0, 2).map((item) => (
                     <div
                       key={item.id ?? item.barang}
-                      className="p-2.5 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-rose-100 dark:border-rose-950 flex items-center justify-between gap-2"
+                      className="p-2.5 rounded-xl bg-[var(--ledger-surface)] border border-[color:var(--ledger-hairline)] flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0 flex-1">
-                        <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                        <p className="text-xs font-bold text-[var(--ledger-ink)] truncate">
                           {item.barang}
                         </p>
-                        <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                          {item.supplier || "Supplier"} • {formatRupiah(item.nominal)}
+                        <p className="text-[10px] text-[var(--ledger-muted)] truncate tabular-nums">
+                          {item.supplier || "Supplier"} · {formatRupiah(item.nominal)}
                         </p>
                       </div>
                       {item.id && onMarkPaidById && (
                         <Button
                           size="sm"
                           onClick={() => onMarkPaidById(item.id!)}
-                          className="min-h-[44px] px-3 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-semibold shrink-0 gap-1"
+                          className="min-h-[44px] px-3 bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white rounded-xl text-xs font-semibold shrink-0 gap-1"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           <span>Lunas</span>
@@ -428,16 +427,16 @@ export function OwnerMobileView({
 
           {/* Action Alert: Talangan / Reimburse Karyawan Pending */}
           {reimburseCount > 0 && (
-            <div className="p-4 rounded-2xl bg-purple-50 dark:bg-purple-950/30 border border-purple-200/90 dark:border-purple-900/60 shadow-xs flex items-center justify-between gap-3">
+            <div className="p-4 rounded-2xl bg-[var(--signal-talangan-soft)] border border-[var(--signal-talangan-border)] flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-xl bg-purple-100 dark:bg-purple-900/50 shrink-0">
-                  <Briefcase className="w-5 h-5 text-purple-700 dark:text-purple-300" />
+                <div className="p-2.5 rounded-xl bg-[var(--ledger-surface)] border border-[var(--signal-talangan-border)] shrink-0">
+                  <Briefcase className="w-5 h-5 text-[var(--signal-talangan)]" />
                 </div>
                 <div>
-                  <h2 className="text-xs font-bold text-purple-900 dark:text-purple-200">
-                    {reimburseCount} Pengajuan Talangan Karyawan
+                  <h2 className="text-xs font-bold text-[var(--ledger-ink)]">
+                    {reimburseCount} Pengajuan Talangan
                   </h2>
-                  <p className="text-sm font-extrabold text-purple-800 dark:text-purple-300 tabular-nums">
+                  <p className="text-sm font-extrabold text-[var(--signal-talangan)] tabular-nums">
                     {formatRupiah(reimburseTotal)}
                   </p>
                 </div>
@@ -446,7 +445,7 @@ export function OwnerMobileView({
                 size="sm"
                 variant="outline"
                 onClick={handleJumpToReimburse}
-                className="min-h-[44px] px-3.5 rounded-xl border-purple-300 dark:border-purple-800 text-purple-800 dark:text-purple-200 bg-white dark:bg-purple-900/40 hover:bg-purple-100 text-xs font-bold shrink-0"
+                className="min-h-[44px] px-3.5 rounded-xl border-[var(--signal-talangan-border)] text-[var(--signal-talangan)] bg-[var(--ledger-surface)] hover:bg-[var(--ledger-recessed)] text-xs font-bold shrink-0"
               >
                 Tinjau
               </Button>
@@ -454,83 +453,73 @@ export function OwnerMobileView({
           )}
 
           {/* 2 Kartu Angka Utama: Pengeluaran & Lunas */}
-          <div className="grid grid-cols-2 gap-3">
-            {/* Total Pengeluaran */}
-            <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-1">
+          <div className="rounded-2xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-2 divide-x divide-[color:var(--ledger-hairline)]">
+            <div className="p-3.5 space-y-1">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Total Belanja</span>
-                <div className="p-1.5 rounded-lg bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400">
-                  <Receipt className="w-3.5 h-3.5" />
-                </div>
+                <span className="text-[11px] font-medium text-[var(--ledger-muted)]">Total Belanja</span>
+                <Receipt className="w-3.5 h-3.5 text-[var(--ledger-muted)]" />
               </div>
-              <div className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+              <div className="text-base sm:text-lg font-bold text-[var(--ledger-ink)] tabular-nums">
                 {formatRupiah(totalPengeluaran)}
               </div>
               <div className="flex items-center justify-between gap-1 flex-wrap pt-0.5">
-                <span className="text-[10px] text-slate-500 font-medium">
+                <span className="text-[10px] text-[var(--ledger-muted)] font-medium">
                   {reportData?.expense_count || 0} transaksi
                 </span>
                 {renderMomBadge(reportData?.mom_total_change_pct)}
               </div>
             </div>
 
-            {/* Total Lunas */}
-            <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-1">
+            <div className="p-3.5 space-y-1">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Kas Terbayar</span>
-                <div className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400">
-                  <Wallet className="w-3.5 h-3.5" />
-                </div>
+                <span className="text-[11px] font-medium text-[var(--ledger-muted)]">Kas Terbayar</span>
+                <Wallet className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
               </div>
-              <div className="text-base sm:text-lg font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+              <div className="text-base sm:text-lg font-bold text-[var(--brand-accent-ink)] tabular-nums">
                 {formatRupiah(reportData?.total_lunas || 0)}
               </div>
               <div className="flex items-center justify-between gap-1 flex-wrap pt-0.5">
-                <span className="text-[10px] text-slate-500 font-medium">Lunas</span>
+                <span className="text-[10px] text-[var(--ledger-muted)] font-medium">Lunas</span>
                 {renderMomBadge(reportData?.mom_lunas_change_pct)}
               </div>
             </div>
           </div>
 
           {/* 2 Kartu Khusus: Tukar Cash & Ongkir Kurir */}
-          <div className="grid grid-cols-2 gap-3">
-            {/* Tukar Cash */}
-            <div
+          <div className="rounded-2xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-2 divide-x divide-[color:var(--ledger-hairline)]">
+            <button
+              type="button"
               onClick={() => onOpenTukarCashOngkir?.("tukar_cash")}
-              className="p-3.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/90 dark:border-indigo-800 shadow-2xs space-y-1 cursor-pointer active:scale-[0.98] transition-transform"
+              className="p-3.5 text-left space-y-1 ledger-hover-recessed transition-colors"
             >
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-indigo-900 dark:text-indigo-300">Tukar Cash</span>
-                <div className="p-1 rounded-lg bg-white dark:bg-indigo-900 text-indigo-700 dark:text-indigo-300">
-                  <ArrowLeftRight className="w-3 h-3" />
-                </div>
+                <span className="text-[11px] font-bold text-[var(--signal-transfer)]">Tukar Cash</span>
+                <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--signal-transfer)]" />
               </div>
-              <div className="text-sm sm:text-base font-bold text-indigo-950 dark:text-indigo-200 tabular-nums">
+              <div className="text-sm sm:text-base font-bold text-[var(--ledger-ink)] tabular-nums">
                 {formatRupiah(reportData?.total_tukar_cash || 0)}
               </div>
-              <div className="text-[10px] text-indigo-700/80 dark:text-indigo-400 font-medium">
+              <div className="text-[10px] text-[var(--ledger-muted)] font-medium">
                 {reportData?.tukar_cash_count || 0} transaksi &rarr;
               </div>
-            </div>
+            </button>
 
-            {/* Ongkir & Kurir */}
-            <div
+            <button
+              type="button"
               onClick={() => onOpenTukarCashOngkir?.("ongkir")}
-              className="p-3.5 rounded-2xl bg-sky-50/70 dark:bg-sky-950/40 border border-sky-200/90 dark:border-sky-800 shadow-2xs space-y-1 cursor-pointer active:scale-[0.98] transition-transform"
+              className="p-3.5 text-left space-y-1 ledger-hover-recessed transition-colors"
             >
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-sky-900 dark:text-sky-300">Ongkir & Kurir</span>
-                <div className="p-1 rounded-lg bg-white dark:bg-sky-900 text-sky-700 dark:text-sky-300">
-                  <Truck className="w-3 h-3" />
-                </div>
+                <span className="text-[11px] font-bold text-[var(--brand-accent-ink)]">Ongkir &amp; Kurir</span>
+                <Truck className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
               </div>
-              <div className="text-sm sm:text-base font-bold text-sky-950 dark:text-sky-200 tabular-nums">
+              <div className="text-sm sm:text-base font-bold text-[var(--ledger-ink)] tabular-nums">
                 {formatRupiah(reportData?.total_ongkir || 0)}
               </div>
-              <div className="text-[10px] text-sky-700/80 dark:text-sky-400 font-medium">
+              <div className="text-[10px] text-[var(--ledger-muted)] font-medium">
                 {reportData?.ongkir_count || 0} trip &rarr;
               </div>
-            </div>
+            </button>
           </div>
 
           {/* Klasifikasi Akuntansi SAK EMKM */}
@@ -585,21 +574,21 @@ export function OwnerMobileView({
             };
 
             return (
-              <div className="p-3.5 rounded-2xl bg-slate-900 text-white shadow-xs space-y-2.5">
+              <div className="p-3.5 rounded-2xl bg-[var(--ledger-anchor)] text-[var(--ledger-anchor-ink)] border border-[color:var(--ledger-hairline)] space-y-2.5">
                 <div className="flex items-center justify-between gap-1 flex-wrap">
-                  <span className="text-xs font-bold flex items-center gap-1.5 text-amber-300">
+                  <span className="text-xs font-bold flex items-center gap-1.5 text-[#F2B45A]">
                     <BookOpen className="w-3.5 h-3.5" />
                     <span>Akuntansi (SAK EMKM)</span>
                   </span>
                   <div className="flex items-center gap-1.5 text-[10px]">
-                    <span className="text-slate-400">Beban Riil:</span>
-                    <span className="font-bold text-amber-300 font-mono">{formatRupiah(curReal)}</span>
+                    <span className="text-[#B6C2BC]">Beban Riil:</span>
+                    <span className="font-bold text-[#F2B45A] font-mono tabular-nums">{formatRupiah(curReal)}</span>
                     {renderMiniInflation(momReal)}
                   </div>
                 </div>
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="p-2 rounded-xl bg-white/5 border border-white/10 space-y-1">
-                    <span className="text-[10px] text-amber-300 block font-semibold">HPP (Pokok)</span>
+                <div className="grid grid-cols-3 divide-x divide-white/10 text-center">
+                  <div className="px-1.5 py-1 space-y-1">
+                    <span className="text-[10px] text-[#F2B45A] block font-semibold">HPP (Pokok)</span>
                     <span className="text-xs font-bold text-white tabular-nums block">
                       {formatRupiah(curHpp)}
                     </span>
@@ -607,8 +596,8 @@ export function OwnerMobileView({
                       {renderMiniInflation(momHpp)}
                     </div>
                   </div>
-                  <div className="p-2 rounded-xl bg-white/5 border border-white/10 space-y-1">
-                    <span className="text-[10px] text-sky-300 block font-semibold">OPEX (Beban)</span>
+                  <div className="px-1.5 py-1 space-y-1">
+                    <span className="text-[10px] text-[#78AEE6] block font-semibold">OPEX (Beban)</span>
                     <span className="text-xs font-bold text-white tabular-nums block">
                       {formatRupiah(curOpex)}
                     </span>
@@ -616,8 +605,8 @@ export function OwnerMobileView({
                       {renderMiniInflation(momOpex)}
                     </div>
                   </div>
-                  <div className="p-2 rounded-xl bg-white/5 border border-white/10 space-y-1">
-                    <span className="text-[10px] text-purple-300 block font-semibold">Aset (Neraca)</span>
+                  <div className="px-1.5 py-1 space-y-1">
+                    <span className="text-[10px] text-[#B69DF8] block font-semibold">Aset (Neraca)</span>
                     <span className="text-xs font-bold text-white tabular-nums block">
                       {formatRupiah(curAsset)}
                     </span>
@@ -628,9 +617,9 @@ export function OwnerMobileView({
                 </div>
                 {reportData.accounting_inflation?.price_inflation_pct !== undefined &&
                   reportData.accounting_inflation?.price_inflation_pct !== null && (
-                    <div className="text-[10px] text-slate-300 bg-white/5 px-2 py-1 rounded-lg flex items-center justify-between">
+                    <div className="text-[10px] text-[#D7E0DC] bg-white/5 px-2.5 py-1.5 rounded-lg flex items-center justify-between">
                       <span>Inflasi harga barang:</span>
-                      <span className="font-semibold text-amber-200">
+                      <span className="font-semibold text-[#F2B45A] tabular-nums">
                         {reportData.accounting_inflation.price_inflation_pct > 0
                           ? `+${reportData.accounting_inflation.price_inflation_pct}%`
                           : `${reportData.accounting_inflation.price_inflation_pct}%`}
@@ -643,11 +632,11 @@ export function OwnerMobileView({
 
           {/* Progress Anggaran Bulanan (Jika Aktif) */}
           {monthlyBudgetLimit > 0 ? (
-            <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-2.5">
+            <div className="p-4 rounded-2xl bg-[var(--ledger-surface)] border border-[color:var(--ledger-hairline)] space-y-2.5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
-                  <Target className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                  <Target className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
+                  <span className="text-xs font-bold text-[var(--ledger-ink)]">
                     Batas Anggaran ({reportData?.month_name || "Bulan Ini"})
                   </span>
                 </div>
@@ -656,18 +645,18 @@ export function OwnerMobileView({
                     <button
                       type="button"
                       onClick={onOpenBudgetSettings}
-                      className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold hover:underline"
+                      className="text-[10px] text-[var(--brand-accent-ink)] font-semibold hover:underline"
                     >
                       Atur
                     </button>
                   )}
                   <span
-                    className={`text-[11px] font-bold px-2 py-0.5 rounded-md ${
+                    className={`text-[11px] font-bold px-2 py-0.5 rounded-md tabular-nums ${
                       budgetUsedPct >= 95
-                        ? "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300"
+                        ? "bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)]"
                         : budgetUsedPct >= 75
-                        ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
-                        : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                        ? "bg-[var(--signal-dp-soft)] text-[var(--signal-dp)]"
+                        : "bg-[var(--signal-cleared-soft)] text-[var(--signal-cleared)]"
                     }`}
                   >
                     {budgetUsedPct}%
@@ -675,44 +664,48 @@ export function OwnerMobileView({
                 </div>
               </div>
 
-              <div className="w-full bg-slate-100 dark:bg-slate-800 h-2.5 rounded-full overflow-hidden">
+              <div className="w-full bg-[var(--ledger-recessed)] h-2.5 rounded-full overflow-hidden">
                 <div
-                  className={`h-full rounded-full transition-all duration-500 ${
-                    budgetUsedPct >= 95 ? "bg-rose-500" : budgetUsedPct >= 75 ? "bg-amber-500" : "bg-emerald-500"
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    budgetUsedPct >= 95
+                      ? "bg-[var(--signal-unpaid)]"
+                      : budgetUsedPct >= 75
+                      ? "bg-[var(--signal-dp)]"
+                      : "bg-[var(--brand-accent)]"
                   }`}
                   style={{ width: `${Math.min(budgetUsedPct, 100)}%` }}
                 />
               </div>
 
-              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="flex items-center justify-between text-[11px] text-[var(--ledger-muted)] tabular-nums">
                 <span>Terpakai {formatRupiah(totalPengeluaran)}</span>
                 <span>Limit {formatRupiah(monthlyBudgetLimit)}</span>
               </div>
-              <div className="text-[11px] text-slate-600 dark:text-slate-300 pt-0.5">
+              <div className="text-[11px] text-[var(--ledger-muted)] pt-0.5 tabular-nums">
                 {sisaBudget >= 0 ? (
                   <span>
-                    Sisa anggaran aman: <strong className="text-emerald-600 dark:text-emerald-400">{formatRupiah(sisaBudget)}</strong>
+                    Sisa anggaran aman: <strong className="text-[var(--signal-cleared)]">{formatRupiah(sisaBudget)}</strong>
                   </span>
                 ) : (
                   <span>
-                    Melebihi budget sebesar: <strong className="text-rose-600 dark:text-rose-400">{formatRupiah(Math.abs(sisaBudget))}</strong>
+                    Melebihi budget sebesar: <strong className="text-[var(--signal-unpaid)]">{formatRupiah(Math.abs(sisaBudget))}</strong>
                   </span>
                 )}
               </div>
             </div>
           ) : (
             onOpenBudgetSettings && (
-              <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-2xs flex items-center justify-between">
+              <div className="p-3.5 rounded-2xl bg-[var(--ledger-surface)] border border-[color:var(--ledger-hairline)] flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Target className="w-4 h-4 text-emerald-600" />
-                  <span className="text-xs text-slate-600 dark:text-slate-300">
+                  <Target className="w-4 h-4 text-[var(--brand-accent-ink)]" />
+                  <span className="text-xs text-[var(--ledger-muted)]">
                     Belum ada anggaran ({reportData?.month_name || "Bulan Ini"})
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={onOpenBudgetSettings}
-                  className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                  className="text-xs font-semibold text-[var(--brand-accent-ink)] hover:underline"
                 >
                   Setup Anggaran
                 </button>
@@ -722,27 +715,27 @@ export function OwnerMobileView({
 
           {/* Ringkasan 4 Kategori Terbesar */}
           {topCategories.length > 0 && (
-            <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-3">
+            <div className="p-4 rounded-2xl bg-[var(--ledger-surface)] border border-[color:var(--ledger-hairline)] space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                <h3 className="text-xs font-bold text-[var(--ledger-ink)]">
                   Pos Pengeluaran Terbesar
                 </h3>
-                <span className="text-[10px] text-slate-500 font-medium">Bulan Ini</span>
+                <span className="text-[10px] text-[var(--ledger-muted)] font-medium">Bulan Ini</span>
               </div>
 
               <div className="space-y-2.5">
                 {topCategories.map((cat) => (
                   <div key={cat.name} className="space-y-1">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-slate-700 dark:text-slate-300">{cat.name}</span>
-                      <span className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                      <span className="font-semibold text-[var(--ledger-ink)]">{cat.name}</span>
+                      <span className="font-bold text-[var(--ledger-ink)] tabular-nums">
                         {formatRupiah(cat.amount)}{" "}
-                        <span className="text-[10px] text-slate-500 font-normal">({cat.pct}%)</span>
+                        <span className="text-[10px] text-[var(--ledger-muted)] font-normal">({cat.pct}%)</span>
                       </span>
                     </div>
-                    <div className="w-full bg-slate-100 dark:bg-slate-800 h-2 rounded-full overflow-hidden">
+                    <div className="w-full bg-[var(--ledger-recessed)] h-2 rounded-full overflow-hidden">
                       <div
-                        className="bg-blue-600 dark:bg-blue-500 h-full rounded-full transition-all"
+                        className="bg-[var(--brand-accent)] h-full rounded-full transition-all"
                         style={{ width: `${cat.pct}%` }}
                       />
                     </div>
@@ -759,7 +752,7 @@ export function OwnerMobileView({
                 onNavigateTab?.("transactions");
                 setMobileTab("transaksi");
               }}
-              className="w-full min-h-[44px] rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-slate-200 dark:text-slate-900 text-white font-bold text-xs justify-between px-4 shadow-xs"
+              className="w-full min-h-[44px] rounded-xl bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white font-bold text-xs justify-between px-4"
             >
               <span>Buka Daftar Transaksi ({reportData?.expense_count || 0} item)</span>
               <ArrowRight className="w-4 h-4" />
@@ -768,26 +761,26 @@ export function OwnerMobileView({
             <Button
               variant="outline"
               onClick={() => setMobileTab("analisis")}
-              className="w-full min-h-[44px] rounded-xl border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold justify-between px-4"
+              className="w-full min-h-[44px] rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)] text-xs font-semibold justify-between px-4"
             >
               <span className="flex items-center gap-1.5">
-                <LineChart className="w-3.5 h-3.5 text-blue-600" />
-                <span>Lihat Analisis & Rekomendasi Finansial</span>
+                <LineChart className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
+                <span>Lihat Analisis &amp; Rekomendasi Finansial</span>
               </span>
-              <ChevronRight className="w-4 h-4 text-slate-500" />
+              <ChevronRight className="w-4 h-4 text-[var(--ledger-muted)]" />
             </Button>
 
             {onOpenDataHygiene && (
               <Button
                 variant="outline"
                 onClick={onOpenDataHygiene}
-                className="w-full min-h-[44px] rounded-xl border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold justify-between px-4"
+                className="w-full min-h-[44px] rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)] text-xs font-semibold justify-between px-4"
               >
                 <span className="flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Rapikan Data Transaksi & Satuan</span>
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
+                  <span>Rapikan Data Transaksi &amp; Satuan</span>
                 </span>
-                <ChevronRight className="w-4 h-4 text-slate-500" />
+                <ChevronRight className="w-4 h-4 text-[var(--ledger-muted)]" />
               </Button>
             )}
           </div>
@@ -851,9 +844,9 @@ export function OwnerMobileView({
                   variant="outline"
                   size="sm"
                   onClick={onOpenDataHygiene}
-                  className="flex-1 min-h-[38px] rounded-xl text-xs gap-1.5 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 font-semibold"
+                  className="flex-1 min-h-[44px] rounded-xl text-xs gap-1.5 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)] font-semibold"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
                   <span>Rapikan Data</span>
                 </Button>
               )}
@@ -863,9 +856,9 @@ export function OwnerMobileView({
                   variant="outline"
                   size="sm"
                   onClick={onOpenAuditDuplicates}
-                  className="flex-1 min-h-[38px] rounded-xl text-xs gap-1.5 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 font-semibold"
+                  className="flex-1 min-h-[44px] rounded-xl text-xs gap-1.5 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)] font-semibold"
                 >
-                  <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+                  <ShieldAlert className="w-3.5 h-3.5 text-[var(--signal-dp)]" />
                   <span>Audit Duplikat</span>
                 </Button>
               )}
@@ -879,8 +872,8 @@ export function OwnerMobileView({
               onClick={() => onStatusChange("")}
               className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors border ${
                 status === "" && isReimbursement === null
-                  ? "bg-blue-600 text-white border-blue-600 shadow-xs"
-                  : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800"
+                  ? "bg-[var(--brand-accent)] text-white border-[var(--brand-accent)]"
+                  : "bg-[var(--ledger-surface)] text-[var(--ledger-muted)] border-[color:var(--ledger-hairline)]"
               }`}
             >
               Semua ({isGroupedMode && totalItemsCount !== undefined ? `${totalCount} inv / ${totalItemsCount} item` : totalCount})
@@ -894,13 +887,13 @@ export function OwnerMobileView({
               }}
               className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors border flex items-center gap-1.5 ${
                 status === "Belum Lunas"
-                  ? "bg-rose-600 text-white border-rose-600 shadow-xs"
-                  : "bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 border-slate-200 dark:border-slate-800"
+                  ? "bg-[#B4232C] text-white border-[#B4232C]"
+                  : "bg-[var(--ledger-surface)] text-[var(--signal-unpaid)] border-[color:var(--ledger-hairline)]"
               }`}
             >
               <span>Belum Lunas</span>
               {unpaidCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-300">
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)]">
                   {unpaidCount}
                 </span>
               )}
@@ -914,8 +907,8 @@ export function OwnerMobileView({
               }}
               className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors border ${
                 status === "Lunas"
-                  ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
-                  : "bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 border-slate-200 dark:border-slate-800"
+                  ? "bg-[var(--brand-accent)] text-white border-[var(--brand-accent)]"
+                  : "bg-[var(--ledger-surface)] text-[var(--signal-cleared)] border-[color:var(--ledger-hairline)]"
               }`}
             >
               Lunas
@@ -926,14 +919,14 @@ export function OwnerMobileView({
               onClick={() => onReimbursementChange(isReimbursement ? null : true)}
               className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors border flex items-center gap-1.5 ${
                 isReimbursement
-                  ? "bg-purple-600 text-white border-purple-600 shadow-xs"
-                  : "bg-white dark:bg-slate-900 text-purple-600 dark:text-purple-400 border-slate-200 dark:border-slate-800"
+                  ? "bg-[#5C3D99] text-white border-[#5C3D99]"
+                  : "bg-[var(--ledger-surface)] text-[var(--signal-talangan)] border-[color:var(--ledger-hairline)]"
               }`}
             >
               <Briefcase className="w-3.5 h-3.5 shrink-0" />
               <span>Talangan</span>
               {reimburseCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300">
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-[var(--signal-talangan-soft)] text-[var(--signal-talangan)]">
                   {reimburseCount}
                 </span>
               )}
@@ -943,7 +936,7 @@ export function OwnerMobileView({
             <button
               type="button"
               onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
-              className="min-h-[44px] px-3 rounded-xl text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 flex items-center gap-1 shrink-0"
+              className="min-h-[44px] px-3 rounded-xl text-xs font-semibold bg-[var(--ledger-surface)] border border-[color:var(--ledger-hairline)] text-[var(--ledger-muted)] flex items-center gap-1 shrink-0"
             >
               <Filter className="w-3.5 h-3.5" />
               <span>Kategori</span>
@@ -1083,10 +1076,10 @@ export function OwnerMobileView({
                         key={g.group_key}
                         id={single ? `mobile-expense-row-${single.id}` : undefined}
                         className={cn(
-                          "p-4 rounded-2xl border shadow-xs space-y-3 transition-all",
+                          "p-4 rounded-2xl border space-y-3 transition-colors",
                           isHighlighted
-                            ? "bg-blue-50/80 dark:bg-blue-950/60 ring-2 ring-blue-500 border-blue-300 dark:border-blue-700"
-                            : "bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
+                            ? "bg-[var(--brand-soft)] ring-2 ring-[var(--brand-accent)] border-[var(--brand-soft-border)]"
+                            : "bg-[var(--ledger-surface)] border-[color:var(--ledger-hairline)]"
                         )}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -1098,7 +1091,7 @@ export function OwnerMobileView({
                                   onClick={() =>
                                     onInspectItemPrice?.(single.item_name, single.master_item_id)
                                   }
-                                  className="font-bold text-sm text-slate-900 dark:text-slate-100 text-left hover:text-blue-600"
+                                  className="font-bold text-sm text-[var(--ledger-ink)] text-left hover:text-[var(--brand-accent-ink)]"
                                 >
                                   <HighlightText text={single.item_name} query={search} />
                                 </button>
@@ -1106,18 +1099,18 @@ export function OwnerMobileView({
                                 <button
                                   type="button"
                                   onClick={() => toggleGroupExpand(g.group_key)}
-                                  className="font-bold text-sm text-slate-900 dark:text-slate-100 text-left"
+                                  className="font-bold text-sm text-[var(--ledger-ink)] text-left"
                                 >
                                   <HighlightText text={summary.title} query={search} />
                                   {summary.extraCount > 0 && (
-                                    <span className="text-blue-700 dark:text-blue-300 ml-1">
+                                    <span className="text-[var(--brand-accent-ink)] ml-1">
                                       +{summary.extraCount} lainnya
                                     </span>
                                   )}
                                 </button>
                               )}
                               {g.items_count > 1 && (
-                                <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 dark:bg-blue-950/60 text-blue-800 dark:text-blue-200 border border-blue-200 dark:border-blue-800">
+                                <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-[var(--brand-soft)] text-[var(--brand-soft-ink)] border border-[var(--brand-soft-border)]">
                                   {g.items_count} item
                                 </span>
                               )}
@@ -1406,10 +1399,10 @@ export function OwnerMobileView({
                     key={e.id}
                     id={`mobile-expense-row-${e.id}`}
                     className={cn(
-                      "p-4 rounded-2xl border shadow-xs space-y-3 transition-all",
+                      "p-4 rounded-2xl border space-y-3 transition-colors",
                       isHighlighted
-                        ? "bg-blue-50/80 dark:bg-blue-950/60 ring-2 ring-blue-500 border-blue-300 dark:border-blue-700"
-                        : "bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
+                        ? "bg-[var(--brand-soft)] ring-2 ring-[var(--brand-accent)] border-[var(--brand-soft-border)]"
+                        : "bg-[var(--ledger-surface)] border-[color:var(--ledger-hairline)]"
                     )}
                   >
                     {/* Header: Nama Barang & Badges */}
@@ -1419,13 +1412,13 @@ export function OwnerMobileView({
                           <button
                             type="button"
                             onClick={() => onInspectItemPrice?.(e.item_name, e.master_item_id)}
-                            className="font-bold text-sm text-slate-900 dark:text-slate-100 text-left hover:text-blue-600 dark:hover:text-blue-400"
+                            className="font-bold text-sm text-[var(--ledger-ink)] text-left hover:text-[var(--brand-accent-ink)]"
                             title="Klik untuk riwayat harga item ini"
                           >
                             <HighlightText text={e.item_name} query={search} />
                           </button>
                           {isHighlighted && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300 border border-blue-300 dark:border-blue-700 animate-pulse">
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-[var(--brand-soft)] text-[var(--brand-soft-ink)] border border-[var(--brand-soft-border)]">
                               Terpilih
                             </span>
                           )}
@@ -1753,7 +1746,7 @@ export function OwnerMobileView({
         type="button"
         onClick={onOpenAddExpense}
         aria-label="Catat Pengeluaran Baru"
-        className="fixed right-5 z-30 min-h-[50px] px-5 rounded-full bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-2 shadow-lg shadow-blue-600/30 active:scale-95 transition-all"
+        className="fixed right-5 z-30 min-h-[50px] px-5 rounded-full bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white font-bold text-xs flex items-center gap-2 shadow-lg active:scale-95 transition-all"
         style={{ bottom: "calc(1.5rem + env(safe-area-inset-bottom))" }}
       >
         <Plus className="w-4 h-4" />

@@ -38,8 +38,10 @@ async def test_get_target_chat_and_thread():
 
 @pytest.mark.asyncio
 async def test_notify_new_purchase_request():
-    mock_send = AsyncMock(return_value={"ok": True})
+    mock_send = AsyncMock(return_value={"ok": True, "result": {"message_id": 11}})
     with patch("app.bot.telegram_client.send_message", mock_send), \
+         patch.object(settings, "admin_telegram_ids", ""), \
+         patch.object(settings, "dashboard_pin_chat_id", ""), \
          patch.object(settings, "request_belanja_chat_id", "-100123456"), \
          patch.object(settings, "request_belanja_thread_id", 42):
 
@@ -70,12 +72,28 @@ async def test_notify_new_purchase_request():
         assert kwargs["chat_id"] == -100123456
         assert kwargs["thread_id"] == 42
         text = kwargs["text"]
-        assert "REQUEST BELANJA BARU" in text
+        assert "BUTUH APPROVAL OWNER" in text
         assert "REQ-20261101-010" in text
         assert "Budi" in text
         assert "URGENT" in text
         assert "Tepung Terigu" in text
         assert "750.000" in text  # 5 * 150.000
+        kb_data = [btn.get("callback_data") for row in kwargs["reply_markup"]["inline_keyboard"] for btn in row]
+        assert f"req_app:{req.id}" in kb_data
+        assert f"req_rej:{req.id}" in kb_data
+
+    # Bila ADMIN_TELEGRAM_IDS terkonfigurasi -> terkirim langsung ke Telegram Owner dulu
+    mock_send_owner = AsyncMock(return_value={"ok": True, "result": {"message_id": 22}})
+    with patch("app.bot.telegram_client.send_message", mock_send_owner), \
+         patch.object(settings, "admin_telegram_ids", "777001, 777002"), \
+         patch.object(settings, "request_belanja_chat_id", "-100123456"), \
+         patch.object(settings, "request_belanja_thread_id", 42):
+
+        refs = await alert_svc.notify_new_purchase_request(req)
+        assert mock_send_owner.call_count == 2
+        sent_chats = {c.kwargs["chat_id"] for c in mock_send_owner.call_args_list}
+        assert sent_chats == {777001, 777002}
+        assert len(refs) == 2
 
 
 @pytest.mark.asyncio
@@ -99,7 +117,7 @@ async def test_notify_purchasing_ordered():
         assert mock_send.called
         kwargs = mock_send.call_args.kwargs
         text = kwargs["text"]
-        assert "PESANAN BELANJA TELAH DIBELI / DIORDER" in text
+        assert "DIPESAN" in text
         assert "Dewi Purchasing" in text
         assert "CV Sumber Pangan" in text
         assert "Mentega Wijsman" in text
@@ -130,7 +148,7 @@ async def test_notify_warehouse_received():
         assert mock_send.called
         kwargs = mock_send.call_args.kwargs
         text = kwargs["text"]
-        assert "BARANG DITERIMA DI GUDANG" in text
+        assert "CEK BARANG GUDANG" in text
         assert "Agus Gudang" in text
         assert "Mentega Wijsman" in text
         assert "SESUAI" in text
@@ -232,8 +250,20 @@ async def test_system_config_role_passwords_and_telegram_topic(client, auth_cook
 
 @pytest.mark.asyncio
 async def test_notify_approval_and_rejection():
-    mock_send = AsyncMock(return_value={"ok": True})
-    with patch("app.bot.telegram_client.send_message", mock_send), \
+    sent: list[dict] = []
+    edited: list[dict] = []
+
+    async def fake_send(chat_id, text, thread_id=None, reply_markup=None, parse_mode="Markdown"):
+        sent.append({"chat_id": chat_id, "thread_id": thread_id, "text": text, "reply_markup": reply_markup})
+        return {"ok": True, "result": {"message_id": 500 + len(sent)}}
+
+    async def fake_edit(chat_id, message_id, text, reply_markup=None, parse_mode="Markdown"):
+        edited.append({"chat_id": chat_id, "message_id": message_id, "text": text, "reply_markup": reply_markup})
+        return {"ok": True}
+
+    with patch("app.bot.telegram_client.send_message", fake_send), \
+         patch("app.bot.telegram_client.edit_message", fake_edit), \
+         patch.object(settings, "admin_telegram_ids", "999001"), \
          patch.object(settings, "request_belanja_chat_id", "-100123456"), \
          patch.object(settings, "request_belanja_thread_id", 42):
 
@@ -243,6 +273,8 @@ async def test_notify_approval_and_rejection():
             title="Belanja Harian",
             requester_name="Sari",
             urgency="URGENT",
+            status="APPROVED",
+            reviewer_name="Owner",
             reject_reason="Stok di gudang masih cukup",
             items=[
                 PurchaseRequestItem(
@@ -255,23 +287,52 @@ async def test_notify_approval_and_rejection():
         )
 
         await alert_svc.notify_purchase_request_approved(req, actor="Owner")
-        approved_text = mock_send.call_args.kwargs["text"]
-        assert mock_send.call_args.kwargs["thread_id"] == 42
-        assert "APPROVAL BELANJA: DISETUJUI" in approved_text
+        assert len(sent) == 1
+        assert sent[0]["chat_id"] == -100123456
+        assert sent[0]["thread_id"] == 42
+        approved_text = sent[0]["text"]
         assert "REQ-20261117-015" in approved_text
         assert "Owner" in approved_text
         assert "Coklat Bubuk" in approved_text
 
-        await alert_svc.notify_purchase_request_rejected(req, actor="Owner")
-        rejected_text = mock_send.call_args.kwargs["text"]
-        assert "APPROVAL BELANJA: DITOLAK" in rejected_text
+        req_rej = PurchaseRequest(
+            id=16,
+            request_number="REQ-20261117-016",
+            title="Belanja Harian Tolak",
+            requester_name="Sari",
+            status="REJECTED",
+            reject_reason="Stok di gudang masih cukup",
+            items=[
+                PurchaseRequestItem(
+                    id=22,
+                    item_name="Coklat Bubuk",
+                    qty=Decimal("3"),
+                    unit="Kg",
+                )
+            ],
+        )
+        await alert_svc.notify_purchase_request_rejected(req_rej, actor="Owner")
+        assert sent[-1]["chat_id"] == 999001
+        rejected_text = sent[-1]["text"]
+        assert "DITOLAK" in rejected_text
         assert "Stok di gudang masih cukup" in rejected_text
 
 
 @pytest.mark.asyncio
 async def test_notify_purchasing_and_fulfill_activities():
-    mock_send = AsyncMock(return_value={"ok": True})
-    with patch("app.bot.telegram_client.send_message", mock_send), \
+    sent: list[dict] = []
+    edited: list[dict] = []
+
+    async def fake_send(chat_id, text, thread_id=None, reply_markup=None, parse_mode="Markdown"):
+        sent.append({"chat_id": chat_id, "thread_id": thread_id, "text": text})
+        return {"ok": True, "result": {"message_id": 700 + len(sent)}}
+
+    async def fake_edit(chat_id, message_id, text, reply_markup=None, parse_mode="Markdown"):
+        edited.append({"chat_id": chat_id, "message_id": message_id, "text": text})
+        return {"ok": True}
+
+    with patch("app.bot.telegram_client.send_message", fake_send), \
+         patch("app.bot.telegram_client.edit_message", fake_edit), \
          patch.object(settings, "request_belanja_chat_id", "-100123456"), \
          patch.object(settings, "request_belanja_thread_id", 42):
 
@@ -280,6 +341,10 @@ async def test_notify_purchasing_and_fulfill_activities():
             request_number="REQ-20261117-018",
             title="Belanja Dapur",
             requester_name="Rina",
+            status="APPROVED",
+            topic_tg_chat_id=-100123456,
+            topic_tg_thread_id=42,
+            topic_tg_message_id=701,
             items=[
                 PurchaseRequestItem(
                     id=31,
@@ -296,27 +361,31 @@ async def test_notify_purchasing_and_fulfill_activities():
         item.request = req
 
         await alert_svc.notify_purchasing_supplier_assigned(item, actor="Dewi Purchasing")
-        assert "SUPPLIER DITETAPKAN" in mock_send.call_args.kwargs["text"]
-        assert "Toko Bahan Kue Jaya" in mock_send.call_args.kwargs["text"]
+        assert "Supplier diset" in edited[-1]["text"]
+        assert "Toko Bahan Kue Jaya" in edited[-1]["text"]
 
         await alert_svc.notify_purchasing_item_updated(item, actor="Dewi Purchasing")
-        assert "KOREKSI ITEM BELANJA" in mock_send.call_args.kwargs["text"]
+        assert "Item dikoreksi" in edited[-1]["text"]
 
         await alert_svc.notify_purchasing_item_added(item, actor="Dewi Purchasing")
-        assert "ITEM SUSULAN / TAMBAHAN" in mock_send.call_args.kwargs["text"]
+        assert "Tambahan barang susulan" in edited[-1]["text"]
 
+        item.order_status = "CANCELLED"
+        item.notes = "[DIBATALKAN: Kosong]"
         await alert_svc.notify_purchasing_item_cancelled(item, reason="Kosong", actor="Dewi Purchasing")
-        assert "ITEM DIBATALKAN" in mock_send.call_args.kwargs["text"]
-        assert "Kosong" in mock_send.call_args.kwargs["text"]
+        assert "Dibatalkan" in edited[-1]["text"]
+        assert "Kosong" in edited[-1]["text"]
 
+        req.status = "FULFILLED"
         await alert_svc.notify_purchase_request_fulfilled(req, actor="Purchasing", source_note="Selesai")
-        assert "REQUEST BELANJA TERPENUHI" in mock_send.call_args.kwargs["text"]
-        assert "REQ-20261117-018" in mock_send.call_args.kwargs["text"]
+        assert "SELESAI" in edited[-1]["text"]
+        assert "REQ-20261117-018" in edited[-1]["text"]
 
 
 @pytest.mark.asyncio
 async def test_full_purchase_request_lifecycle_alerts_via_api(client, auth_cookies, db):
     from app.models.supplier import Supplier
+    from app.bot import callbacks as cb_mod
 
     client.cookies.update(auth_cookies)
     sup = Supplier(name="Toko Supplier Resmi", is_active=True)
@@ -325,16 +394,40 @@ async def test_full_purchase_request_lifecycle_alerts_via_api(client, auth_cooki
     await db.refresh(sup)
 
     sent_messages: list[dict] = []
+    edited_messages: list[dict] = []
 
     async def fake_send_message(chat_id, text, thread_id=None, reply_markup=None, parse_mode="Markdown"):
-        sent_messages.append({"chat_id": chat_id, "thread_id": thread_id, "text": text})
-        return {"ok": True, "result": {"message_id": len(sent_messages)}}
+        msg_id = 1000 + len(sent_messages) + 1
+        sent_messages.append({
+            "message_id": msg_id,
+            "chat_id": chat_id,
+            "thread_id": thread_id,
+            "text": text,
+            "reply_markup": reply_markup,
+        })
+        return {"ok": True, "result": {"message_id": msg_id}}
+
+    async def fake_edit_message(chat_id, message_id, text, reply_markup=None, parse_mode="Markdown"):
+        edited_messages.append({
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "text": text,
+            "reply_markup": reply_markup,
+        })
+        return {"ok": True}
+
+    async def fake_answer(cb_id, text=""):
+        return None
 
     with patch("app.bot.telegram_client.send_message", fake_send_message), \
+         patch("app.bot.telegram_client.edit_message", fake_edit_message), \
+         patch.object(cb_mod.tg, "answer_callback_query", fake_answer), \
+         patch.object(settings, "admin_telegram_ids", "999888"), \
          patch.object(settings, "request_belanja_chat_id", "-100123456"), \
-         patch.object(settings, "request_belanja_thread_id", 4947):
+         patch.object(settings, "request_belanja_thread_id", 4947), \
+         patch.object(settings, "dashboard_url", "https://dash.example.com/app"):
 
-        # 1. Pengajuan belanja
+        # 1. Pengajuan belanja -> masuk ke Telegram Owner untuk approval (BELUM ke Topic)
         create_res = await client.post(
             "/api/v1/requests",
             json={
@@ -350,75 +443,242 @@ async def test_full_purchase_request_lifecycle_alerts_via_api(client, auth_cooki
         req_id = create_res.json()["id"]
         item_id = create_res.json()["items"][0]["id"]
 
-        # 2. Edit pengajuan
+        assert len(sent_messages) == 1
+        assert sent_messages[0]["chat_id"] == 999888
+        assert sent_messages[0]["thread_id"] is None
+        owner_msg_id = sent_messages[0]["message_id"]
+        owner_kb = sent_messages[0]["reply_markup"]["inline_keyboard"]
+        owner_urls = [b.get("url") for row in owner_kb for b in row if b.get("url")]
+        assert any(f"request_id={req_id}" in u for u in owner_urls)
+
+        # 2. Edit pengajuan saat PENDING -> update pesan Owner in-place
         patch_res = await client.patch(
             f"/api/v1/requests/{req_id}",
             json={"notes": "Untuk produksi weekend"},
         )
         assert patch_res.status_code == 200
+        assert edited_messages[-1]["chat_id"] == 999888
+        assert edited_messages[-1]["message_id"] == owner_msg_id
+        assert "Untuk produksi weekend" in edited_messages[-1]["text"]
 
-        # 3. Approval belanja
+        # 3. Approval belanja -> update pesan Owner jadi Disetujui + kirim pesan ke Topic Khusus Request Belanja
         app_res = await client.post(f"/api/v1/requests/{req_id}/approve")
         assert app_res.status_code == 200
+        assert len(sent_messages) == 2
+        topic_msg = sent_messages[1]
+        assert topic_msg["chat_id"] == -100123456
+        assert topic_msg["thread_id"] == 4947
+        topic_msg_id = topic_msg["message_id"]
+        assert "Tepung Terigu" in topic_msg["text"]
+        topic_urls = [b.get("url") for row in topic_msg["reply_markup"]["inline_keyboard"] for b in row if b.get("url")]
+        topic_cbs = [b.get("callback_data") for row in topic_msg["reply_markup"]["inline_keyboard"] for b in row if b.get("callback_data")]
+        assert any(f"/purchasing?request_id={req_id}" in u for u in topic_urls)
+        assert f"req_ord:{req_id}" in topic_cbs
 
-        # 4. Purchasing: assign supplier, koreksi item, tambah susulan, order
+        # 4. Purchasing: assign supplier, koreksi item, tambah susulan (batch), cancel item -> seluruhnya EDIT pesan Topic yang sama
         assign_res = await client.post(
             f"/api/v1/requests/purchasing/items/{item_id}/assign-supplier",
             json={"supplier_id": sup.id, "supplier_name": sup.name},
         )
         assert assign_res.status_code == 200
+        assert edited_messages[-1]["chat_id"] == -100123456
+        assert edited_messages[-1]["message_id"] == topic_msg_id
+        assert "Toko Supplier Resmi" in edited_messages[-1]["text"]
 
         upd_item_res = await client.patch(
             f"/api/v1/requests/purchasing/items/{item_id}",
             json={"qty": 6},
         )
         assert upd_item_res.status_code == 200
+        assert edited_messages[-1]["message_id"] == topic_msg_id
+        assert "6 Kg" in edited_messages[-1]["text"]
 
-        add_item_res = await client.post(
-            "/api/v1/requests/purchasing/items",
+        batch_add_res = await client.post(
+            "/api/v1/requests/purchasing/items/batch",
             json={
-                "item_name": "Gula Halus",
-                "qty": 2,
-                "unit": "Kg",
-                "supplier_id": sup.id,
                 "request_id": req_id,
+                "supplier_id": sup.id,
+                "items": [
+                    {"item_name": "Gula Halus", "qty": 2, "unit": "Kg"},
+                    {"item_name": "Butter Anchor", "qty": 3, "unit": "Pcs"},
+                ],
             },
         )
-        assert add_item_res.status_code == 201
-        added_item_id = add_item_res.json()["id"]
+        assert batch_add_res.status_code == 201
+        assert len(batch_add_res.json()) == 2
+        added_item_id = batch_add_res.json()[0]["id"]
+        second_added_id = batch_add_res.json()[1]["id"]
+        assert edited_messages[-1]["message_id"] == topic_msg_id
+        assert "Gula Halus" in edited_messages[-1]["text"]
+        assert "Butter Anchor" in edited_messages[-1]["text"]
+        assert "[Susulan]" in edited_messages[-1]["text"]
 
         cancel_res = await client.post(
             f"/api/v1/requests/purchasing/items/{added_item_id}/cancel",
             json={"reason": "Stok supplier habis"},
         )
         assert cancel_res.status_code == 200
+        assert edited_messages[-1]["message_id"] == topic_msg_id
+        assert "Dibatalkan" in edited_messages[-1]["text"]
 
+        # 5. Mark ordered -> pesan Topic diupdate muncul keterangan DIPESAN & button Cek Barang ke /gudang
         order_res = await client.post(
             "/api/v1/requests/purchasing/mark-ordered",
             json={"item_ids": [item_id]},
         )
         assert order_res.status_code == 200
+        ordered_edit = edited_messages[-1]
+        assert ordered_edit["message_id"] == topic_msg_id
+        assert "DIPESAN" in ordered_edit["text"]
+        ordered_urls = [b.get("url") for row in ordered_edit["reply_markup"]["inline_keyboard"] for b in row if b.get("url")]
+        assert any(f"/gudang?request_id={req_id}" in u for u in ordered_urls)
 
-        # 5. Gudang & penerimaan + fulfill
+        # 6. Action dari tombol Topic Telegram (`req_ord:`) untuk sisa item (Butter Anchor) -> ikut terupdate DIPESAN
+        await cb_mod.handle_callback_query(
+            {
+                "id": "cb-topic-ord",
+                "from": {"id": 555666, "first_name": "Purchasing"},
+                "message": {"message_id": topic_msg_id, "message_thread_id": 4947, "chat": {"id": -100123456}},
+                "data": f"req_ord:{req_id}",
+            },
+            db,
+        )
+        assert edited_messages[-1]["message_id"] == topic_msg_id
+        assert "SUDAH DIPESAN" in edited_messages[-1]["text"]
+
+        # 7. Gudang cek barang & fulfill -> pesan Topic diupdate dengan hasil cek & final Selesai
         recv_res = await client.post(
             f"/api/v1/requests/warehouse/items/{item_id}/receive",
             json={"qty_received": 6, "received_by": "Agus Gudang", "receiving_notes": "Aman"},
         )
         assert recv_res.status_code == 200
+        assert edited_messages[-1]["message_id"] == topic_msg_id
+        assert "Sesuai (6 Kg)" in edited_messages[-1]["text"]
+        assert "Agus Gudang" in edited_messages[-1]["text"]
+
+        recv_res2 = await client.post(
+            f"/api/v1/requests/warehouse/items/{second_added_id}/receive",
+            json={"qty_received": 2, "received_by": "Agus Gudang", "receiving_notes": "Kurang 1"},
+        )
+        assert recv_res2.status_code == 200
+        assert edited_messages[-1]["message_id"] == topic_msg_id
+        assert "Kurang (2/3 Pcs)" in edited_messages[-1]["text"]
 
         fulfill_res = await client.post(f"/api/v1/requests/{req_id}/fulfill")
         assert fulfill_res.status_code == 200
+        assert edited_messages[-1]["message_id"] == topic_msg_id
+        assert "SELESAI / TERPENUHI" in edited_messages[-1]["text"]
 
-    assert len(sent_messages) == 10
-    assert all(m["thread_id"] == 4947 and m["chat_id"] == -100123456 for m in sent_messages)
-    combined = "\n".join(m["text"] for m in sent_messages)
-    assert "REQUEST BELANJA BARU" in combined
-    assert "PENGAJUAN BELANJA DIPERBARUI" in combined
-    assert "APPROVAL BELANJA: DISETUJUI" in combined
-    assert "PURCHASING: SUPPLIER DITETAPKAN" in combined
-    assert "PURCHASING: KOREKSI ITEM BELANJA" in combined
-    assert "PURCHASING: ITEM SUSULAN / TAMBAHAN" in combined
-    assert "PURCHASING: ITEM DIBATALKAN" in combined
-    assert "PESANAN BELANJA TELAH DIBELI / DIORDER" in combined
-    assert "BARANG DITERIMA DI GUDANG" in combined
-    assert "REQUEST BELANJA TERPENUHI" in combined
+        # Tidak ada spam pesan baru di Topic selama seluruh siklus (hanya 1 owner notif + 1 topic post)
+        assert len(sent_messages) == 2
+
+
+@pytest.mark.asyncio
+async def test_telegram_callbacks_refresh_reject_and_fulfill(client, auth_cookies, db):
+    from app.bot import callbacks as cb_mod
+
+    client.cookies.update(auth_cookies)
+    sent_messages: list[dict] = []
+    edited_messages: list[dict] = []
+    answers: list[str] = []
+
+    async def fake_send_message(chat_id, text, thread_id=None, reply_markup=None, parse_mode="Markdown"):
+        msg_id = 2000 + len(sent_messages) + 1
+        sent_messages.append({"message_id": msg_id, "chat_id": chat_id, "thread_id": thread_id, "text": text, "reply_markup": reply_markup})
+        return {"ok": True, "result": {"message_id": msg_id}}
+
+    async def fake_edit_message(chat_id, message_id, text, reply_markup=None, parse_mode="Markdown"):
+        edited_messages.append({"chat_id": chat_id, "message_id": message_id, "text": text, "reply_markup": reply_markup})
+        return {"ok": True}
+
+    async def fake_answer(cb_id, text=""):
+        answers.append(text)
+        return None
+
+    with patch("app.bot.telegram_client.send_message", fake_send_message), \
+         patch("app.bot.telegram_client.edit_message", fake_edit_message), \
+         patch.object(cb_mod.tg, "answer_callback_query", fake_answer), \
+         patch.object(settings, "admin_telegram_ids", "999888"), \
+         patch.object(settings, "request_belanja_chat_id", "-100123456"), \
+         patch.object(settings, "request_belanja_thread_id", 4947), \
+         patch.object(settings, "dashboard_url", "https://dash.example.com/app"):
+
+        # 1. Request A: Owner approve via callback -> updates owner msg + posts to topic, then refresh & fulfill callbacks
+        res_a = await client.post(
+            "/api/v1/requests",
+            json={
+                "title": "Restock Krim",
+                "requester_name": "Sari",
+                "items": [{"item_name": "Whipping Cream", "qty": 2, "unit": "Liter"}],
+            },
+        )
+        assert res_a.status_code == 201
+        req_a_id = res_a.json()["id"]
+        owner_msg_a_id = sent_messages[0]["message_id"]
+
+        await cb_mod.handle_callback_query(
+            {
+                "id": "cb-app-a",
+                "from": {"id": 999888, "first_name": "OwnerKu"},
+                "message": {"message_id": owner_msg_a_id, "chat": {"id": 999888}},
+                "data": f"req_app:{req_a_id}",
+            },
+            db,
+        )
+        assert len(sent_messages) == 2
+        topic_msg_a_id = sent_messages[1]["message_id"]
+        assert "Disetujui" in edited_messages[-1]["text"] or "Whipping Cream" in edited_messages[-1]["text"]
+
+        # Refresh status callback on Topic message edits the SAME topic message
+        await cb_mod.handle_callback_query(
+            {
+                "id": "cb-ref-a",
+                "from": {"id": 111222, "first_name": "Staf"},
+                "message": {"message_id": topic_msg_a_id, "message_thread_id": 4947, "chat": {"id": -100123456}},
+                "data": f"req_ref:{req_a_id}",
+            },
+            db,
+        )
+        assert edited_messages[-1]["message_id"] == topic_msg_a_id
+
+        # Fulfill callback marks request FULFILLED & updates Topic message
+        await cb_mod.handle_callback_query(
+            {
+                "id": "cb-ful-a",
+                "from": {"id": 111222, "first_name": "Purchasing"},
+                "message": {"message_id": topic_msg_a_id, "message_thread_id": 4947, "chat": {"id": -100123456}},
+                "data": f"req_ful:{req_a_id}",
+            },
+            db,
+        )
+        assert edited_messages[-1]["message_id"] == topic_msg_a_id
+        assert "SELESAI" in edited_messages[-1]["text"]
+
+        # 2. Request B: Owner reject via callback -> updates Owner message and does NOT post to Topic
+        sent_before_b = len(sent_messages)
+        res_b = await client.post(
+            "/api/v1/requests",
+            json={
+                "title": "Beli Mixer Cadangan",
+                "requester_name": "Budi",
+                "items": [{"item_name": "Mixer", "qty": 1, "unit": "Unit"}],
+            },
+        )
+        assert res_b.status_code == 201
+        req_b_id = res_b.json()["id"]
+        owner_msg_b_id = sent_messages[-1]["message_id"]
+        assert len(sent_messages) == sent_before_b + 1
+
+        await cb_mod.handle_callback_query(
+            {
+                "id": "cb-rej-b",
+                "from": {"id": 999888, "first_name": "OwnerKu"},
+                "message": {"message_id": owner_msg_b_id, "chat": {"id": 999888}},
+                "data": f"req_rej:{req_b_id}",
+            },
+            db,
+        )
+        # No new topic message was sent for rejected request
+        assert len(sent_messages) == sent_before_b + 1
+        assert "DITOLAK" in edited_messages[-1]["text"]
+

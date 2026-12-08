@@ -52,6 +52,7 @@ const QUICK_SUGGESTIONS = [
   "Tagihan belum lunas & talangan karyawan",
   "Saldo rekening & arus kas minggu ini",
   "Bahan apa yang harganya naik bulan ini?",
+  "Ringkasan produksi kue, reject & stok base cake bulan ini",
 ];
 
 interface LiveToolState {
@@ -531,7 +532,7 @@ export function AiChatPanel({
             <div className="mx-auto flex max-w-md flex-col items-start gap-3 py-4 text-left">
               <div className="space-y-1.5">
                 <h2 className="text-sm font-semibold text-foreground">
-                  Tanya Data Keuangan Historycake
+                  Tanya Data Keuangan Catatan Kerja
                 </h2>
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   Tanyakan pengeluaran, omzet, arus kas, saldo rekening, laba rugi, serapan

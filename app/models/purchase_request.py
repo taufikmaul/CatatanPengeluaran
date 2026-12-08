@@ -9,7 +9,7 @@ from datetime import datetime, date
 from decimal import Decimal
 from typing import TYPE_CHECKING
 from sqlalchemy import (
-    Date, DateTime, ForeignKey, Integer, Numeric, String, Text, func, text
+    BigInteger, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, func, text
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database.connection import Base
@@ -65,6 +65,12 @@ class PurchaseRequest(Base):
     )
     expense: Mapped["Expense | None"] = relationship("Expense", foreign_keys=[expense_id], lazy="selectin")
     fulfilled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    # Telegram tracking untuk update pesan live secara in-place (Owner DM & Topic Request Belanja)
+    owner_tg_messages: Mapped[str | None] = mapped_column(Text, nullable=True)
+    topic_tg_chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    topic_tg_thread_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    topic_tg_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     # Relasi ke detail list item
     items: Mapped[list["PurchaseRequestItem"]] = relationship(

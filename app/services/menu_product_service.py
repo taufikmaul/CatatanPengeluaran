@@ -1054,6 +1054,8 @@ def serialize_menu_product(
         "product_group": menu.product_group,
         "unit": menu.unit,
         "item_type": item_type,
+        "base_flavor": None if anonymize else getattr(menu, "base_flavor", None),
+        "cake_size": None if anonymize else getattr(menu, "cake_size", None),
         "is_sellable": is_sellable,
         "target_food_cost_pct": float(target_fc) if target_fc is not None else None,
         "shelf_life_days": int(shelf_life) if shelf_life is not None else None,

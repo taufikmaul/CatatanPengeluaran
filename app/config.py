@@ -126,6 +126,12 @@ class Settings(BaseSettings):
     request_belanja_chat_id: str | None = Field(None, validation_alias="REQUEST_BELANJA_CHAT_ID")
     request_belanja_thread_id: int | None = Field(None, validation_alias="REQUEST_BELANJA_THREAD_ID")
 
+    # Topik & Pengingat Harian Catatan Produksi
+    produksi_chat_id: str = Field("", validation_alias="PRODUKSI_CHAT_ID")
+    produksi_thread_ids: str = Field("", validation_alias="PRODUKSI_THREAD_IDS")
+    produksi_reminder_enabled: bool = Field(False, validation_alias="PRODUKSI_REMINDER_ENABLED")
+    produksi_reminder_hour: int = Field(19, validation_alias="PRODUKSI_REMINDER_HOUR")
+
     # Admin Telegram (boleh menandai reimburse "Sudah Diganti").
     # Daftar Telegram user ID dipisah koma. Jika kosong, fallback ke DASHBOARD_PIN_CHAT_ID.
     admin_telegram_ids: str = Field("", validation_alias="ADMIN_TELEGRAM_IDS")
@@ -143,7 +149,7 @@ class Settings(BaseSettings):
                 part = part.strip()
                 if part.isdigit():
                     ids.add(int(part))
-        for extra in (self.tukar_cash_thread_ids, self.ongkir_thread_ids):
+        for extra in (self.tukar_cash_thread_ids, self.ongkir_thread_ids, self.produksi_thread_ids):
             if extra:
                 for part in str(extra).split(","):
                     part = part.strip()
@@ -179,7 +185,7 @@ class Settings(BaseSettings):
         return thread_id in allowed
 
     def get_thread_topic_type(self, thread_id: int | None) -> str | None:
-        """Deteksi tipe konteks topic (tukar_cash / ongkir / None)."""
+        """Deteksi tipe konteks topic (tukar_cash / ongkir / produksi / None)."""
         if thread_id is None:
             return None
         tukar_cash_ids = {int(p.strip()) for p in str(self.tukar_cash_thread_ids).split(",") if p.strip().isdigit()}
@@ -188,7 +194,24 @@ class Settings(BaseSettings):
         ongkir_ids = {int(p.strip()) for p in str(self.ongkir_thread_ids).split(",") if p.strip().isdigit()}
         if thread_id in ongkir_ids:
             return "ongkir"
+        produksi_ids = {int(p.strip()) for p in str(self.produksi_thread_ids).split(",") if p.strip().isdigit()}
+        if thread_id in produksi_ids:
+            return "produksi"
         return None
+
+    def get_produksi_target_chat_and_thread(self) -> tuple[int | None, int | None]:
+        """Ambil target chat_id dan thread_id untuk pengingat harian catatan produksi."""
+        raw_chat = self.produksi_chat_id or self.report_chat_id or self.dashboard_pin_chat_id
+        if not raw_chat:
+            return None, None
+        first_chat = str(raw_chat).split(",")[0].strip()
+        try:
+            chat_id = int(first_chat)
+        except ValueError:
+            return None, None
+        thread_ids = [int(p.strip()) for p in str(self.produksi_thread_ids).split(",") if p.strip().isdigit()]
+        thread_id = thread_ids[0] if thread_ids else self.report_thread_id
+        return chat_id, thread_id
 
     def is_admin_telegram(self, telegram_id: int | str | None) -> bool:
         """Cek apakah Telegram user ID termasuk admin/owner."""

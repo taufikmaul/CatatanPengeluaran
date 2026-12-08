@@ -13,6 +13,7 @@ import {
   Scale,
   MessageSquareText,
   ListChecks,
+  ChefHat,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -47,6 +48,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { BrandMark } from "@/components/common/BrandLogo";
 import { formatRupiah } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 
@@ -70,6 +72,7 @@ export type DashboardTab =
   | "approval"
   | "purchasing"
   | "gudang"
+  | "produksi"
   | "config"
   | "ai-chat";
 
@@ -122,8 +125,8 @@ function SidebarTooltipBody({
 }) {
   const pillClass =
     badgeTone === "amber"
-      ? "bg-amber-700 text-white dark:bg-amber-500 dark:text-slate-950"
-      : "bg-rose-600 text-white dark:bg-rose-500 dark:text-white";
+      ? "bg-[#9A5A0A] text-white dark:bg-[#F2B45A] dark:text-[#181C24]"
+      : "bg-[#B4232C] text-white dark:bg-[#F27B82] dark:text-[#181C24]";
 
   return (
     <div className="flex max-w-[220px] flex-col gap-0.5 py-0.5">
@@ -156,13 +159,13 @@ function SidebarNavItem({ item }: { item: SidebarNavItemConfig }) {
 
   const expandedBadgeClass =
     item.badgeTone === "amber"
-      ? "bg-amber-100 text-amber-900 border border-amber-200/80 dark:bg-amber-950/80 dark:text-amber-200 dark:border-amber-800/70"
-      : "bg-rose-100 text-rose-800 border border-rose-200/80 dark:bg-rose-950/80 dark:text-rose-200 dark:border-rose-800/70";
+      ? "bg-[var(--signal-dp-soft)] text-[var(--signal-dp)] border border-[var(--signal-dp-border)]"
+      : "bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)] border border-[var(--signal-unpaid-border)]";
 
   const collapsedBadgeClass =
     item.badgeTone === "amber"
-      ? "bg-amber-700 text-white dark:bg-amber-500 dark:text-slate-950"
-      : "bg-rose-600 text-white dark:bg-rose-500 dark:text-white";
+      ? "bg-[#9A5A0A] text-white dark:bg-[#F2B45A] dark:text-[#181C24]"
+      : "bg-[#B4232C] text-white dark:bg-[#F27B82] dark:text-[#181C24]";
 
   return (
     <SidebarMenuItem>
@@ -170,7 +173,7 @@ function SidebarNavItem({ item }: { item: SidebarNavItemConfig }) {
       {item.isActive && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute -left-3 top-1/2 z-10 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-blue-600 dark:bg-blue-400"
+          className="pointer-events-none absolute -left-3 top-1/2 z-10 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-[var(--brand-accent-ink)]"
         />
       )}
 
@@ -195,7 +198,7 @@ function SidebarNavItem({ item }: { item: SidebarNavItemConfig }) {
           "border max-md:h-11",
           item.size === "sm" ? "text-[13px]" : "text-[13.5px]",
           item.isActive
-            ? "border-blue-200/90 bg-blue-50/90 font-semibold text-blue-700 shadow-[0_1px_2px_rgba(29,78,216,0.06)] hover:bg-blue-50 hover:text-blue-700 dark:border-blue-800/70 dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-950/75 dark:hover:text-blue-200"
+            ? "border-[var(--brand-soft-border)] bg-[var(--brand-soft)] font-semibold text-[var(--brand-soft-ink)] shadow-[0_1px_2px_rgba(15,107,78,0.06)] hover:bg-[var(--brand-soft)] hover:text-[var(--brand-soft-ink)]"
             : "border-transparent font-medium text-[var(--ledger-muted)] hover:bg-[var(--ledger-recessed)] hover:text-[var(--ledger-ink)]"
         )}
       >
@@ -204,8 +207,8 @@ function SidebarNavItem({ item }: { item: SidebarNavItemConfig }) {
           className={cn(
             "transition-colors duration-150",
             item.isActive
-              ? "text-blue-600 dark:text-blue-400"
-              : "text-slate-500 group-hover/menu-item:text-[var(--ledger-ink)] dark:text-slate-400"
+              ? "text-[var(--brand-accent-ink)]"
+              : "text-[var(--ledger-muted)] group-hover/menu-item:text-[var(--ledger-ink)]"
           )}
         />
         <span className="flex-1 truncate group-data-[collapsible=icon]:hidden">
@@ -301,7 +304,7 @@ export function DashboardSidebar({
     ? "purchasing"
     : "overview";
 
-  const userInitials = (username || roleLabel || "HC")
+  const userInitials = (username || roleLabel || "CK")
     .slice(0, 2)
     .toUpperCase();
 
@@ -316,6 +319,7 @@ export function DashboardSidebar({
     "talangan",
     "tukar-cash-ongkir",
     "bank-transfers",
+    "transaksi-lanjutan",
   ].includes(activeTab);
 
   const isProcurementActive = [
@@ -343,14 +347,18 @@ export function DashboardSidebar({
     {
       id: "cashflow",
       label: "Kas & Pengeluaran",
-      subtitle: "Transaksi, Tempo, Talangan, Kasir, Uang Masuk",
+      subtitle: "Ringkasan, Transaksi, Tempo, Talangan, Arus Kas",
       icon: Wallet,
       isActive: isCashflowActive,
       badgeCount: totalCashflowBadge,
       badgeTone: "rose",
       onClick: () =>
         handleSelectTab(
-          isCashflowActive ? (activeTab as SelectableDashboardTab) : "transactions"
+          isCashflowActive
+            ? (activeTab as SelectableDashboardTab)
+            : isPurchasing
+            ? "transactions"
+            : "overview"
         ),
     },
     {
@@ -373,6 +381,14 @@ export function DashboardSidebar({
             ? "gudang"
             : "requests"
         ),
+    },
+    {
+      id: "produksi",
+      label: "Catatan Produksi",
+      subtitle: "Input Dapur, Stok Base Cake, & Rekap Mingguan",
+      icon: ChefHat,
+      isActive: activeTab === "produksi",
+      onClick: () => handleSelectTab("produksi"),
     },
   ];
 
@@ -476,26 +492,18 @@ export function DashboardSidebar({
             <button
               type="button"
               onClick={() => handleSelectTab(homeTab)}
-              aria-label="Historycake Bakery, kembali ke beranda"
-              className="group/brand ledger-press flex min-w-0 flex-1 items-center rounded-[10px] p-0 text-left outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--ledger-surface)] dark:focus-visible:ring-blue-400 group-data-[collapsible=icon]:w-10 group-data-[collapsible=icon]:flex-none"
+              aria-label="Catatan Kerja, kembali ke beranda"
+              className="group/brand ledger-press flex min-w-0 flex-1 items-center rounded-[10px] p-0 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--ledger-surface)] group-data-[collapsible=icon]:w-10 group-data-[collapsible=icon]:flex-none"
             >
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-rose-200/90 bg-rose-50 text-sm font-bold tracking-tight text-rose-700 transition-colors duration-150 select-none group-hover/brand:border-rose-300 group-hover/brand:bg-rose-100/80 dark:border-rose-800/70 dark:bg-rose-950/60 dark:text-rose-300 dark:group-hover/brand:border-rose-700">
-                HC
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] transition-transform duration-150 group-hover/brand:scale-[1.03]">
+                <BrandMark size={38} />
               </div>
-              <div className="ml-3 flex min-w-0 flex-1 flex-col overflow-hidden whitespace-nowrap transition-[opacity,margin] duration-150 group-data-[collapsible=icon]:hidden">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-sm font-bold tracking-tight text-[var(--ledger-ink)]">
-                    Historycake
-                  </span>
-                  <Badge
-                    variant="outline"
-                    className="rounded-md border-rose-200 bg-rose-50/90 px-1.5 py-0 text-[10px] font-semibold text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/50 dark:text-rose-300"
-                  >
-                    Bakery
-                  </Badge>
-                </div>
+              <div className="ml-2.5 flex min-w-0 flex-1 flex-col overflow-hidden whitespace-nowrap transition-[opacity,margin] duration-150 group-data-[collapsible=icon]:hidden">
+                <span className="truncate text-sm font-extrabold tracking-tight text-[var(--ledger-ink)]">
+                  Catatan Kerja
+                </span>
                 <span className="truncate text-[11px] font-medium text-[var(--ledger-muted)]">
-                  Catatan Pengeluaran
+                  Operasional &amp; Pembukuan
                 </span>
               </div>
             </button>
@@ -507,8 +515,8 @@ export function DashboardSidebar({
             hidden={!isCollapsedDesktop}
           >
             <SidebarTooltipBody
-              title="Historycake Bakery"
-              subtitle="Catatan Pengeluaran"
+              title="Catatan Kerja"
+              subtitle="Operasional & Pembukuan"
             />
           </TooltipContent>
         </Tooltip>
@@ -518,7 +526,7 @@ export function DashboardSidebar({
             type="button"
             onClick={() => setOpenMobile(false)}
             aria-label="Tutup menu navigasi"
-            className="ledger-press flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--ledger-hairline)] text-[var(--ledger-muted)] hover:bg-[var(--ledger-recessed)] hover:text-[var(--ledger-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400"
+            className="ledger-press flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--ledger-hairline)] text-[var(--ledger-muted)] hover:bg-[var(--ledger-recessed)] hover:text-[var(--ledger-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X className="h-4 w-4" />
           </button>
@@ -540,7 +548,7 @@ export function DashboardSidebar({
         {/* Group 2: Bisnis & Kontrol */}
         {businessItems.length > 0 && (
           <>
-            <SidebarSeparator className="mx-auto my-2.5 hidden h-[1px] w-6 bg-slate-200/90 dark:bg-slate-800 group-data-[collapsible=icon]:block" />
+            <SidebarSeparator className="mx-auto my-2.5 hidden h-[1px] w-6 bg-[var(--ledger-hairline)] group-data-[collapsible=icon]:block" />
             <SidebarGroup className="mt-5 group-data-[collapsible=icon]:mt-0">
               <SidebarGroupLabel className="mb-1">
                 Bisnis &amp; Kontrol
@@ -557,7 +565,7 @@ export function DashboardSidebar({
         {/* Group 3: Utilitas Data & Import */}
         {utilityItems.length > 0 && (
           <>
-            <SidebarSeparator className="mx-auto my-2.5 hidden h-[1px] w-6 bg-slate-200/90 dark:bg-slate-800 group-data-[collapsible=icon]:block" />
+            <SidebarSeparator className="mx-auto my-2.5 hidden h-[1px] w-6 bg-[var(--ledger-hairline)] group-data-[collapsible=icon]:block" />
             <SidebarGroup className="mt-5 group-data-[collapsible=icon]:mt-0">
               <SidebarGroupLabel className="mb-1">Utilitas</SidebarGroupLabel>
               <SidebarMenu className="gap-1 group-data-[collapsible=icon]:gap-1.5">
@@ -577,15 +585,15 @@ export function DashboardSidebar({
           <div className="mb-3 space-y-2 rounded-xl border border-[var(--ledger-hairline)] bg-[var(--ledger-recessed)] p-3 group-data-[collapsible=icon]:hidden">
             <div className="flex items-center justify-between text-xs">
               <div className="flex items-center gap-1.5 font-semibold text-[var(--ledger-ink)]">
-                <Wallet className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                <Wallet className="h-3.5 w-3.5 text-[var(--brand-accent-ink)]" />
                 <span>Anggaran Bulan Ini</span>
               </div>
-              <span className="font-bold tabular-nums text-slate-700 dark:text-slate-300">
+              <span className="font-bold tabular-nums text-[var(--ledger-ink)]">
                 {safeBudgetPct.toFixed(0)}%
               </span>
             </div>
             <Progress value={safeBudgetPct} className="h-1.5" />
-            <div className="flex items-center justify-between text-[11px] font-medium tabular-nums text-slate-600 dark:text-slate-300">
+            <div className="flex items-center justify-between text-[11px] font-medium tabular-nums text-[var(--ledger-muted)]">
               <span>{formatRupiah(totalPengeluaran)}</span>
               <span>Batas {formatRupiah(budgetLimitNumber)}</span>
             </div>
@@ -612,8 +620,8 @@ export function DashboardSidebar({
                     ),
                   }}
                 >
-                  <Avatar className="h-8 w-8 shrink-0 rounded-lg border border-blue-200/80 dark:border-blue-800/70">
-                    <AvatarFallback className="rounded-lg bg-blue-50 text-xs font-bold text-blue-700 dark:bg-blue-950/70 dark:text-blue-300">
+                  <Avatar className="h-8 w-8 shrink-0 rounded-lg border border-[var(--brand-soft-border)]">
+                    <AvatarFallback className="rounded-lg bg-[var(--brand-soft)] text-xs font-bold text-[var(--brand-soft-ink)]">
                       {userInitials}
                     </AvatarFallback>
                   </Avatar>
@@ -650,12 +658,12 @@ export function DashboardSidebar({
                 >
                   {isDarkMode ? (
                     <>
-                      <Sun className="h-4 w-4 text-amber-500" />
+                      <Sun className="h-4 w-4 text-[var(--signal-dp)]" />
                       <span>Mode Terang</span>
                     </>
                   ) : (
                     <>
-                      <Moon className="h-4 w-4 text-slate-600 dark:text-slate-300" />
+                      <Moon className="h-4 w-4 text-[var(--ledger-muted)]" />
                       <span>Mode Gelap</span>
                     </>
                   )}
@@ -664,16 +672,16 @@ export function DashboardSidebar({
                 <DropdownMenuItem asChild>
                   <a
                     href={getHubUrl()}
-                    className="flex cursor-pointer items-center gap-2 rounded-lg text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                    className="flex cursor-pointer items-center gap-2 rounded-lg text-xs text-[var(--ledger-ink)] hover:bg-[var(--ledger-recessed)]"
                   >
-                    <Home className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
-                    <span>Kembali ke HCTeams Hub</span>
+                    <Home className="h-4 w-4 shrink-0 text-[var(--ledger-muted)]" />
+                    <span>Kembali ke Portal Hub</span>
                   </a>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   onClick={onLogout}
-                  className="cursor-pointer gap-2 rounded-lg text-xs text-rose-700 focus:bg-rose-50 focus:text-rose-700 dark:text-rose-400 dark:focus:bg-rose-950/40"
+                  className="cursor-pointer gap-2 rounded-lg text-xs text-[var(--signal-unpaid)] focus:bg-[var(--signal-unpaid-soft)] focus:text-[var(--signal-unpaid)]"
                 >
                   <LogOut className="h-4 w-4" />
                   <span>Keluar Akun</span>

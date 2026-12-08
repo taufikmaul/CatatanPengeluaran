@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Printer, Copy, Check, ExternalLink, QrCode } from "lucide-react";
+import { BrandMark } from "@/components/common/BrandLogo";
 import { toast } from "sonner";
 import { formatDateId } from "@/lib/formatters";
 
@@ -41,9 +42,10 @@ const AssetLabelCard: React.FC<AssetLabelCardProps> = ({
   const isThermal = layoutMode === "thermal";
 
   const headerBlock = (
-    <div className="flex items-baseline justify-between gap-2 border-b border-slate-300 pb-1">
-      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-700 truncate">
-        HISTORYCAKE ASSET
+    <div className="flex items-center justify-between gap-2 border-b border-slate-300 pb-1">
+      <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-800 truncate">
+        <BrandMark size={14} variant="mono" />
+        <span>CATATAN KERJA · ASET</span>
       </span>
       <span className="text-[10px] font-mono font-bold text-slate-900 shrink-0">
         {asset.asset_code}

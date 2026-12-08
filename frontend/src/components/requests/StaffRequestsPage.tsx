@@ -2,6 +2,10 @@ import React, { useState } from "react";
 import { ItemSuggestion, PurchaseRequest, PurchaseRequestFormData } from "@/types";
 import { usePurchaseRequestWorkflow } from "@/components/requests/usePurchaseRequestWorkflow";
 import { RequestCard } from "@/components/requests/RequestCard";
+import {
+  RequestDetailModal,
+  useRequestIdQueryParam,
+} from "@/components/requests/RequestDetailModal";
 import { PurchaseRequestDrawer } from "@/components/forms/PurchaseRequestDrawer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,6 +43,9 @@ export const StaffRequestsPage: React.FC<StaffRequestsPageProps> = ({
   const [expandedRequests, setExpandedRequests] = useState<Record<number, boolean>>({});
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [editingRequest, setEditingRequest] = useState<PurchaseRequest | null>(null);
+  const { requestIdFromUrl, clearRequestIdParam } = useRequestIdQueryParam();
+  const [selectedDetailId, setSelectedDetailId] = useState<number | null>(null);
+  const activeDetailId = selectedDetailId ?? requestIdFromUrl;
 
   const {
     requests,
@@ -114,7 +121,7 @@ export const StaffRequestsPage: React.FC<StaffRequestsPageProps> = ({
           className="h-9 px-3.5 text-xs font-semibold bg-amber-700 hover:bg-amber-800 text-white rounded-xl flex items-center gap-1.5 shadow-xs shrink-0"
         >
           <Plus className="w-3.5 h-3.5" />
-          <span>+ Ajukan Belanja</span>
+          <span>Ajukan Belanja</span>
         </Button>
       </div>
 
@@ -267,7 +274,7 @@ export const StaffRequestsPage: React.FC<StaffRequestsPageProps> = ({
             aria-label="Filter tingkat urgensi"
             value={urgencyFilter}
             onChange={(e) => setUrgencyFilter(e.target.value)}
-            className="h-10 sm:h-9 px-2.5 text-xs bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg text-zinc-700 dark:text-zinc-300 font-medium"
+            className="h-10 sm:h-9 px-2.5 py-0 leading-normal text-xs bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg text-zinc-700 dark:text-zinc-300 font-medium"
           >
             <option value="ALL">Semua Urgensi</option>
             <option value="URGENT">Urgent</option>
@@ -331,6 +338,7 @@ export const StaffRequestsPage: React.FC<StaffRequestsPageProps> = ({
               }
               isSubmittingDraft={submitDraftMutation.isPending}
               onSubmitDraft={(r) => submitDraftMutation.mutate(r.id)}
+              onViewDetail={(r) => setSelectedDetailId(r.id)}
               onEdit={(r) => {
                 setEditingRequest(r);
                 setIsDrawerOpen(true);
@@ -361,6 +369,16 @@ export const StaffRequestsPage: React.FC<StaffRequestsPageProps> = ({
         recentRequests={recentRequests}
         categories={categories}
         currentUser={currentUser}
+      />
+
+      <RequestDetailModal
+        requestId={activeDetailId}
+        isOpen={Boolean(activeDetailId)}
+        onClose={() => {
+          setSelectedDetailId(null);
+          clearRequestIdParam();
+        }}
+        mode="staff"
       />
     </div>
   );

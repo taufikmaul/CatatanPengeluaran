@@ -18,6 +18,7 @@ export interface AiChatWidgetProps {
   onExpandFull: () => void;
   onNavigateConfig: () => void;
   hidden?: boolean;
+  hasMobileFab?: boolean;
 }
 
 export function AiChatWidget({
@@ -26,6 +27,7 @@ export function AiChatWidget({
   onExpandFull,
   onNavigateConfig,
   hidden = false,
+  hasMobileFab = false,
 }: AiChatWidgetProps) {
   const queryClient = useQueryClient();
   const [isOpen, setIsOpen] = useState(false);
@@ -78,7 +80,12 @@ export function AiChatWidget({
           onFocus={() => void preloadAiChatPanel()}
           onClick={() => setIsOpen(true)}
           aria-label="Buka Asisten Keuangan AI"
-          className="fixed bottom-5 right-5 z-40 h-11 gap-2 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-lg transition-transform hover:scale-[1.02] active:scale-[0.98]"
+          className={cn(
+            "fixed right-5 z-40 gap-2 rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-[1.02] active:scale-[0.98] font-semibold",
+            hasMobileFab
+              ? "h-10 px-3.5 text-xs sm:h-11 sm:px-4 sm:text-sm bottom-[calc(5.25rem+env(safe-area-inset-bottom))] sm:bottom-5"
+              : "h-11 px-4 text-sm bottom-5"
+          )}
         >
           <MessageSquareText className="h-4 w-4" />
           <span>Tanya AI</span>

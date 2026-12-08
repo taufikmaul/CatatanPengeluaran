@@ -23,6 +23,10 @@ import { Loader2, Upload, FileImage } from "lucide-react";
 import { toast } from "sonner";
 import { formatRupiah, toIsoDate } from "@/lib/formatters";
 import { DatePicker } from "@/components/ui/date-picker";
+import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
 import { createManualIncomingTransaction, updateIncomingTransaction, uploadTransferProof } from "@/lib/api";
 import type { IncomingTransaction, BankAccount, ManualIncomingTxFormData } from "@/types";
 
@@ -72,6 +76,82 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
   const [uploadingProof, setUploadingProof] = useState(false);
   const [notes, setNotes] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [initialSnapshot, setInitialSnapshot] = useState<string | null>(null);
+
+  const currentSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        date,
+        time,
+        receiptNo,
+        orderNo,
+        orderType,
+        paymentMethod,
+        bankAccountId,
+        customerName,
+        customerPhone,
+        cashierName,
+        referenceNo,
+        grossSales,
+        discountAmount,
+        platformFee,
+        status,
+        paidAmount,
+        dueDate,
+        deliveryDate,
+        proofUrl,
+        proofName,
+        notes,
+      }),
+    [
+      date,
+      time,
+      receiptNo,
+      orderNo,
+      orderType,
+      paymentMethod,
+      bankAccountId,
+      customerName,
+      customerPhone,
+      cashierName,
+      referenceNo,
+      grossSales,
+      discountAmount,
+      platformFee,
+      status,
+      paidAmount,
+      dueDate,
+      deliveryDate,
+      proofUrl,
+      proofName,
+      notes,
+    ]
+  );
+
+  useEffect(() => {
+    if (!isOpen) {
+      setInitialSnapshot(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setInitialSnapshot((prev) => prev ?? currentSnapshot);
+    }, 40);
+    return () => window.clearTimeout(timer);
+    // Capture resting baseline once right after open initialization settles
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialData]);
+
+  const isDirty = Boolean(
+    isOpen && initialSnapshot !== null && currentSnapshot !== initialSnapshot
+  );
+
+  const {
+    confirmOpen,
+    setConfirmOpen,
+    requestClose,
+    confirmDiscard,
+    cancelDiscard,
+  } = useDirtyCloseConfirm(isDirty, onClose);
 
   useEffect(() => {
     if (isOpen) {
@@ -264,8 +344,14 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
   }, [accounts]);
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl">
+    <>
+      <Dialog
+        open={isOpen}
+        onOpenChange={(open) => {
+          if (!open) requestClose();
+        }}
+      >
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl">
         <DialogHeader className="pb-3 border-b border-border/80">
           <DialogTitle className="text-base font-bold tracking-tight text-foreground">
             {isEdit ? "Edit Transaksi Masuk" : "Tambah Transaksi Masuk Satuan"}
@@ -279,7 +365,7 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4 pt-2 text-xs">
+        <form noValidate onSubmit={handleSubmit} className="space-y-4 pt-2 text-xs">
           {/* Identitas Struk & Tanggal (Flat Grid, Zero Nested Card) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
@@ -698,8 +784,8 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
               variant="outline"
               size="sm"
               disabled={isSubmitting || uploadingProof}
-              onClick={onClose}
-              className="h-9 px-4 text-xs"
+              onClick={requestClose}
+              className="min-h-[44px] sm:min-h-[36px] px-4 text-xs"
             >
               Batal
             </Button>
@@ -707,7 +793,7 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
               type="submit"
               size="sm"
               disabled={isSubmitting || uploadingProof}
-              className="h-9 px-5 text-xs font-semibold"
+              className="min-h-[44px] sm:min-h-[36px] px-5 text-xs font-semibold"
             >
               {isSubmitting ? (
                 <>
@@ -724,5 +810,13 @@ export const IncomingTransactionFormModal: React.FC<IncomingTransactionFormModal
         </form>
       </DialogContent>
     </Dialog>
+
+      <DirtyCloseConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        onConfirmDiscard={confirmDiscard}
+        onCancel={cancelDiscard}
+      />
+    </>
   );
 };

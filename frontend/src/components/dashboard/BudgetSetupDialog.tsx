@@ -28,6 +28,10 @@ import {
 import { formatRupiah } from "@/lib/formatters";
 import { getMonthlyBudget, saveMonthlyBudget, copyMonthlyBudget } from "@/lib/api";
 import { toast } from "sonner";
+import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
 
 const MONTH_NAMES = [
   "Januari",
@@ -73,22 +77,44 @@ export const BudgetSetupDialog: React.FC<BudgetSetupDialogProps> = ({
   const [isCustom, setIsCustom] = useState<boolean>(false);
   const [prevMonthEndingCash, setPrevMonthEndingCash] = useState<number | null>(null);
   const [prevMonthInfo, setPrevMonthInfo] = useState<{ month: number; year: number } | null>(null);
+  const [initialBudgetSnapshot, setInitialBudgetSnapshot] = useState<string | null>(null);
+
+  const currentBudgetSnapshot = useMemo(
+    () => JSON.stringify({ totalBudget, percentages }),
+    [totalBudget, percentages]
+  );
+
+  const isBudgetDirty = Boolean(
+    isOpen &&
+      !isLoading &&
+      initialBudgetSnapshot !== null &&
+      currentBudgetSnapshot !== initialBudgetSnapshot
+  );
+
+  const budgetCloseGuard = useDirtyCloseConfirm(isBudgetDirty, onClose);
 
   useEffect(() => {
-    if (isOpen) {
-      setSelectedYear(initialYear);
-      setSelectedMonth(initialMonth);
+    if (!isOpen) {
+      setInitialBudgetSnapshot(null);
+      return;
     }
+    setSelectedYear(initialYear);
+    setSelectedMonth(initialMonth);
   }, [isOpen, initialYear, initialMonth]);
 
   const fetchBudget = async (year: number, month: number) => {
     setIsLoading(true);
     try {
       const data = await getMonthlyBudget(year, month);
-      setTotalBudget(data.total_budget || 0);
-      setPercentages(data.category_percentages || {});
+      const loadedTotal = data.total_budget || 0;
+      const loadedPcts = data.category_percentages || {};
+      setTotalBudget(loadedTotal);
+      setPercentages(loadedPcts);
       setCategories(data.valid_categories || []);
       setIsCustom(Boolean(data.is_custom));
+      setInitialBudgetSnapshot(
+        JSON.stringify({ totalBudget: loadedTotal, percentages: loadedPcts })
+      );
       setPrevMonthEndingCash(
         data.previous_month_ending_balance !== undefined &&
           data.previous_month_ending_balance !== null
@@ -262,7 +288,13 @@ export const BudgetSetupDialog: React.FC<BudgetSetupDialogProps> = ({
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
+    <>
+      <Dialog
+        open={isOpen}
+        onOpenChange={(open) => {
+          if (!open) budgetCloseGuard.requestClose();
+        }}
+      >
       <DialogContent className="max-w-2xl max-h-[92vh] overflow-y-auto p-0 gap-0 rounded-xl border-border bg-background">
         {/* Header with Month Selector */}
         <div className="px-5 py-4 border-b border-border/80">
@@ -590,8 +622,8 @@ export const BudgetSetupDialog: React.FC<BudgetSetupDialogProps> = ({
             type="button"
             variant="outline"
             size="sm"
-            onClick={onClose}
-            className="h-9 px-4 text-xs"
+            onClick={budgetCloseGuard.requestClose}
+            className="min-h-[44px] sm:min-h-[36px] px-4 text-xs"
           >
             Batal
           </Button>
@@ -610,5 +642,13 @@ export const BudgetSetupDialog: React.FC<BudgetSetupDialogProps> = ({
         </div>
       </DialogContent>
     </Dialog>
+
+      <DirtyCloseConfirmDialog
+        open={budgetCloseGuard.confirmOpen}
+        onOpenChange={budgetCloseGuard.setConfirmOpen}
+        onConfirmDiscard={budgetCloseGuard.confirmDiscard}
+        onCancel={budgetCloseGuard.cancelDiscard}
+      />
+    </>
   );
 };

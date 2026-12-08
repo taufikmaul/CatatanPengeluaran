@@ -51,7 +51,7 @@ async def webhook(request: Request, db: AsyncSession = Depends(get_db)):
             if cb_chat_type in ("group", "supergroup"):
                 if settings.is_request_belanja_thread(cb_chat_id, cb_thread_id):
                     # Topic Khusus Request Belanja hanya untuk aktivitas request belanja, bukan pencatatan
-                    if not cb_data.startswith(("req_app:", "req_rej:", "req_view:")):
+                    if not cb_data.startswith(("req_app:", "req_rej:", "req_view:", "req_ord:", "req_ref:", "req_ful:")):
                         return {"ok": True}
                 elif not settings.is_thread_allowed(cb_thread_id):
                     return {"ok": True}
@@ -145,6 +145,8 @@ async def webhook(request: Request, db: AsyncSession = Depends(get_db)):
                 caption = f"{caption} /tukercash".strip()
             elif topic_type == "ongkir" and "ongkir" not in caption.lower():
                 caption = f"{caption} (Kategori Ongkir)".strip()
+            elif topic_type == "produksi" and "/produksi" not in caption.lower():
+                caption = f"/produksi {caption}".strip()
 
             # Download async di background untuk tidak block
             asyncio.create_task(
@@ -183,6 +185,8 @@ async def webhook(request: Request, db: AsyncSession = Depends(get_db)):
                 text = f"{text} /tukercash".strip()
             elif topic_type == "ongkir" and "ongkir" not in text.lower():
                 text = f"{text} (Ongkir)".strip()
+            elif topic_type == "produksi" and not text.lower().startswith("/"):
+                text = f"/produksi {text}".strip()
 
             agent = HermesAgent(db, user.id, chat_id, thread_id)
             await agent.process(

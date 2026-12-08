@@ -301,7 +301,7 @@ export const CATEGORY_FORM_PROFILES: Record<string, CategoryFormProfile> = {
     discountLabel: "Promo / Diskon Langganan (Rp)",
     totalLabel: "Total Tagihan Software",
     notesLabel: "Email Akun / ID Langganan",
-    notesPlaceholder: "mis: Akun kasir@historycake.com...",
+    notesPlaceholder: "mis: Akun admin@catatankerja.id...",
     metaField1Label: "Siklus Tagihan",
     metaField1Placeholder: "mis: Bulanan, Tahunan, Top-up Saldo",
     metaField1Chips: ["Bulanan", "Tahunan", "Top-up Kredit / Token", "Sekali Beli (Lifetime)"],

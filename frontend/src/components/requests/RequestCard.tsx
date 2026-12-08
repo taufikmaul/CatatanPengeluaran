@@ -22,6 +22,7 @@ import {
   XCircle,
   FileText,
   Send,
+  Eye,
 } from "lucide-react";
 
 interface RequestCardProps {
@@ -34,6 +35,7 @@ interface RequestCardProps {
   onApprove?: (req: PurchaseRequest) => void;
   onReject?: (req: PurchaseRequest) => void;
   onSubmitDraft?: (req: PurchaseRequest) => void;
+  onViewDetail?: (req: PurchaseRequest) => void;
   onEdit?: (req: PurchaseRequest) => void;
   onDelete?: (req: PurchaseRequest) => void;
   onDuplicate?: (req: PurchaseRequest) => void;
@@ -116,6 +118,7 @@ export const RequestCard: React.FC<RequestCardProps> = ({
   onApprove,
   onReject,
   onSubmitDraft,
+  onViewDetail,
   onEdit,
   onDelete,
   onDuplicate,
@@ -214,6 +217,19 @@ export const RequestCard: React.FC<RequestCardProps> = ({
             >
               <Send className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{isSubmittingDraft ? "Mengirim..." : "Ajukan"}</span>
+            </Button>
+          )}
+
+          {onViewDetail && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => onViewDetail(req)}
+              title="Lihat rincian status request belanja"
+              className="h-10 sm:h-8 px-2.5 text-xs text-zinc-700 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 rounded-lg inline-flex items-center gap-1"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Detail</span>
             </Button>
           )}
 

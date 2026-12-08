@@ -33,6 +33,10 @@ import { formatDateTimeId, formatRupiah, toIsoDate } from "@/lib/formatters";
 import { DatePicker } from "@/components/ui/date-picker";
 import { ReimburseSettleModal } from "@/components/talangan/ReimburseSettleModal";
 import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
+import {
   scanExpenseOcr,
   getExpenseUsers,
   checkInvoiceDuplicate,
@@ -185,6 +189,8 @@ export const ExpenseFormDrawer: React.FC<ExpenseFormDrawerProps> = ({
   const [showItemDropdown, setShowItemDropdown] = useState(false);
   const [selectedSuggestionHint, setSelectedSuggestionHint] = useState<ItemSuggestion | null>(null);
   const [invoiceWarning, setInvoiceWarning] = useState<string | null>(null);
+  const [isMultiDirty, setIsMultiDirty] = useState(false);
+  const [initialFormSnapshot, setInitialFormSnapshot] = useState<string | null>(null);
 
   const handleCheckInvoice = async (inv: string) => {
     if (!inv || inv.trim() === "-" || inv.trim().length < 3) {
@@ -695,6 +701,70 @@ export const ExpenseFormDrawer: React.FC<ExpenseFormDrawerProps> = ({
     onClose();
   };
 
+  const handleFormInvalid = () => {
+    toast.error("Periksa kembali kolom yang wajib diisi atau masih bermasalah.");
+    const firstErrorEl = document.querySelector<HTMLElement>(
+      '[aria-invalid="true"], .border-destructive'
+    );
+    firstErrorEl?.focus?.();
+  };
+
+  const trackedDrawerSnapshot = JSON.stringify({
+    expense_date: watch("expense_date"),
+    supplier: watch("supplier"),
+    item_name: watch("item_name"),
+    qty: watch("qty"),
+    unit: watch("unit"),
+    category: watch("category"),
+    unit_price: watch("unit_price"),
+    shipping_fee: watch("shipping_fee"),
+    tax: watch("tax"),
+    other_fee: watch("other_fee"),
+    discount: watch("discount"),
+    pay_method: watch("pay_method"),
+    pay_status: watch("pay_status"),
+    due_date: watch("due_date"),
+    paid_amount: watch("paid_amount"),
+    dp_type: watch("dp_type"),
+    dp_percent: watch("dp_percent"),
+    notes: watch("notes"),
+    invoice_number: watch("invoice_number"),
+    is_reimbursement: watch("is_reimbursement"),
+    bank_account_id: watch("bank_account_id"),
+    asset_id: watch("asset_id"),
+    user_id: watch("user_id"),
+  });
+
+  useEffect(() => {
+    if (!isOpen) {
+      setInitialFormSnapshot(null);
+      setIsMultiDirty(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setInitialFormSnapshot((prev) => prev ?? trackedDrawerSnapshot);
+    }, 60);
+    return () => window.clearTimeout(timer);
+    // Capture resting baseline once right after open initialization settles
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialData, repeatData]);
+
+  const isDrawerDirty = Boolean(
+    isOpen &&
+      (isMultiDirty ||
+        ocrFile !== null ||
+        ocrExtractedItems.length > 0 ||
+        (initialFormSnapshot !== null && trackedDrawerSnapshot !== initialFormSnapshot))
+  );
+
+  const {
+    confirmOpen: drawerConfirmOpen,
+    setConfirmOpen: setDrawerConfirmOpen,
+    requestClose: requestDrawerClose,
+    confirmDiscard: confirmDrawerDiscard,
+    cancelDiscard: cancelDrawerDiscard,
+  } = useDirtyCloseConfirm(isDrawerDirty, onClose);
+
   const handleBatchSaveAll = () => {
     if (!onBatchSubmit || ocrExtractedItems.length === 0) return;
     const currentExpenseDate = watch("expense_date") || new Date().toISOString().split("T")[0];
@@ -773,7 +843,7 @@ export const ExpenseFormDrawer: React.FC<ExpenseFormDrawerProps> = ({
       <Dialog
         open={isOpen && !reimburseModalMode}
         onOpenChange={(open) => {
-          if (!open && !reimburseModalMode) onClose();
+          if (!open && !reimburseModalMode) requestDrawerClose();
         }}
       >
         <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:max-w-2xl md:max-w-4xl lg:max-w-5xl max-h-[94dvh] flex flex-col p-0 overflow-hidden rounded-xl border-border shadow-xl bg-background">
@@ -864,7 +934,8 @@ export const ExpenseFormDrawer: React.FC<ExpenseFormDrawerProps> = ({
             isSubmitting={isSubmitting}
             ocrSeedItems={ocrExtractedItems.length > 0 ? ocrExtractedItems : undefined}
             onBatchSubmit={onBatchSubmit}
-            onClose={onClose}
+            onClose={requestDrawerClose}
+            onDirtyChange={setIsMultiDirty}
           />
         ) : activeTab === "ocr" && !initialData && !repeatData ? (
           <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5">
@@ -972,7 +1043,8 @@ export const ExpenseFormDrawer: React.FC<ExpenseFormDrawerProps> = ({
         ) : (
           /* MANUAL / REVIEW FORM VIEW (2-Column Editorial Hairline Ledger) */
           <form
-            onSubmit={handleSubmit(handleFormSubmit)}
+            noValidate
+            onSubmit={handleSubmit(handleFormSubmit, handleFormInvalid)}
             className="flex-1 flex flex-col min-h-0 overflow-hidden"
           >
             <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
@@ -1628,7 +1700,7 @@ export const ExpenseFormDrawer: React.FC<ExpenseFormDrawerProps> = ({
               catProfile={catProfile}
               isSubmitting={isSubmitting}
               isEditing={Boolean(initialData)}
-              onClose={onClose}
+              onClose={requestDrawerClose}
             />
           </form>
         )}
@@ -1666,6 +1738,13 @@ export const ExpenseFormDrawer: React.FC<ExpenseFormDrawerProps> = ({
           }}
         />
       )}
+
+      <DirtyCloseConfirmDialog
+        open={drawerConfirmOpen}
+        onOpenChange={setDrawerConfirmOpen}
+        onConfirmDiscard={confirmDrawerDiscard}
+        onCancel={cancelDrawerDiscard}
+      />
     </>
   );
 };

@@ -257,6 +257,74 @@ async def job_auto_sync_delta() -> None:
 
 
 # ──────────────────────────────────────────────
+# Job 6: Pengingat Harian Catatan Produksi Dapur
+# ──────────────────────────────────────────────
+
+async def job_send_daily_production_reminder() -> None:
+    """
+    Kirim pengingat harian ke topik produksi jika sampai jam cutoff belum ada catatan produksi hari ini.
+    """
+    if not getattr(settings, "produksi_reminder_enabled", False):
+        return
+
+    chat_id, thread_id = settings.get_produksi_target_chat_and_thread()
+    if not chat_id:
+        return
+
+    try:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from sqlalchemy import func, select
+        from app.bot import telegram_client as tg
+        from app.models.production import ProductionEntry
+
+        today_jkt = datetime.now(ZoneInfo("Asia/Jakarta")).date()
+        async with AsyncSessionLocal() as db:
+            cnt_res = await db.execute(
+                select(func.count(ProductionEntry.id)).where(
+                    ProductionEntry.production_date == today_jkt
+                )
+            )
+            existing_count = int(cnt_res.scalar() or 0)
+
+        if existing_count > 0:
+            return
+
+        msg = (
+            "Pengingat Catatan Produksi Harian\n\n"
+            f"Belum ada catatan produksi untuk tanggal {today_jkt.isoformat()}.\n"
+            "Kirim teks laporan, voice note, atau foto papan tulis produksi di topik ini, "
+            "atau gunakan tombol di bawah."
+        )
+        keyboard = {
+            "inline_keyboard": [
+                [
+                    {"text": "Salin Pola Kemarin", "callback_data": "prod_yest"},
+                    {"text": "Input via Web", "url": f"{settings.public_dashboard_url}/produksi"},
+                ]
+            ]
+        }
+        await tg.send_message(chat_id, msg, thread_id, reply_markup=keyboard, parse_mode=None)
+    except Exception as e:
+        print(f"[SCHEDULER ERROR] job_send_daily_production_reminder: {e}")
+
+
+def refresh_production_reminder_job() -> None:
+    """Perbarui jadwal reminder produksi saat pengaturan jam cutoff berubah di runtime."""
+    hour = max(0, min(23, int(getattr(settings, "produksi_reminder_hour", 19) or 19)))
+    scheduler.add_job(
+        job_send_daily_production_reminder,
+        trigger=CronTrigger(
+            hour=hour,
+            minute=0,
+            timezone="Asia/Jakarta",
+        ),
+        id="daily_production_reminder",
+        replace_existing=True,
+    )
+
+
+# ──────────────────────────────────────────────
 # Setup & Start Scheduler
 # ──────────────────────────────────────────────
 
@@ -318,5 +386,7 @@ def setup_scheduler() -> AsyncIOScheduler:
         id="background_delta_sync",
         replace_existing=True,
     )
+
+    refresh_production_reminder_job()
 
     return scheduler

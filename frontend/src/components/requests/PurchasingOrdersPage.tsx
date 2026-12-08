@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -8,10 +9,22 @@ import {
 import {
   ItemSuggestion,
   PurchaseRequestItem,
+  PurchaseRequestItemFormData,
+  PurchasingItemCreateInput,
   PurchasingSupplierGroup,
   PurchasingSupplierOption,
 } from "@/types";
 import { usePurchaseRequestWorkflow } from "@/components/requests/usePurchaseRequestWorkflow";
+import {
+  RequestDetailModal,
+  useRequestIdQueryParam,
+} from "@/components/requests/RequestDetailModal";
+import { PurchaseRequestItemsEditor } from "@/components/forms/PurchaseRequestItemsEditor";
+import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
+import { AdaptiveSelect, SelectOptionItem } from "@/components/ui/searchable-select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -25,7 +38,7 @@ import {
 } from "@/components/ui/dialog";
 import { formatRupiah } from "@/lib/formatters";
 import { HighlightText, SearchMinCharHint } from "@/components/common/HighlightText";
-import { getEffectiveSearchQuery, isSearchTooShort } from "@/lib/searchHighlight";
+import { getEffectiveSearchQuery } from "@/lib/searchHighlight";
 import {
   ShoppingBasket,
   Plus,
@@ -48,6 +61,7 @@ import {
 interface PurchasingOrdersPageProps {
   categories?: string[];
   itemSuggestions?: ItemSuggestion[];
+  canOpenWarehouse?: boolean;
 }
 
 const PURCHASING_UNITS = [
@@ -60,8 +74,13 @@ type PurchasingFilter = "ALL" | "UNASSIGNED" | "PENDING" | "ORDERED";
 export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
   categories = [],
   itemSuggestions = [],
+  canOpenWarehouse = false,
 }) => {
+  const navigate = useNavigate();
   const [groupFilter, setGroupFilter] = useState<PurchasingFilter>("ALL");
+  const { requestIdFromUrl, clearRequestIdParam } = useRequestIdQueryParam();
+  const [selectedDetailId, setSelectedDetailId] = useState<number | null>(null);
+  const activeDetailId = selectedDetailId ?? requestIdFromUrl;
 
   // WhatsApp Modal
   const [whatsappModalData, setWhatsappModalData] = useState<{
@@ -78,6 +97,7 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
   const [assignSupplierSearch, setAssignSupplierSearch] = useState("");
   const [showOtherSuppliers, setShowOtherSuppliers] = useState(false);
   const [assignEstimatedPrice, setAssignEstimatedPrice] = useState<number | undefined>(undefined);
+  const assignSnapshotRef = useRef<string>("");
 
   // Koreksi Item Dialog
   const [editPurchasingItem, setEditPurchasingItem] = useState<PurchaseRequestItem | null>(null);
@@ -86,36 +106,122 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
   const [editItemUnit, setEditItemUnit] = useState("Pcs");
   const [editItemPrice, setEditItemPrice] = useState<number | undefined>(undefined);
   const [editItemNotes, setEditItemNotes] = useState("");
+  const editSnapshotRef = useRef<string>("");
 
   // Barang Tidak Ada / Cancel Dialog
   const [cancelPurchasingTarget, setCancelPurchasingTarget] = useState<PurchaseRequestItem | null>(null);
   const [cancelPurchasingReason, setCancelPurchasingReason] = useState("Stok supplier kosong");
 
-  // Tambah Barang Susulan Dialog
+  // Tambah Barang Susulan Dialog (identik dengan Listing Request Belanja)
   const [isAddPurchasingOpen, setIsAddPurchasingOpen] = useState(false);
-  const [addItemName, setAddItemName] = useState("");
-  const [addItemQty, setAddItemQty] = useState<number>(1);
-  const [addItemUnit, setAddItemUnit] = useState("Pcs");
-  const [addItemCategory, setAddItemCategory] = useState("Bahan Kue");
-  const [addItemSupplierId, setAddItemSupplierId] = useState<number | null>(null);
-  const [addItemPrice, setAddItemPrice] = useState<number | undefined>(undefined);
-  const [addItemNotes, setAddItemNotes] = useState("");
-  const [showAddSuggestions, setShowAddSuggestions] = useState(false);
+  const [susulanRequestId, setSusulanRequestId] = useState<number | null>(null);
+  const [susulanDefaultSupplierId, setSusulanDefaultSupplierId] = useState<number | null>(null);
+  const [susulanItems, setSusulanItems] = useState<PurchaseRequestItemFormData[]>([]);
+  const [susulanQuickQuery, setSusulanQuickQuery] = useState("");
+  const [susulanValidationError, setSusulanValidationError] = useState<string | null>(null);
+  const susulanQuickInputRef = useRef<HTMLInputElement>(null);
 
   const {
     queryClient,
+    requests,
     purchasingGroups,
     isLoadingPurchasing,
     isErrorPurchasing,
     suppliers,
+    fulfillMutation,
     markOrderedMutation,
     assignSupplierMutation,
     updatePurchasingItemMutation,
     cancelPurchasingItemMutation,
-    addPurchasingItemMutation,
+    addPurchasingItemsBatchMutation,
   } = usePurchaseRequestWorkflow({
+    enableRequests: true,
     enablePurchasing: true,
     enableSuppliers: true,
+  });
+
+  const activeRequestOptions = useMemo<SelectOptionItem[]>(() => {
+    const opts: SelectOptionItem[] = [
+      {
+        value: "__AUTO__",
+        label: "Otomatis (Request aktif terbaru / buat susulan)",
+      },
+    ];
+    for (const req of requests) {
+      if (["APPROVED", "PARTIAL_ORDERED", "ORDERED", "RECEIVED"].includes(req.status)) {
+        opts.push({
+          value: String(req.id),
+          label: `${req.request_number} - ${req.title}`,
+          sublabel: `${req.requester_name} • ${req.items?.length || 0} item`,
+        });
+      }
+    }
+    return opts;
+  }, [requests]);
+
+  const susulanSupplierOptions = useMemo<SelectOptionItem[]>(() => {
+    const opts: SelectOptionItem[] = [
+      { value: "__UNASSIGNED__", label: "Belum Ditentukan (Pilih per barang)" },
+    ];
+    for (const sup of suppliers) {
+      opts.push({
+        value: String(sup.id),
+        label: sup.name,
+        sublabel: sup.phone && sup.phone !== "-" ? sup.phone : undefined,
+      });
+    }
+    return opts;
+  }, [suppliers]);
+
+  const susulanFooterSummary = useMemo(() => {
+    const valid = susulanItems.filter((i) => i.item_name.trim().length > 0);
+    let estimatedTotal = 0;
+    for (const it of valid) {
+      if (it.estimated_price && it.estimated_price > 0) {
+        estimatedTotal += it.estimated_price * (it.qty || 1);
+      }
+    }
+    return { totalItems: valid.length, estimatedTotal };
+  }, [susulanItems]);
+
+  const isAssignDirty = Boolean(
+    assignDialogItem &&
+      JSON.stringify({
+        supplierId: assignSupplierId,
+        price: assignEstimatedPrice ?? null,
+      }) !== assignSnapshotRef.current
+  );
+  const assignCloseGuard = useDirtyCloseConfirm(isAssignDirty, () =>
+    setAssignDialogItem(null)
+  );
+
+  const isEditDirty = Boolean(
+    editPurchasingItem &&
+      JSON.stringify({
+        name: editItemName,
+        qty: editItemQty,
+        unit: editItemUnit,
+        price: editItemPrice ?? null,
+        notes: editItemNotes,
+      }) !== editSnapshotRef.current
+  );
+  const editCloseGuard = useDirtyCloseConfirm(isEditDirty, () =>
+    setEditPurchasingItem(null)
+  );
+
+  const isCancelDirty =
+    Boolean(cancelPurchasingTarget) &&
+    cancelPurchasingReason.trim() !== "Stok supplier kosong";
+  const cancelCloseGuard = useDirtyCloseConfirm(isCancelDirty, () =>
+    setCancelPurchasingTarget(null)
+  );
+
+  const isSusulanDirty =
+    isAddPurchasingOpen &&
+    (susulanItems.length > 0 || susulanQuickQuery.trim().length > 0);
+  const susulanCloseGuard = useDirtyCloseConfirm(isSusulanDirty, () => {
+    setIsAddPurchasingOpen(false);
+    setSusulanValidationError(null);
   });
 
   const {
@@ -177,37 +283,106 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
   }, [purchasingGroups, groupFilter]);
 
   const openAssignSupplierModal = (item: PurchaseRequestItem) => {
+    const initSupId = item.supplier_id ?? null;
+    const initPrice = item.estimated_price ? Number(item.estimated_price) : undefined;
     setAssignDialogItem(item);
-    setAssignSupplierId(item.supplier_id ?? null);
+    setAssignSupplierId(initSupId);
     setAssignSupplierName(
       item.supplier_name && item.supplier_name !== "-" ? item.supplier_name : ""
     );
     setAssignSupplierSearch("");
     setShowOtherSuppliers(false);
-    setAssignEstimatedPrice(
-      item.estimated_price ? Number(item.estimated_price) : undefined
-    );
+    setAssignEstimatedPrice(initPrice);
+    assignSnapshotRef.current = JSON.stringify({
+      supplierId: initSupId,
+      price: initPrice ?? null,
+    });
   };
 
   const openEditPurchasingModal = (item: PurchaseRequestItem) => {
+    const initQty = Number(item.qty) || 1;
+    const initUnit = item.unit || "Pcs";
+    const initPrice = item.estimated_price ? Number(item.estimated_price) : undefined;
+    const initNotes = item.notes && item.notes !== "-" ? item.notes : "";
     setEditPurchasingItem(item);
     setEditItemName(item.item_name);
-    setEditItemQty(Number(item.qty) || 1);
-    setEditItemUnit(item.unit || "Pcs");
-    setEditItemPrice(item.estimated_price ? Number(item.estimated_price) : undefined);
-    setEditItemNotes(item.notes && item.notes !== "-" ? item.notes : "");
+    setEditItemQty(initQty);
+    setEditItemUnit(initUnit);
+    setEditItemPrice(initPrice);
+    setEditItemNotes(initNotes);
+    editSnapshotRef.current = JSON.stringify({
+      name: item.item_name,
+      qty: initQty,
+      unit: initUnit,
+      price: initPrice ?? null,
+      notes: initNotes,
+    });
   };
 
-  const openAddPurchasingModal = (presetSupplierId?: number | null) => {
-    setAddItemName("");
-    setAddItemQty(1);
-    setAddItemUnit("Pcs");
-    setAddItemCategory(categories[0] || "Bahan Kue");
-    setAddItemSupplierId(presetSupplierId ?? null);
-    setAddItemPrice(undefined);
-    setAddItemNotes("");
-    setShowAddSuggestions(false);
+  const openAddPurchasingModal = (
+    presetSupplierId?: number | null,
+    presetRequestId?: number | null
+  ) => {
+    setSusulanRequestId(presetRequestId ?? null);
+    setSusulanDefaultSupplierId(presetSupplierId ?? null);
+    setSusulanItems([]);
+    setSusulanQuickQuery("");
+    setSusulanValidationError(null);
     setIsAddPurchasingOpen(true);
+  };
+
+  const handleSubmitSusulan = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (addPurchasingItemsBatchMutation.isPending) return;
+    const validItems = susulanItems.filter((it) => it.item_name.trim().length > 0);
+    if (validItems.length === 0) {
+      setSusulanValidationError(
+        "Tambahkan minimal 1 barang susulan ke daftar sebelum menyimpan."
+      );
+      susulanQuickInputRef.current?.focus();
+      return;
+    }
+
+    const defaultSup = suppliers.find((s) => s.id === susulanDefaultSupplierId);
+    const payloadItems: PurchasingItemCreateInput[] = validItems.map((it) => {
+      const effectiveSupId =
+        it.supplier_id !== undefined ? it.supplier_id : susulanDefaultSupplierId;
+      const effectiveSupName =
+        it.supplier_name && it.supplier_name !== "-"
+          ? it.supplier_name
+          : defaultSup?.name || undefined;
+      return {
+        request_id: susulanRequestId ?? undefined,
+        item_name: it.item_name.trim(),
+        qty: Number(it.qty) || 1,
+        unit: it.unit || "Pcs",
+        category: it.category || categories[0] || "Bahan Kue",
+        supplier_id: effectiveSupId ?? null,
+        supplier_name: effectiveSupName,
+        estimated_price:
+          it.estimated_price && it.estimated_price > 0
+            ? it.estimated_price
+            : undefined,
+        notes: it.notes?.trim() || "-",
+      };
+    });
+
+    addPurchasingItemsBatchMutation.mutate(
+      {
+        request_id: susulanRequestId ?? null,
+        supplier_id: susulanDefaultSupplierId ?? null,
+        supplier_name: defaultSup?.name || null,
+        items: payloadItems,
+      },
+      {
+        onSuccess: () => {
+          setIsAddPurchasingOpen(false);
+          setSusulanItems([]);
+          setSusulanQuickQuery("");
+          setSusulanValidationError(null);
+        },
+      }
+    );
   };
 
   const handleSelectSupplierOption = (sup: PurchasingSupplierOption) => {
@@ -233,7 +408,7 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
         items: group.items,
       });
     } catch {
-      let text = `Halo ${group.supplier_name},\nKami dari Historycake Bakery ingin memesan bahan berikut:\n\n`;
+      let text = `Halo ${group.supplier_name},\nKami dari tim Catatan Kerja ingin memesan bahan berikut:\n\n`;
       group.items.forEach((it, idx) => {
         text += `${idx + 1}. ${it.item_name} - ${it.qty} ${it.unit}\n`;
       });
@@ -272,7 +447,7 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
             className="h-9 px-3.5 text-xs font-semibold bg-amber-700 hover:bg-amber-800 text-white rounded-xl flex items-center gap-1.5 shadow-xs"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>+ Barang Susulan</span>
+            <span>Barang Susulan</span>
           </Button>
           <Button
             variant="outline"
@@ -547,7 +722,15 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
                             )}
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-x-3 text-xs text-zinc-600 dark:text-zinc-400">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-600 dark:text-zinc-400">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedDetailId(item.request_id)}
+                              className="inline-flex items-center gap-1 font-mono font-semibold text-[11px] text-amber-800 dark:text-amber-300 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 rounded px-1 -ml-1"
+                              title={`Buka detail Request #${item.request_id}`}
+                            >
+                              #REQ-{item.request_id}
+                            </button>
                             <span>Kategori: {item.category || "Bahan Kue"}</span>
                             {item.estimated_price && item.estimated_price > 0 && (
                               <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
@@ -703,7 +886,12 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
       </Dialog>
 
       {/* Modal Pilih Supplier Terdaftar (Berdasarkan Kepemilikan Barang) */}
-      <Dialog open={!!assignDialogItem} onOpenChange={(open) => !open && setAssignDialogItem(null)}>
+      <Dialog
+        open={!!assignDialogItem}
+        onOpenChange={(open) => {
+          if (!open) assignCloseGuard.requestClose();
+        }}
+      >
         <DialogContent className="w-[calc(100vw-1rem)] sm:max-w-lg max-h-[90dvh] flex flex-col p-0 overflow-hidden bg-white dark:bg-zinc-950 rounded-2xl">
           <DialogHeader className="px-5 pt-4 pb-3 border-b border-zinc-100 dark:border-zinc-800 shrink-0 text-left">
             <DialogTitle className="text-base font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2 pr-6">
@@ -907,6 +1095,8 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
                 <Input
                   id="purchasing-estimated-price"
                   type="number"
+                  step="any"
+                  min="0"
                   value={assignEstimatedPrice ?? ""}
                   onChange={(e) =>
                     setAssignEstimatedPrice(e.target.value ? Number(e.target.value) : undefined)
@@ -922,8 +1112,8 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
             <Button
               type="button"
               variant="outline"
-              onClick={() => setAssignDialogItem(null)}
-              className="h-10 sm:h-9 px-3 text-xs rounded-xl"
+              onClick={assignCloseGuard.requestClose}
+              className="min-h-[44px] sm:min-h-[36px] px-3 text-xs rounded-xl"
             >
               Batal
             </Button>
@@ -956,15 +1146,20 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
       </Dialog>
 
       {/* Modal Koreksi Item */}
-      <Dialog open={!!editPurchasingItem} onOpenChange={(open) => !open && setEditPurchasingItem(null)}>
-        <DialogContent className="w-[calc(100vw-1rem)] sm:max-w-md bg-white dark:bg-zinc-950 rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+      <Dialog
+        open={!!editPurchasingItem}
+        onOpenChange={(open) => {
+          if (!open) editCloseGuard.requestClose();
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-1rem)] sm:max-w-md max-h-[92dvh] flex flex-col p-0 overflow-hidden bg-white dark:bg-zinc-950 rounded-2xl">
+          <DialogHeader className="px-5 pt-4 pb-3 border-b border-zinc-100 dark:border-zinc-800 shrink-0 text-left">
+            <DialogTitle className="text-base font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2 pr-6">
               <Edit2 className="w-4 h-4 text-amber-700 dark:text-amber-400" /> Koreksi Barang Belanja
             </DialogTitle>
           </DialogHeader>
 
-          <div className="py-2 space-y-3">
+          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
             <div className="space-y-1">
               <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
                 Nama Barang
@@ -995,20 +1190,17 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
                 <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
                   Satuan
                 </label>
-                <select
+                <AdaptiveSelect
                   value={editItemUnit}
-                  onChange={(e) => setEditItemUnit(e.target.value)}
-                  className="w-full h-10 sm:h-9 px-2.5 text-xs bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md font-semibold"
-                >
-                  {(PURCHASING_UNITS.includes(editItemUnit)
+                  onValueChange={(val) => setEditItemUnit(val || "Pcs")}
+                  options={(PURCHASING_UNITS.includes(editItemUnit)
                     ? PURCHASING_UNITS
                     : [editItemUnit, ...PURCHASING_UNITS]
-                  ).map((u) => (
-                    <option key={u} value={u}>
-                      {u}
-                    </option>
-                  ))}
-                </select>
+                  ).map((u) => ({ value: u, label: u }))}
+                  creatable={true}
+                  creatablePrefix="Satuan"
+                  className="h-10 sm:h-9 text-xs font-semibold"
+                />
               </div>
             </div>
 
@@ -1018,6 +1210,8 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
               </label>
               <Input
                 type="number"
+                step="any"
+                min="0"
                 value={editItemPrice ?? ""}
                 onChange={(e) =>
                   setEditItemPrice(e.target.value ? Number(e.target.value) : undefined)
@@ -1040,12 +1234,12 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
             </div>
           </div>
 
-          <DialogFooter className="flex items-center justify-end gap-2 pt-2">
+          <DialogFooter className="px-5 py-3 border-t border-zinc-100 dark:border-zinc-800 shrink-0 flex items-center justify-end gap-2">
             <Button
               type="button"
               variant="outline"
-              onClick={() => setEditPurchasingItem(null)}
-              className="h-10 sm:h-9 px-3 text-xs rounded-xl"
+              onClick={editCloseGuard.requestClose}
+              className="min-h-[44px] sm:min-h-[36px] px-3 text-xs rounded-xl"
             >
               Batal
             </Button>
@@ -1074,7 +1268,7 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
                 );
               }}
               disabled={updatePurchasingItemMutation.isPending}
-              className="h-10 sm:h-9 px-4 text-xs bg-amber-700 hover:bg-amber-800 text-white font-semibold rounded-xl"
+              className="min-h-[44px] sm:min-h-[36px] px-4 text-xs bg-amber-700 hover:bg-amber-800 text-white font-semibold rounded-xl"
             >
               {updatePurchasingItemMutation.isPending ? "Menyimpan..." : "Simpan Koreksi"}
             </Button>
@@ -1083,16 +1277,21 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
       </Dialog>
 
       {/* Modal Barang Tidak Ada / Batalkan */}
-      <Dialog open={!!cancelPurchasingTarget} onOpenChange={(open) => !open && setCancelPurchasingTarget(null)}>
-        <DialogContent className="w-[calc(100vw-1rem)] sm:max-w-md bg-white dark:bg-zinc-950 rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+      <Dialog
+        open={!!cancelPurchasingTarget}
+        onOpenChange={(open) => {
+          if (!open) cancelCloseGuard.requestClose();
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-1rem)] sm:max-w-md max-h-[92dvh] flex flex-col p-0 overflow-hidden bg-white dark:bg-zinc-950 rounded-2xl">
+          <DialogHeader className="px-5 pt-4 pb-3 border-b border-zinc-100 dark:border-zinc-800 shrink-0 text-left">
+            <DialogTitle className="text-base font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2 pr-6">
               <XCircle className="w-5 h-5 text-rose-700 dark:text-rose-400" /> Barang Tidak Ada / Batalkan
             </DialogTitle>
           </DialogHeader>
 
           {cancelPurchasingTarget && (
-            <div className="py-2 space-y-3">
+            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
               <div className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs">
                 <div className="font-bold text-zinc-900 dark:text-zinc-100">
                   {cancelPurchasingTarget.item_name}
@@ -1120,7 +1319,7 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
                       key={preset}
                       type="button"
                       onClick={() => setCancelPurchasingReason(preset)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                      className={`px-2.5 py-1.5 min-h-[36px] rounded-lg text-[11px] font-semibold border transition-colors ${
                         cancelPurchasingReason === preset
                           ? "border-rose-600 bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
                           : "border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
@@ -1140,12 +1339,12 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
             </div>
           )}
 
-          <DialogFooter className="flex items-center justify-end gap-2 pt-2">
+          <DialogFooter className="px-5 py-3 border-t border-zinc-100 dark:border-zinc-800 shrink-0 flex items-center justify-end gap-2">
             <Button
               type="button"
               variant="outline"
-              onClick={() => setCancelPurchasingTarget(null)}
-              className="h-10 sm:h-9 px-3 text-xs rounded-xl"
+              onClick={cancelCloseGuard.requestClose}
+              className="min-h-[44px] sm:min-h-[36px] px-3 text-xs rounded-xl"
             >
               Batal
             </Button>
@@ -1164,7 +1363,7 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
                 );
               }}
               disabled={cancelPurchasingItemMutation.isPending}
-              className="h-10 sm:h-9 px-4 text-xs bg-rose-700 hover:bg-rose-800 text-white font-semibold rounded-xl"
+              className="min-h-[44px] sm:min-h-[36px] px-4 text-xs bg-rose-700 hover:bg-rose-800 text-white font-semibold rounded-xl"
             >
               {cancelPurchasingItemMutation.isPending ? "Memproses..." : "Konfirmasi Tidak Ada"}
             </Button>
@@ -1172,241 +1371,202 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
         </DialogContent>
       </Dialog>
 
-      {/* Modal Tambah Barang Susulan */}
-      <Dialog open={isAddPurchasingOpen} onOpenChange={setIsAddPurchasingOpen}>
-        <DialogContent className="w-[calc(100vw-1rem)] sm:max-w-md bg-white dark:bg-zinc-950 rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
-              <Plus className="w-5 h-5 text-amber-700 dark:text-amber-400" /> Tambah Barang Susulan
-            </DialogTitle>
+      {/* Modal Tambah Barang Susulan (Format & UX disamakan dengan Listing Request Belanja) */}
+      <Dialog
+        open={isAddPurchasingOpen}
+        onOpenChange={(open) => {
+          if (!open) susulanCloseGuard.requestClose();
+        }}
+      >
+        <DialogContent
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            susulanQuickInputRef.current?.focus();
+          }}
+          className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:max-w-3xl lg:max-w-5xl max-h-[94dvh] flex flex-col p-0 overflow-hidden bg-background border-border shadow-xl rounded-xl"
+        >
+          <DialogHeader className="px-4 sm:px-6 py-3.5 border-b border-border/80 bg-background shrink-0 text-left">
+            <div className="pr-7">
+              <DialogTitle className="text-base font-bold tracking-tight text-foreground flex items-center gap-2">
+                <Plus className="w-4 h-4 text-amber-700 dark:text-amber-400" /> Tambah Barang Susulan
+              </DialogTitle>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Tambahkan beberapa barang susulan sekaligus dengan quick-add, stepper qty, kategori, dan supplier tujuan.
+              </p>
+            </div>
           </DialogHeader>
 
-          <div className="py-2 space-y-3">
-            <div className="space-y-1 relative">
-              <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                Nama Barang
-              </label>
-              <Input
-                value={addItemName}
-                onChange={(e) => {
-                  setAddItemName(e.target.value);
-                  setShowAddSuggestions(true);
-                }}
-                onFocus={() => setShowAddSuggestions(true)}
-                onBlur={() => setTimeout(() => setShowAddSuggestions(false), 150)}
-                placeholder="Ketik nama barang (Master Item atau barang baru)..."
-                className="text-xs h-10 sm:h-9"
-                autoFocus
-              />
-              {showAddSuggestions && isSearchTooShort(addItemName) && (
-                <div className="absolute z-50 left-0 right-0 top-full mt-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-xl shadow-xl px-3 py-2">
-                  <SearchMinCharHint query={addItemName} className="mt-0" />
+          <form
+            noValidate
+            onSubmit={handleSubmitSusulan}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                handleSubmitSusulan();
+              }
+            }}
+            className="flex-1 flex flex-col min-h-0 overflow-hidden"
+          >
+            <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-5">
+              {/* Target Request & Supplier Default Header */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-4 border-b border-border/70">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-foreground block">
+                    Gabungkan ke Request Belanja
+                  </label>
+                  <AdaptiveSelect
+                    value={susulanRequestId ? String(susulanRequestId) : "__AUTO__"}
+                    onValueChange={(val) =>
+                      setSusulanRequestId(val && val !== "__AUTO__" ? Number(val) : null)
+                    }
+                    options={activeRequestOptions}
+                    placeholder="Otomatis (Request aktif)"
+                    searchPlaceholder="Cari request..."
+                    className="h-10 sm:h-9 text-xs"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-foreground block">
+                    Supplier Default Item Susulan
+                  </label>
+                  <AdaptiveSelect
+                    value={susulanDefaultSupplierId ? String(susulanDefaultSupplierId) : "__UNASSIGNED__"}
+                    onValueChange={(val) =>
+                      setSusulanDefaultSupplierId(
+                        val && val !== "__UNASSIGNED__" ? Number(val) : null
+                      )
+                    }
+                    options={susulanSupplierOptions}
+                    placeholder="Belum Ditentukan"
+                    searchPlaceholder="Cari supplier..."
+                    className="h-10 sm:h-9 text-xs"
+                  />
+                </div>
+              </div>
+
+              {susulanValidationError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-900 dark:bg-rose-950/30 text-xs text-rose-800 dark:text-rose-300 flex items-center gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{susulanValidationError}</span>
                 </div>
               )}
-              {showAddSuggestions && getEffectiveSearchQuery(addItemName).length >= 2 && (
-                (() => {
-                  const effectiveItemQuery = getEffectiveSearchQuery(addItemName);
-                  const q = effectiveItemQuery.toLowerCase();
-                  const matches = itemSuggestions
-                    .filter(
-                      (s) =>
-                        s.item_name.toLowerCase().includes(q) ||
-                        (s.aliases && s.aliases.toLowerCase().includes(q))
-                    )
-                    .slice(0, 6);
-                  if (matches.length === 0) return null;
-                  return (
-                    <div className="absolute z-50 left-0 right-0 top-full mt-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-xl shadow-xl max-h-48 overflow-y-auto divide-y divide-zinc-100 dark:divide-zinc-800">
-                      {matches.map((s) => (
-                        <button
-                          key={s.item_name}
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => {
-                            setAddItemName(s.item_name);
-                            if (s.satuan_beli) setAddItemUnit(s.satuan_beli);
-                            if (s.category) setAddItemCategory(s.category);
-                            if (s.last_unit_price > 0) setAddItemPrice(s.last_unit_price);
-                            if (s.last_supplier && s.last_supplier !== "-" && !addItemSupplierId) {
-                              const supMatch = suppliers.find(
-                                (sup) => sup.name.toLowerCase() === s.last_supplier.toLowerCase()
-                              );
-                              if (supMatch) setAddItemSupplierId(supMatch.id);
-                            }
-                            setShowAddSuggestions(false);
-                          }}
-                          className="w-full text-left px-3 py-2 text-xs hover:bg-amber-50 dark:hover:bg-amber-950/30 flex items-center justify-between gap-2"
-                        >
-                          <div className="min-w-0">
-                            <div className="font-bold text-zinc-900 dark:text-zinc-100 truncate">
-                              <HighlightText text={s.item_name} query={effectiveItemQuery} />
-                            </div>
-                            <div className="text-[10px] text-zinc-500 truncate">
-                              <HighlightText text={s.category} query={effectiveItemQuery} /> • {s.satuan_beli || "Pcs"}
-                              {s.last_supplier && s.last_supplier !== "-" ? (
-                                <>
-                                  {" • "}
-                                  <HighlightText text={s.last_supplier} query={effectiveItemQuery} />
-                                </>
-                              ) : (
-                                ""
-                              )}
-                            </div>
-                          </div>
-                          {s.last_unit_price > 0 && (
-                            <span className="text-[11px] font-semibold text-emerald-700 shrink-0 tabular-nums">
-                              ~{formatRupiah(s.last_unit_price)}
-                            </span>
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  );
-                })()
-              )}
-            </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                  Jumlah (Qty)
-                </label>
-                <Input
-                  type="number"
-                  step="any"
-                  min="0.1"
-                  value={addItemQty}
-                  onChange={(e) => setAddItemQty(parseFloat(e.target.value) || 1)}
-                  className="text-xs h-10 sm:h-9 font-bold tabular-nums"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                  Satuan
-                </label>
-                <select
-                  value={addItemUnit}
-                  onChange={(e) => setAddItemUnit(e.target.value)}
-                  className="w-full h-10 sm:h-9 px-2.5 text-xs bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md font-semibold"
-                >
-                  {PURCHASING_UNITS.map((u) => (
-                    <option key={u} value={u}>
-                      {u}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                  Kategori
-                </label>
-                <select
-                  value={addItemCategory}
-                  onChange={(e) => setAddItemCategory(e.target.value)}
-                  className="w-full h-10 sm:h-9 px-2.5 text-xs bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md font-semibold"
-                >
-                  {(categories.length > 0
-                    ? categories
-                    : ["Bahan Kue", "Bahan Minuman", "Kemasan", "Kebersihan", "Operasional"]
-                  ).map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                  Supplier Terdaftar
-                </label>
-                <select
-                  value={addItemSupplierId ?? ""}
-                  onChange={(e) =>
-                    setAddItemSupplierId(e.target.value ? Number(e.target.value) : null)
-                  }
-                  className="w-full h-10 sm:h-9 px-2.5 text-xs bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md font-semibold"
-                >
-                  <option value="">Belum Ditentukan</option>
-                  {suppliers.map((sup) => (
-                    <option key={sup.id} value={sup.id}>
-                      {sup.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                Estimasi Harga Satuan (Opsional)
-              </label>
-              <Input
-                type="number"
-                value={addItemPrice ?? ""}
-                onChange={(e) =>
-                  setAddItemPrice(e.target.value ? Number(e.target.value) : undefined)
-                }
-                placeholder="Rp per satuan"
-                className="text-xs h-10 sm:h-9"
+              <PurchaseRequestItemsEditor
+                items={susulanItems}
+                onChange={(nextItems) => {
+                  setSusulanItems(nextItems);
+                  if (susulanValidationError) setSusulanValidationError(null);
+                }}
+                itemSuggestions={itemSuggestions}
+                categories={categories}
+                suppliers={suppliers}
+                defaultSupplierId={susulanDefaultSupplierId}
+                showProcurementFields={true}
+                quickQuery={susulanQuickQuery}
+                onQuickQueryChange={(val) => {
+                  setSusulanQuickQuery(val);
+                  if (susulanValidationError) setSusulanValidationError(null);
+                }}
+                quickInputRef={susulanQuickInputRef}
+                compactHeaderLabel="Daftar Barang Susulan"
+                emptyStateCopy="Belum ada barang susulan dalam daftar. Ketik nama bahan di kotak cepat di atas lalu tekan Enter."
               />
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                Catatan (Opsional)
-              </label>
-              <Input
-                value={addItemNotes}
-                onChange={(e) => setAddItemNotes(e.target.value)}
-                placeholder="Mis: Tambahan susulan dari dapur..."
-                className="text-xs h-10 sm:h-9"
-              />
-            </div>
-          </div>
+            <div className="px-4 sm:px-6 py-3 border-t border-border/80 bg-background shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                <span>
+                  Total{" "}
+                  <strong className="text-foreground">
+                    {susulanFooterSummary.totalItems}
+                  </strong>{" "}
+                  barang susulan
+                </span>
+                {susulanFooterSummary.estimatedTotal > 0 && (
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                    Est. ~{formatRupiah(susulanFooterSummary.estimatedTotal)}
+                  </span>
+                )}
+              </div>
 
-          <DialogFooter className="flex items-center justify-end gap-2 pt-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setIsAddPurchasingOpen(false)}
-              className="h-10 sm:h-9 px-3 text-xs rounded-xl"
-            >
-              Batal
-            </Button>
-            <Button
-              type="button"
-              onClick={() => {
-                if (!addItemName.trim() || addItemQty <= 0) {
-                  toast.error("Nama barang dan jumlah (> 0) wajib diisi.");
-                  return;
-                }
-                addPurchasingItemMutation.mutate(
-                  {
-                    item_name: addItemName.trim(),
-                    qty: addItemQty,
-                    unit: addItemUnit,
-                    category: addItemCategory,
-                    supplier_id: addItemSupplierId,
-                    estimated_price: addItemPrice,
-                    notes: addItemNotes.trim() || "-",
-                  },
-                  {
-                    onSuccess: () => setIsAddPurchasingOpen(false),
-                  }
-                );
-              }}
-              disabled={addPurchasingItemMutation.isPending}
-              className="h-10 sm:h-9 px-4 text-xs bg-amber-700 hover:bg-amber-800 text-white font-semibold rounded-xl"
-            >
-              {addPurchasingItemMutation.isPending ? "Menyimpan..." : "Tambah ke Purchasing"}
-            </Button>
-          </DialogFooter>
+              <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={susulanCloseGuard.requestClose}
+                  disabled={addPurchasingItemsBatchMutation.isPending}
+                  className="min-h-[44px] sm:min-h-[36px] px-4 text-xs font-medium"
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={addPurchasingItemsBatchMutation.isPending}
+                  className="min-h-[44px] sm:min-h-[36px] px-5 text-xs bg-amber-700 hover:bg-amber-800 text-white font-semibold flex items-center gap-2"
+                >
+                  <span>
+                    {addPurchasingItemsBatchMutation.isPending
+                      ? "Menyimpan..."
+                      : "Tambah ke Antrean Purchasing"}
+                  </span>
+                  {!addPurchasingItemsBatchMutation.isPending && (
+                    <kbd className="hidden sm:inline-block text-[10px] font-mono opacity-80 px-1.5 py-0.5 rounded bg-background/20">
+                      Ctrl/⌘+↵
+                    </kbd>
+                  )}
+                </Button>
+              </div>
+            </div>
+          </form>
         </DialogContent>
       </Dialog>
+
+      <DirtyCloseConfirmDialog
+        open={assignCloseGuard.confirmOpen}
+        onOpenChange={assignCloseGuard.setConfirmOpen}
+        onConfirmDiscard={assignCloseGuard.confirmDiscard}
+        onCancel={assignCloseGuard.cancelDiscard}
+      />
+
+      <DirtyCloseConfirmDialog
+        open={editCloseGuard.confirmOpen}
+        onOpenChange={editCloseGuard.setConfirmOpen}
+        onConfirmDiscard={editCloseGuard.confirmDiscard}
+        onCancel={editCloseGuard.cancelDiscard}
+      />
+
+      <DirtyCloseConfirmDialog
+        open={cancelCloseGuard.confirmOpen}
+        onOpenChange={cancelCloseGuard.setConfirmOpen}
+        onConfirmDiscard={cancelCloseGuard.confirmDiscard}
+        onCancel={cancelCloseGuard.cancelDiscard}
+      />
+
+      <DirtyCloseConfirmDialog
+        open={susulanCloseGuard.confirmOpen}
+        onOpenChange={susulanCloseGuard.setConfirmOpen}
+        onConfirmDiscard={susulanCloseGuard.confirmDiscard}
+        onCancel={susulanCloseGuard.cancelDiscard}
+      />
+
+      <RequestDetailModal
+        requestId={activeDetailId}
+        isOpen={Boolean(activeDetailId)}
+        onClose={() => {
+          setSelectedDetailId(null);
+          clearRequestIdParam();
+        }}
+        mode="purchasing"
+        canOpenWarehouse={canOpenWarehouse}
+        isMutating={markOrderedMutation.isPending || fulfillMutation.isPending}
+        onMarkOrdered={(ids) => markOrderedMutation.mutate(ids)}
+        onOpenCheckBarang={(reqId) => navigate(`/gudang?request_id=${reqId}`)}
+        onFulfill={(r) => fulfillMutation.mutate(r.id)}
+      />
     </div>
   );
 };

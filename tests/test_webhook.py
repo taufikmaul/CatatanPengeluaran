@@ -391,6 +391,43 @@ class TestCallbackQuery:
         # Dedup: callback dengan id sama hanya diproses sekali.
         assert handled == ["cb-1"]
 
+    async def test_request_belanja_topic_callbacks_are_processed_without_login(
+        self, client, db, telegram_spy, monkeypatch
+    ):
+        from app.config import settings
+
+        handled: list[str] = []
+
+        async def fake_handle_callback(cb, session):
+            handled.append(cb["data"])
+
+        monkeypatch.setattr(
+            webhook_module, "handle_callback_query", fake_handle_callback
+        )
+        monkeypatch.setattr(settings, "request_belanja_chat_id", "-100999888")
+        monkeypatch.setattr(settings, "request_belanja_thread_id", 4947)
+
+        for idx, cb_data in enumerate(
+            ["req_ord:42", "req_ref:42", "req_ful:42", "req_app:42"], start=10
+        ):
+            update = {
+                "callback_query": {
+                    "id": f"cb-req-{idx}",
+                    "from": {"id": 888000 + idx, "first_name": "Purchasing"},
+                    "message": {
+                        "message_id": 500 + idx,
+                        "message_thread_id": 4947,
+                        "chat": {"id": -100999888, "type": "supergroup"},
+                    },
+                    "data": cb_data,
+                }
+            }
+            resp = await client.post("/webhook", json=update)
+            assert resp.status_code == 200
+            await asyncio.sleep(0)
+
+        assert handled == ["req_ord:42", "req_ref:42", "req_ful:42", "req_app:42"]
+
     async def test_unknown_update_type_is_acknowledged(self, client):
         response = await client.post("/webhook", json={"update_id": 99})
         assert response.status_code == 200

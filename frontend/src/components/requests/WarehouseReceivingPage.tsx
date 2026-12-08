@@ -1,7 +1,17 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { getPurchaseRequestDetail } from "@/lib/api";
 import { PurchaseRequestItem } from "@/types";
 import { usePurchaseRequestWorkflow } from "@/components/requests/usePurchaseRequestWorkflow";
+import {
+  RequestDetailModal,
+  useRequestIdQueryParam,
+} from "@/components/requests/RequestDetailModal";
+import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
@@ -35,8 +45,10 @@ interface WarehouseReceivingPageProps {
 export const WarehouseReceivingPage: React.FC<WarehouseReceivingPageProps> = ({
   currentUser = "",
 }) => {
+  const { requestIdFromUrl, clearRequestIdParam } = useRequestIdQueryParam();
   const [warehouseSearch, setWarehouseSearch] = useState("");
   const [warehouseStatusFilter, setWarehouseStatusFilter] = useState<"ALL" | "PENDING" | "RECEIVED">("PENDING");
+  const [detailRequestId, setDetailRequestId] = useState<number | null>(null);
 
   // Receive modal state
   const [receiveDialogItem, setReceiveDialogItem] = useState<PurchaseRequestItem | null>(null);
@@ -44,6 +56,8 @@ export const WarehouseReceivingPage: React.FC<WarehouseReceivingPageProps> = ({
   const [receiveExpDate, setReceiveExpDate] = useState<string>("");
   const [receiveInspector, setReceiveInspector] = useState<string>(currentUser || "Staf Gudang");
   const [receiveNotes, setReceiveNotes] = useState<string>("");
+  const receiveSnapshotRef = useRef<string>("");
+  const autoOpenedForRequestRef = useRef<number | null>(null);
 
   const {
     queryClient,
@@ -56,13 +70,25 @@ export const WarehouseReceivingPage: React.FC<WarehouseReceivingPageProps> = ({
     warehouseSearch,
   });
 
+  const { data: focusedRequest } = useQuery({
+    queryKey: ["purchase-request-detail", requestIdFromUrl],
+    queryFn: () => getPurchaseRequestDetail(requestIdFromUrl!),
+    enabled: Boolean(requestIdFromUrl),
+    staleTime: 10_000,
+  });
+
+  const scopedWarehouseItems = useMemo(() => {
+    if (!requestIdFromUrl) return warehouseItems;
+    return warehouseItems.filter((it) => it.request_id === requestIdFromUrl);
+  }, [warehouseItems, requestIdFromUrl]);
+
   const summary = useMemo(() => {
     let pending = 0;
     let received = 0;
     let variance = 0;
     let missingExp = 0;
 
-    for (const it of warehouseItems) {
+    for (const it of scopedWarehouseItems) {
       if (it.receiving_status === "PENDING") {
         pending += 1;
       } else {
@@ -77,23 +103,68 @@ export const WarehouseReceivingPage: React.FC<WarehouseReceivingPageProps> = ({
     }
 
     return { pending, received, variance, missingExp };
-  }, [warehouseItems]);
+  }, [scopedWarehouseItems]);
 
   const filteredItems = useMemo(() => {
-    return warehouseItems.filter((item) => {
+    return scopedWarehouseItems.filter((item) => {
       if (warehouseStatusFilter === "PENDING") return item.receiving_status === "PENDING";
       if (warehouseStatusFilter === "RECEIVED") return item.receiving_status !== "PENDING";
       return true;
     });
-  }, [warehouseItems, warehouseStatusFilter]);
+  }, [scopedWarehouseItems, warehouseStatusFilter]);
 
   const handleOpenReceiveDialog = (item: PurchaseRequestItem) => {
+    const nextQty = item.qty_received ?? item.qty;
+    const nextExp = item.expired_date || "";
+    const nextInspector = currentUser || "Staf Gudang";
+    const nextNotes = item.receiving_notes === "-" ? "" : item.receiving_notes || "";
     setReceiveDialogItem(item);
-    setReceiveQty(item.qty_received ?? item.qty);
-    setReceiveExpDate(item.expired_date || "");
-    setReceiveInspector(currentUser || "Staf Gudang");
-    setReceiveNotes(item.receiving_notes === "-" ? "" : item.receiving_notes || "");
+    setReceiveQty(nextQty);
+    setReceiveExpDate(nextExp);
+    setReceiveInspector(nextInspector);
+    setReceiveNotes(nextNotes);
+    receiveSnapshotRef.current = JSON.stringify({
+      qty: nextQty,
+      exp: nextExp,
+      inspector: nextInspector,
+      notes: nextNotes,
+    });
   };
+
+  useEffect(() => {
+    if (!requestIdFromUrl || isLoadingWarehouse) return;
+    if (autoOpenedForRequestRef.current === requestIdFromUrl) return;
+    autoOpenedForRequestRef.current = requestIdFromUrl;
+
+    const matching = warehouseItems.filter((it) => it.request_id === requestIdFromUrl);
+    const pendingItems = matching.filter((it) => it.receiving_status === "PENDING");
+    if (matching.length > 0 && pendingItems.length === 0) {
+      setWarehouseStatusFilter("ALL");
+    } else if (pendingItems.length > 0) {
+      setWarehouseStatusFilter("PENDING");
+    }
+    if (pendingItems.length === 1) {
+      handleOpenReceiveDialog(pendingItems[0]);
+    }
+  }, [requestIdFromUrl, isLoadingWarehouse, warehouseItems]);
+
+  const isReceiveDirty = Boolean(
+    receiveDialogItem &&
+      JSON.stringify({
+        qty: receiveQty,
+        exp: receiveExpDate,
+        inspector: receiveInspector,
+        notes: receiveNotes,
+      }) !== receiveSnapshotRef.current
+  );
+
+  const {
+    confirmOpen: receiveConfirmOpen,
+    setConfirmOpen: setReceiveConfirmOpen,
+    requestClose: requestCloseReceive,
+    confirmDiscard: confirmReceiveDiscard,
+    cancelDiscard: cancelReceiveDiscard,
+  } = useDirtyCloseConfirm(isReceiveDirty, () => setReceiveDialogItem(null));
 
   const handleSubmitReceive = () => {
     if (!receiveDialogItem) return;
@@ -119,6 +190,52 @@ export const WarehouseReceivingPage: React.FC<WarehouseReceivingPageProps> = ({
 
   return (
     <div className="space-y-3 max-w-6xl mx-auto pb-8">
+      {/* Banner Fokus Cek Barang dari Telegram (?request_id=) */}
+      {requestIdFromUrl && (
+        <div className="p-3.5 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/70 dark:bg-blue-950/25 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="space-y-0.5 text-xs">
+            <div className="font-bold text-blue-950 dark:text-blue-200 flex flex-wrap items-center gap-2">
+              <PackageCheck className="w-4 h-4 text-blue-700 dark:text-blue-400 shrink-0" />
+              <span>
+                Fokus Cek Barang:{" "}
+                {focusedRequest
+                  ? `${focusedRequest.request_number} - ${focusedRequest.title}`
+                  : `Request #${requestIdFromUrl}`}
+              </span>
+              <Badge variant="outline" className="text-[10px] border-blue-300 bg-white dark:bg-zinc-900">
+                Diperiksa {summary.received}/{scopedWarehouseItems.length} item dipesan
+              </Badge>
+            </div>
+            {focusedRequest &&
+              (focusedRequest.items || []).some((it) => it.order_status === "PENDING") && (
+                <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                  Catatan: Sebagian item di request ini belum ditandai DIPESAN oleh Purchasing sehingga belum muncul di daftar cek gudang.
+                </p>
+              )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setDetailRequestId(requestIdFromUrl)}
+              className="h-9 px-3 text-xs rounded-lg bg-white dark:bg-zinc-900"
+            >
+              Lihat Detail Request
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={clearRequestIdParam}
+              className="h-9 px-3 text-xs rounded-lg bg-white dark:bg-zinc-900"
+            >
+              Lihat Semua Kedatangan
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Action Toolbar */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2">
@@ -404,16 +521,21 @@ export const WarehouseReceivingPage: React.FC<WarehouseReceivingPageProps> = ({
       )}
 
       {/* Modal Pemeriksaan Fisik & Exp Date */}
-      <Dialog open={!!receiveDialogItem} onOpenChange={(open) => !open && setReceiveDialogItem(null)}>
-        <DialogContent className="w-[calc(100vw-1rem)] sm:max-w-md bg-white dark:bg-zinc-950 rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+      <Dialog
+        open={!!receiveDialogItem}
+        onOpenChange={(open) => {
+          if (!open) requestCloseReceive();
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-1rem)] sm:max-w-md max-h-[92dvh] flex flex-col p-0 overflow-hidden bg-white dark:bg-zinc-950 rounded-2xl">
+          <DialogHeader className="px-5 pt-4 pb-3 border-b border-zinc-100 dark:border-zinc-800 shrink-0 text-left">
+            <DialogTitle className="text-base font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2 pr-6">
               <PackageCheck className="w-5 h-5 text-blue-700 dark:text-blue-400" /> Pemeriksaan Fisik Barang
             </DialogTitle>
           </DialogHeader>
 
           {receiveDialogItem && (
-            <div className="py-2 space-y-4">
+            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
               <div className="p-3 bg-zinc-50 dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-zinc-900 dark:text-zinc-100">
@@ -515,12 +637,12 @@ export const WarehouseReceivingPage: React.FC<WarehouseReceivingPageProps> = ({
             </div>
           )}
 
-          <DialogFooter className="flex items-center justify-end gap-2 pt-2">
+          <DialogFooter className="px-5 py-3 border-t border-zinc-100 dark:border-zinc-800 shrink-0 flex items-center justify-end gap-2">
             <Button
               type="button"
               variant="outline"
-              onClick={() => setReceiveDialogItem(null)}
-              className="h-10 sm:h-9 px-3 text-xs rounded-xl"
+              onClick={requestCloseReceive}
+              className="min-h-[44px] sm:min-h-[36px] px-3 text-xs rounded-xl"
             >
               Batal
             </Button>
@@ -528,13 +650,27 @@ export const WarehouseReceivingPage: React.FC<WarehouseReceivingPageProps> = ({
               type="button"
               onClick={handleSubmitReceive}
               disabled={receiveItemMutation.isPending}
-              className="h-10 sm:h-9 px-4 text-xs bg-blue-700 hover:bg-blue-800 text-white font-semibold rounded-xl"
+              className="min-h-[44px] sm:min-h-[36px] px-4 text-xs bg-blue-700 hover:bg-blue-800 text-white font-semibold rounded-xl"
             >
               {receiveItemMutation.isPending ? "Menyimpan..." : "Simpan Pemeriksaan"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DirtyCloseConfirmDialog
+        open={receiveConfirmOpen}
+        onOpenChange={setReceiveConfirmOpen}
+        onConfirmDiscard={confirmReceiveDiscard}
+        onCancel={cancelReceiveDiscard}
+      />
+
+      <RequestDetailModal
+        requestId={detailRequestId}
+        isOpen={Boolean(detailRequestId)}
+        onClose={() => setDetailRequestId(null)}
+        mode="gudang"
+      />
     </div>
   );
 };

@@ -13,6 +13,10 @@ import {
   formatRupiah,
   toLocalDateTimeInputValue,
 } from "@/lib/formatters";
+import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -211,6 +215,60 @@ export const ReimburseSettleModal: React.FC<ReimburseSettleModalProps> = ({
   const [notes, setNotes] = useState<string>("");
   const [isUploadingProof, setIsUploadingProof] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [initialSnapshot, setInitialSnapshot] = useState<string | null>(null);
+
+  const currentSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        reimbursedAt,
+        bankAccountId,
+        reimbursedBy,
+        payMethod,
+        referenceNo,
+        toAccount,
+        adminFee,
+        proofUrl,
+        proofName,
+        notes,
+      }),
+    [
+      reimbursedAt,
+      bankAccountId,
+      reimbursedBy,
+      payMethod,
+      referenceNo,
+      toAccount,
+      adminFee,
+      proofUrl,
+      proofName,
+      notes,
+    ]
+  );
+
+  useEffect(() => {
+    if (!open) {
+      setInitialSnapshot(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setInitialSnapshot((prev) => prev ?? currentSnapshot);
+    }, 40);
+    return () => window.clearTimeout(timer);
+    // Capture resting baseline once right after open initialization settles
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, mode, firstItem, existingBatchAdminFee]);
+
+  const isDirty = Boolean(
+    open && initialSnapshot !== null && currentSnapshot !== initialSnapshot
+  );
+
+  const {
+    confirmOpen,
+    setConfirmOpen,
+    requestClose,
+    confirmDiscard,
+    cancelDiscard,
+  } = useDirtyCloseConfirm(isDirty, () => onOpenChange(false));
 
   useEffect(() => {
     if (!open) return;
@@ -442,7 +500,13 @@ export const ReimburseSettleModal: React.FC<ReimburseSettleModalProps> = ({
   const isProofPdf = isPdfProof(proofUrl, proofName);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) requestClose();
+        }}
+      >
       <DialogContent className="sm:max-w-2xl max-h-[92vh] overflow-y-auto bg-[var(--ledger-surface)] border-[color:var(--ledger-hairline)] p-4 sm:p-6">
         <DialogHeader>
           <div className="flex items-center gap-2">
@@ -468,7 +532,7 @@ export const ReimburseSettleModal: React.FC<ReimburseSettleModalProps> = ({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4 mt-1">
+        <form noValidate onSubmit={handleSubmit} className="space-y-4 mt-1">
           {/* Summary Strip */}
           <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-recessed)] p-3.5 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -713,7 +777,7 @@ export const ReimburseSettleModal: React.FC<ReimburseSettleModalProps> = ({
                   id="reimb-fee"
                   type="number"
                   min={0}
-                  step="100"
+                  step="any"
                   value={adminFee}
                   onChange={(e) => setAdminFee(e.target.value)}
                   className="min-h-[44px] sm:min-h-[38px] text-xs font-mono-ledger bg-[var(--ledger-surface)]"
@@ -880,7 +944,7 @@ export const ReimburseSettleModal: React.FC<ReimburseSettleModalProps> = ({
             <Button
               type="button"
               variant="outline"
-              onClick={() => onOpenChange(false)}
+              onClick={requestClose}
               disabled={mutation.isPending || isUploadingProof}
               className="min-h-[44px] sm:min-h-[38px] text-xs"
             >
@@ -911,5 +975,13 @@ export const ReimburseSettleModal: React.FC<ReimburseSettleModalProps> = ({
         </form>
       </DialogContent>
     </Dialog>
+
+      <DirtyCloseConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        onConfirmDiscard={confirmDiscard}
+        onCancel={cancelDiscard}
+      />
+    </>
   );
 };

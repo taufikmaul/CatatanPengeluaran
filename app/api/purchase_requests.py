@@ -24,6 +24,7 @@ from app.api.schemas import (
     PurchasingSupplierOptionsResponse,
     PurchasingItemUpdateInput,
     PurchasingItemCreateInput,
+    PurchasingBatchItemCreateInput,
     PurchasingItemCancelInput,
     PurchasingMarkOrderedInput,
     PurchasingWhatsAppTemplateInput,
@@ -83,6 +84,9 @@ def _to_response_dict(req) -> dict:
         "reject_reason": req.reject_reason,
         "expense_id": req.expense_id,
         "fulfilled_at": req.fulfilled_at,
+        "topic_tg_chat_id": getattr(req, "topic_tg_chat_id", None),
+        "topic_tg_thread_id": getattr(req, "topic_tg_thread_id", None),
+        "topic_tg_message_id": getattr(req, "topic_tg_message_id", None),
         "created_at": req.created_at,
         "updated_at": req.updated_at,
         "items": items_list,
@@ -276,6 +280,33 @@ async def add_purchasing_item_endpoint(
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err))
     return PurchaseRequestItemResponse(**_item_to_dict(created))
+
+
+@router.post(
+    "/purchasing/items/batch",
+    response_model=list[PurchaseRequestItemResponse],
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_roles("admin", "purchasing"))],
+)
+async def add_purchasing_items_batch_endpoint(
+    payload: PurchasingBatchItemCreateInput,
+    db: AsyncSession = Depends(get_db),
+    role: str = Depends(get_current_role),
+):
+    """Purchasing menambahkan beberapa item susulan sekaligus ke antrean belanja."""
+    try:
+        items_payload = [it.model_dump() for it in payload.items]
+        created_list = await purchase_request_service.add_purchasing_items_batch(
+            db,
+            items_data=items_payload,
+            request_id=payload.request_id,
+            default_supplier_id=payload.supplier_id,
+            default_supplier_name=payload.supplier_name,
+            actor=f"Purchasing ({role})",
+        )
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+    return [PurchaseRequestItemResponse(**_item_to_dict(it)) for it in created_list]
 
 
 @router.patch(
@@ -576,9 +607,11 @@ async def update_purchase_request(
             )
             if was_draft and fresh.status == "PENDING":
                 await notify_new_purchase_request(fresh)
+                await purchase_request_service._persist_tg_tracking(db, fresh)
             elif fresh.status != "DRAFT":
                 actor = "Owner / Manager" if role == "admin" else f"Staf ({role})"
                 await notify_purchase_request_updated(fresh, actor=actor)
+                await purchase_request_service._persist_tg_tracking(db, fresh)
         except Exception:
             pass
     return PurchaseRequestResponse(**_to_response_dict(fresh))

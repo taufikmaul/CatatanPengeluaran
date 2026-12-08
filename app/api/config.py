@@ -85,6 +85,10 @@ ENV_MAP = {
     "staff_password": "STAFF_PASSWORD",
     "request_belanja_chat_id": "REQUEST_BELANJA_CHAT_ID",
     "request_belanja_thread_id": "REQUEST_BELANJA_THREAD_ID",
+    "produksi_chat_id": "PRODUKSI_CHAT_ID",
+    "produksi_thread_ids": "PRODUKSI_THREAD_IDS",
+    "produksi_reminder_enabled": "PRODUKSI_REMINDER_ENABLED",
+    "produksi_reminder_hour": "PRODUKSI_REMINDER_HOUR",
     "webhook_url": "WEBHOOK_URL",
     "monthly_budget_limit": "MONTHLY_BUDGET_LIMIT",
     "asset_capitalization_threshold": "ASSET_CAPITALIZATION_THRESHOLD",
@@ -222,6 +226,10 @@ async def get_system_config(
         "staff_password_configured": bool(settings.staff_password),
         "request_belanja_chat_id": settings.request_belanja_chat_id or "",
         "request_belanja_thread_id": settings.request_belanja_thread_id,
+        "produksi_chat_id": settings.produksi_chat_id or "",
+        "produksi_thread_ids": settings.produksi_thread_ids or "",
+        "produksi_reminder_enabled": bool(settings.produksi_reminder_enabled),
+        "produksi_reminder_hour": int(settings.produksi_reminder_hour),
         "webhook_url": settings.webhook_url or "",
         # AI
         "ai_provider": "Sumopod AI",
@@ -307,7 +315,13 @@ async def update_system_config(
             # Update runtime settings
             if hasattr(settings, attr):
                 current_attr = getattr(settings, attr)
-                if isinstance(current_attr, int) and str_val.isdigit():
+                if isinstance(current_attr, bool):
+                    bool_val = val if isinstance(val, bool) else str_val.lower() in ("1", "true", "yes", "on")
+                    setattr(settings, attr, bool_val)
+                    env_updates[env_key] = "true" if bool_val else "false"
+                    os.environ[env_key] = env_updates[env_key]
+                    db_updates[attr] = env_updates[env_key]
+                elif isinstance(current_attr, int) and str_val.isdigit():
                     setattr(settings, attr, int(str_val))
                 elif current_attr is None and str_val.isdigit():
                     setattr(settings, attr, int(str_val))
@@ -340,6 +354,13 @@ async def update_system_config(
                 await set_webhook(settings.webhook_url)
             except Exception:
                 pass
+
+    if "PRODUKSI_REMINDER_HOUR" in env_updates or "PRODUKSI_REMINDER_ENABLED" in env_updates:
+        try:
+            from app.scheduler.jobs import refresh_production_reminder_job
+            refresh_production_reminder_job()
+        except Exception:
+            pass
 
     return {
         "ok": True,

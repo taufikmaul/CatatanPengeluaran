@@ -4,149 +4,178 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
+    /* Core Shadcn / Tailwind Semantic Tokens — Editorial Paper & Ink + Forest Emerald */
+    --background: 42 38% 95%;
+    --foreground: 220 20% 12%;
 
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card: 40 100% 99%;
+    --card-foreground: 220 20% 12%;
 
-    --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
+    --popover: 40 100% 99%;
+    --popover-foreground: 220 20% 12%;
 
-    --primary: 221.2 83.2% 53.3%;
-    --primary-foreground: 210 40% 98%;
+    --primary: 161 75% 24%;
+    --primary-foreground: 0 0% 100%;
 
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
+    --secondary: 40 27% 91%;
+    --secondary-foreground: 220 20% 14%;
 
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
+    --muted: 40 27% 91%;
+    --muted-foreground: 222 11% 38%;
 
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
+    --accent: 155 34% 92%;
+    --accent-foreground: 161 76% 18%;
 
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: var(--color-red-800);
+    --destructive: 356 67% 42%;
+    --destructive-foreground: 0 0% 100%;
 
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 221.2 83.2% 53.3%;
+    --border: 41 21% 85%;
+    --input: 41 18% 78%;
+    --ring: 161 75% 24%;
 
     --radius: 0.75rem;
 
-    --sidebar-background: 0 0% 98%;
+    /* Sidebar Surface Tokens */
+    --sidebar-background: 40 100% 99%;
+    --sidebar-foreground: 220 18% 20%;
+    --sidebar-primary: 161 75% 24%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 40 27% 91%;
+    --sidebar-accent-foreground: 220 20% 12%;
+    --sidebar-border: 41 21% 85%;
+    --sidebar-ring: 161 75% 24%;
 
-    --sidebar-foreground: 240 5.3% 26.1%;
+    /* Semantic Status Colors */
+    --success: #0F6B4E;
+    --success-foreground: #0B533C;
+    --info: #2B547E;
+    --info-foreground: #1D3D5E;
+    --warning: #9A5A0A;
+    --warning-foreground: #6E3F05;
+    --invert: #181C24;
+    --invert-foreground: #FFFDF9;
 
-    --sidebar-primary: 240 5.9% 10%;
+    /* Catatan Kerja Brand Tokens (WCAG AA verified) */
+    --brand-accent: #0F6B4E;
+    --brand-accent-hover: #0B563E;
+    --brand-accent-ink: #0F6B4E;
+    --brand-soft: #E6F2ED;
+    --brand-soft-border: #B5D9CA;
+    --brand-soft-ink: #0B533C;
 
-    --sidebar-primary-foreground: 0 0% 98%;
+    /* Editorial Paper & Ink Ledger Tokens */
+    --ledger-canvas: #F7F4ED;
+    --ledger-surface: #FFFDF9;
+    --ledger-recessed: #EFEAE0;
+    --ledger-ink: #181C24;
+    --ledger-muted: #575D6B;
+    --ledger-hairline: #E2DDD2;
+    --ledger-anchor: #16211D;
+    --ledger-anchor-ink: #F5F2EB;
+    --ledger-anchor-muted: #B6C2BC;
 
-    --sidebar-accent: 240 4.8% 95.9%;
-
-    --sidebar-accent-foreground: 240 5.9% 10%;
-
-    --sidebar-border: 220 13% 91%;
-
-    --sidebar-ring: 217.2 91.2% 59.8%;
-
-    --success: var(--color-emerald-500);
-
-    --success-foreground: var(--color-emerald-900);
-
-    --info: var(--color-violet-500);
-
-    --info-foreground: var(--color-violet-900);
-
-    --warning: var(--color-yellow-500);
-
-    --warning-foreground: var(--color-yellow-900);
-
-    --invert: var(--color-zinc-900);
-
-    --invert-foreground: var(--color-zinc-50);
-
-    /* Editorial Ledger OKLCH Tokens (WCAG AA verified) */
-    --ledger-canvas: oklch(0.985 0.004 85);
-    --ledger-surface: oklch(0.996 0.002 85);
-    --ledger-recessed: oklch(0.962 0.006 85);
-    --ledger-ink: oklch(0.19 0.014 255);
-    --ledger-muted: oklch(0.46 0.015 255);
-    --ledger-hairline: oklch(0.89 0.008 85);
-
-    --signal-unpaid: oklch(0.49 0.19 18);
-    --signal-unpaid-soft: oklch(0.965 0.018 18);
-    --signal-talangan: oklch(0.46 0.17 290);
-    --signal-talangan-soft: oklch(0.965 0.018 290);
-    --signal-dp: oklch(0.49 0.14 62);
-    --signal-dp-soft: oklch(0.968 0.025 72);
-    --signal-cleared: oklch(0.47 0.13 155);
-    --signal-cleared-soft: oklch(0.962 0.022 155);
+    /* Transactional Signals */
+    --signal-unpaid: #B4232C;
+    --signal-unpaid-soft: #FDF0F0;
+    --signal-unpaid-border: #F2BFC2;
+    --signal-talangan: #5C3D99;
+    --signal-talangan-soft: #F3EFFB;
+    --signal-talangan-border: #D5C8F0;
+    --signal-dp: #9A5A0A;
+    --signal-dp-soft: #FEF5E6;
+    --signal-dp-border: #F0D29C;
+    --signal-cleared: #0F6B4E;
+    --signal-cleared-soft: #E6F2ED;
+    --signal-cleared-border: #B5D9CA;
+    --signal-transfer: #2B547E;
+    --signal-transfer-soft: #EDF3F9;
+    --signal-transfer-border: #C2D6EA;
 
     --ease-ledger: cubic-bezier(0.23, 1, 0.32, 1);
   }
 
   .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
+    --background: 204 17% 8%;
+    --foreground: 40 24% 93%;
 
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
+    --card: 207 16% 11%;
+    --card-foreground: 40 24% 93%;
 
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
+    --popover: 207 16% 11%;
+    --popover-foreground: 40 24% 93%;
 
-    --primary: 217.2 91.2% 59.8%;
-    --primary-foreground: 222.2 47.4% 11.2%;
+    --primary: 160 70% 28%;
+    --primary-foreground: 0 0% 100%;
 
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
+    --secondary: 205 16% 15%;
+    --secondary-foreground: 40 24% 93%;
 
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
+    --muted: 205 16% 15%;
+    --muted-foreground: 211 13% 68%;
 
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
+    --accent: 162 31% 13%;
+    --accent-foreground: 158 56% 59%;
 
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: var(--color-red-600);
+    --destructive: 356 68% 48%;
+    --destructive-foreground: 0 0% 100%;
 
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 224.3 76.3% 48%;
-    --sidebar-background: 240 5.9% 10%;
-    --sidebar-foreground: 240 4.8% 95.9%;
-    --sidebar-primary: 224.3 76.3% 48%;
+    --border: 208 14% 21%;
+    --input: 208 14% 26%;
+    --ring: 158 56% 59%;
+
+    --sidebar-background: 207 16% 11%;
+    --sidebar-foreground: 40 24% 93%;
+    --sidebar-primary: 160 70% 28%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 240 3.7% 15.9%;
-    --sidebar-accent-foreground: 240 4.8% 95.9%;
-    --sidebar-border: 240 3.7% 15.9%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
-    --success: var(--color-emerald-500);
-    --success-foreground: var(--color-emerald-600);
-    --info: var(--color-violet-500);
-    --info-foreground: var(--color-violet-600);
-    --warning: var(--color-yellow-500);
-    --warning-foreground: var(--color-yellow-600);
-    --invert: var(--color-zinc-700);
-    --invert-foreground: var(--color-zinc-50);
+    --sidebar-accent: 205 16% 15%;
+    --sidebar-accent-foreground: 40 24% 93%;
+    --sidebar-border: 208 14% 21%;
+    --sidebar-ring: 158 56% 59%;
 
-    /* Editorial Ledger OKLCH Tokens — Dark Mode (WCAG AA verified) */
-    --ledger-canvas: oklch(0.145 0.013 255);
-    --ledger-surface: oklch(0.185 0.015 255);
-    --ledger-recessed: oklch(0.22 0.016 255);
-    --ledger-ink: oklch(0.955 0.006 85);
-    --ledger-muted: oklch(0.73 0.014 255);
-    --ledger-hairline: oklch(0.29 0.015 255);
+    --success: #5FD0A8;
+    --success-foreground: #5FD0A8;
+    --info: #78AEE6;
+    --info-foreground: #78AEE6;
+    --warning: #F2B45A;
+    --warning-foreground: #F2B45A;
+    --invert: #21282D;
+    --invert-foreground: #F2EFE9;
 
-    --signal-unpaid: oklch(0.76 0.16 18);
-    --signal-unpaid-soft: oklch(0.24 0.045 18);
-    --signal-talangan: oklch(0.78 0.14 290);
-    --signal-talangan-soft: oklch(0.24 0.045 290);
-    --signal-dp: oklch(0.80 0.13 72);
-    --signal-dp-soft: oklch(0.25 0.045 72);
-    --signal-cleared: oklch(0.77 0.13 155);
-    --signal-cleared-soft: oklch(0.23 0.04 155);
+    /* Catatan Kerja Brand Tokens — Dark Mode */
+    --brand-accent: #157A59;
+    --brand-accent-hover: #1B926B;
+    --brand-accent-ink: #5FD0A8;
+    --brand-soft: #162A24;
+    --brand-soft-border: #254F41;
+    --brand-soft-ink: #5FD0A8;
+
+    /* Editorial Paper & Ink Ledger Tokens — Dark Mode (WCAG AA verified) */
+    --ledger-canvas: #111518;
+    --ledger-surface: #181D21;
+    --ledger-recessed: #21282D;
+    --ledger-ink: #F2EFE9;
+    --ledger-muted: #A3ADB8;
+    --ledger-hairline: #2D353C;
+    --ledger-anchor: #131B18;
+    --ledger-anchor-ink: #F2EFE9;
+    --ledger-anchor-muted: #A3B5AE;
+
+    /* Transactional Signals — Dark Mode */
+    --signal-unpaid: #F27B82;
+    --signal-unpaid-soft: #2C181A;
+    --signal-unpaid-border: #5E2C31;
+    --signal-talangan: #B69DF8;
+    --signal-talangan-soft: #211B30;
+    --signal-talangan-border: #433663;
+    --signal-dp: #F2B45A;
+    --signal-dp-soft: #2B2214;
+    --signal-dp-border: #594322;
+    --signal-cleared: #5FD0A8;
+    --signal-cleared-soft: #162A24;
+    --signal-cleared-border: #254F41;
+    --signal-transfer: #78AEE6;
+    --signal-transfer-soft: #18222C;
+    --signal-transfer-border: #2C4359;
   }
 }
 
@@ -155,7 +184,7 @@
     @apply border-border;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-[var(--ledger-canvas)] text-[var(--ledger-ink)];
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -168,51 +197,46 @@
 }
 
 .font-mono-ledger {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   font-variant-numeric: tabular-nums;
 }
 
-/* Editorial Ledger Surface Utilities (Tailwind v3-safe OKLCH tint mixes) */
+/* Editorial Ledger Surface Utilities */
 .ledger-surface-dock {
   background-color: var(--ledger-surface);
-  background-color: color-mix(in oklch, var(--ledger-surface) 94%, transparent);
+  background-color: color-mix(in srgb, var(--ledger-surface) 94%, transparent);
 }
 .ledger-recessed-band {
   background-color: var(--ledger-recessed);
-  background-color: color-mix(in oklch, var(--ledger-recessed) 78%, transparent);
+  background-color: color-mix(in srgb, var(--ledger-recessed) 78%, transparent);
 }
 .ledger-recessed-subtle {
   background-color: var(--ledger-recessed);
-  background-color: color-mix(in oklch, var(--ledger-recessed) 48%, transparent);
+  background-color: color-mix(in srgb, var(--ledger-recessed) 48%, transparent);
 }
 .ledger-hover-recessed:hover {
-  background-color: color-mix(in oklch, var(--ledger-recessed) 58%, transparent);
+  background-color: color-mix(in srgb, var(--ledger-recessed) 65%, transparent);
 }
 .ledger-hover-surface:hover {
-  background-color: color-mix(in oklch, var(--ledger-surface) 75%, transparent);
+  background-color: color-mix(in srgb, var(--ledger-surface) 78%, transparent);
 }
 .signal-surface-unpaid {
   background-color: var(--signal-unpaid-soft);
-  background-color: color-mix(in oklch, var(--signal-unpaid-soft) 65%, transparent);
 }
 .signal-surface-unpaid-subtle {
-  background-color: var(--signal-unpaid-soft);
-  background-color: color-mix(in oklch, var(--signal-unpaid-soft) 35%, transparent);
+  background-color: color-mix(in srgb, var(--signal-unpaid-soft) 55%, transparent);
 }
 .signal-surface-talangan {
   background-color: var(--signal-talangan-soft);
-  background-color: color-mix(in oklch, var(--signal-talangan-soft) 65%, transparent);
 }
 .signal-surface-dp {
   background-color: var(--signal-dp-soft);
-  background-color: color-mix(in oklch, var(--signal-dp-soft) 70%, transparent);
 }
 .signal-surface-cleared {
   background-color: var(--signal-cleared-soft);
-  background-color: color-mix(in oklch, var(--signal-cleared-soft) 65%, transparent);
 }
 
-/* Tactile press micro-interaction (Emil Restraint lens, explicit properties only) */
+/* Tactile press micro-interaction */
 .ledger-press {
   transition-property: transform, background-color, border-color, color;
   transition-duration: 150ms;
@@ -230,18 +254,18 @@
   }
 }
 
-/* Tailwind v4 transform-3d utility compatibility for Velora Card3D */
+/* Tailwind v4 transform-3d utility compatibility */
 @layer utilities {
   .transform-3d {
     transform-style: preserve-3d;
   }
 }
 
-/* Glassmorphism utility */
+/* Focused accent glass utility (kept strictly to header/tooltip overlays per R-10) */
 .glass-panel {
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--ledger-surface) 90%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 /* Custom scrollbars */
@@ -253,11 +277,11 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.4);
+  background: color-mix(in srgb, var(--ledger-muted) 35%, transparent);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.6);
+  background: color-mix(in srgb, var(--ledger-muted) 60%, transparent);
 }
 
 /* Hide scrollbar for horizontal chip rows without losing scroll functionality */
@@ -269,7 +293,7 @@
   scrollbar-width: none;
 }
 
-/* Mobile FAB safe-area clearance — reserves space below fixed action buttons on phones with home indicator */
+/* Mobile FAB safe-area clearance */
 @supports (padding-bottom: env(safe-area-inset-bottom)) {
   .pb-safe-fab {
     padding-bottom: calc(7rem + env(safe-area-inset-bottom));

@@ -1,5 +1,9 @@
-import React, { useState, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
 import {
   getSuppliers,
   createSupplier,
@@ -224,6 +228,53 @@ export const SuppliersTab: React.FC<SuppliersTabProps> = ({
   const [formCourierCategory, setFormCourierCategory] = useState("Langganan");
   const [formIsSubscribed, setFormIsSubscribed] = useState(false);
   const [formIsActive, setFormIsActive] = useState(true);
+  const [initialAddSnapshot, setInitialAddSnapshot] = useState<string | null>(null);
+  const [initialEditSnapshot, setInitialEditSnapshot] = useState<string | null>(null);
+
+  const currentSupplierFormSnapshot = JSON.stringify({
+    formName,
+    formPhone,
+    formAddress,
+    formAliases,
+    formNotes,
+    formSupplierType,
+    formCourierCategory,
+    formIsSubscribed,
+    formIsActive,
+  });
+
+  useEffect(() => {
+    if (!isAddOpen) {
+      setInitialAddSnapshot(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setInitialAddSnapshot((prev) => prev ?? currentSupplierFormSnapshot);
+    }, 40);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAddOpen]);
+
+  useEffect(() => {
+    if (!isEditOpen) {
+      setInitialEditSnapshot(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setInitialEditSnapshot((prev) => prev ?? currentSupplierFormSnapshot);
+    }, 40);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEditOpen, editingSupplier]);
+
+  const addSupCloseGuard = useDirtyCloseConfirm(
+    Boolean(isAddOpen && initialAddSnapshot !== null && currentSupplierFormSnapshot !== initialAddSnapshot),
+    () => setIsAddOpen(false)
+  );
+  const editSupCloseGuard = useDirtyCloseConfirm(
+    Boolean(isEditOpen && initialEditSnapshot !== null && currentSupplierFormSnapshot !== initialEditSnapshot),
+    () => setIsEditOpen(false)
+  );
 
   const effectiveSearch = useMemo(() => getEffectiveSearchQuery(search), [search]);
 
@@ -1084,8 +1135,13 @@ export const SuppliersTab: React.FC<SuppliersTabProps> = ({
       </section>
 
       {/* Modal Tambah Supplier */}
-      <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
-        <DialogContent className="max-w-md">
+      <Dialog
+        open={isAddOpen}
+        onOpenChange={(open) => {
+          if (!open) addSupCloseGuard.requestClose();
+        }}
+      >
+        <DialogContent className="max-w-md max-h-[92dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-base font-bold">Tambah Toko / Supplier</DialogTitle>
             <DialogDescription className="text-xs">
@@ -1093,7 +1149,7 @@ export const SuppliersTab: React.FC<SuppliersTabProps> = ({
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleCreateSubmit} className="space-y-3.5 text-xs">
+          <form noValidate onSubmit={handleCreateSubmit} className="space-y-3.5 text-xs">
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
@@ -1229,7 +1285,8 @@ export const SuppliersTab: React.FC<SuppliersTabProps> = ({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setIsAddOpen(false)}
+                onClick={addSupCloseGuard.requestClose}
+                className="min-h-[44px] sm:min-h-[36px]"
               >
                 Batal
               </Button>
@@ -1247,8 +1304,13 @@ export const SuppliersTab: React.FC<SuppliersTabProps> = ({
       </Dialog>
 
       {/* Modal Edit Supplier */}
-      <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
-        <DialogContent className="max-w-md">
+      <Dialog
+        open={isEditOpen}
+        onOpenChange={(open) => {
+          if (!open) editSupCloseGuard.requestClose();
+        }}
+      >
+        <DialogContent className="max-w-md max-h-[92dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-base font-bold">Edit Toko / Supplier</DialogTitle>
             <DialogDescription className="text-xs">
@@ -1256,7 +1318,7 @@ export const SuppliersTab: React.FC<SuppliersTabProps> = ({
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleEditSubmit} className="space-y-3.5 text-xs">
+          <form noValidate onSubmit={handleEditSubmit} className="space-y-3.5 text-xs">
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
@@ -1380,7 +1442,8 @@ export const SuppliersTab: React.FC<SuppliersTabProps> = ({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setIsEditOpen(false)}
+                onClick={editSupCloseGuard.requestClose}
+                className="min-h-[44px] sm:min-h-[36px]"
               >
                 Batal
               </Button>
@@ -1442,6 +1505,20 @@ export const SuppliersTab: React.FC<SuppliersTabProps> = ({
         onImportCsv={async (file, updateExisting) => {
           await csvImportMutation.mutateAsync({ file, updateExisting });
         }}
+      />
+
+      <DirtyCloseConfirmDialog
+        open={addSupCloseGuard.confirmOpen}
+        onOpenChange={addSupCloseGuard.setConfirmOpen}
+        onConfirmDiscard={addSupCloseGuard.confirmDiscard}
+        onCancel={addSupCloseGuard.cancelDiscard}
+      />
+
+      <DirtyCloseConfirmDialog
+        open={editSupCloseGuard.confirmOpen}
+        onOpenChange={editSupCloseGuard.setConfirmOpen}
+        onConfirmDiscard={editSupCloseGuard.confirmDiscard}
+        onCancel={editSupCloseGuard.cancelDiscard}
       />
     </div>
   );

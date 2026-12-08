@@ -37,6 +37,7 @@ import { PriceSimulatorDialog } from "./PriceSimulatorDialog";
 import { CloneScaleDialog } from "./CloneScaleDialog";
 import { PricingChannelsDialog } from "./PricingChannelsDialog";
 import { MenuCategoriesDialog } from "./MenuCategoriesDialog";
+import { CustomCakeMappingsDialog } from "./CustomCakeMappingsDialog";
 import {
   BulkRowImportDialog,
   type BulkRowColumn,
@@ -79,6 +80,7 @@ import { toast } from "sonner";
 import {
   AlertCircle,
   BookOpen,
+  CakeSlice,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -600,6 +602,7 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
   const [simulatorOpen, setSimulatorOpen] = useState(false);
   const [channelSettingsOpen, setChannelSettingsOpen] = useState(false);
   const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
+  const [customMappingsOpen, setCustomMappingsOpen] = useState(false);
   const [pendingCategorySelection, setPendingCategorySelection] = useState<
     string | null
   >(null);
@@ -1509,18 +1512,30 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 self-start lg:self-center">
-          {/* Master Kategori Menu */}
+          {/* Master Kategori Menu & Mapping Custom Cake */}
           {isAdmin && !effectiveAnonymized && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setCategoryManagerOpen(true)}
-              className="h-8 rounded-lg text-xs gap-1.5 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
-            >
-              <Tags className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
-              <span>Kategori Menu</span>
-            </Button>
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setCustomMappingsOpen(true)}
+                className="h-8 rounded-lg text-xs gap-1.5 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+              >
+                <CakeSlice className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                <span>Mapping Produksi</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setCategoryManagerOpen(true)}
+                className="h-8 rounded-lg text-xs gap-1.5 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+              >
+                <Tags className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
+                <span>Kategori Menu</span>
+              </Button>
+            </>
           )}
           {/* Simulasi Harga Bahan */}
           {!effectiveAnonymized && (
@@ -2433,6 +2448,12 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
             setPendingCategorySelection(catName);
           }
         }}
+      />
+
+      {/* Custom Cake Mapping & Production Sync Dialog */}
+      <CustomCakeMappingsDialog
+        open={customMappingsOpen}
+        onOpenChange={setCustomMappingsOpen}
       />
 
       {/* Where-Used Dialog */}

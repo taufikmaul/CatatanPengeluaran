@@ -11,6 +11,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Plus, Trash2, Copy, Table2 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
 
 export interface BulkRowColumn<T extends Record<string, any>> {
   key: keyof T & string;
@@ -132,6 +136,7 @@ export function BulkRowImportDialog<T extends Record<string, any>>({
   };
 
   const validRows = rows.filter((r) => String(r[requiredKey] ?? "").trim().length > 0);
+  const closeGuard = useDirtyCloseConfirm(isOpen && validRows.length > 0, onClose);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -143,19 +148,25 @@ export function BulkRowImportDialog<T extends Record<string, any>>({
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-6xl max-h-[90vh] flex flex-col">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-base font-bold">
-            <Table2 className="w-5 h-5 text-blue-600" />
-            {title}
-          </DialogTitle>
-          <DialogDescription className="text-xs">
-            {description} Anda juga dapat menyalin-tempel (Paste) baris langsung dari Excel atau Google Sheets ke sel tabel di bawah.
-          </DialogDescription>
-        </DialogHeader>
+    <>
+      <Dialog
+        open={isOpen}
+        onOpenChange={(open) => {
+          if (!open) closeGuard.requestClose();
+        }}
+      >
+        <DialogContent className="max-w-6xl max-h-[90vh] flex flex-col">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold">
+              <Table2 className="w-5 h-5 text-blue-600" />
+              {title}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {description} Anda juga dapat menyalin-tempel (Paste) baris langsung dari Excel atau Google Sheets ke sel tabel di bawah.
+            </DialogDescription>
+          </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 space-y-3">
+          <form noValidate onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2">
               <Button
@@ -294,14 +305,14 @@ export function BulkRowImportDialog<T extends Record<string, any>>({
               )}
             </div>
             <div className="flex items-center gap-2 justify-end">
-              <Button type="button" variant="outline" size="sm" onClick={onClose}>
+              <Button type="button" variant="outline" size="sm" onClick={closeGuard.requestClose} className="min-h-[44px] sm:min-h-[36px]">
                 Batal
               </Button>
               <Button
                 type="submit"
                 size="sm"
                 disabled={isSubmitting || validRows.length === 0}
-                className="bg-blue-600 hover:bg-blue-700 text-white"
+                className="min-h-[44px] sm:min-h-[36px] bg-blue-600 hover:bg-blue-700 text-white"
               >
                 {isSubmitting ? "Menyimpan..." : `${submitLabel} (${validRows.length})`}
               </Button>
@@ -310,5 +321,13 @@ export function BulkRowImportDialog<T extends Record<string, any>>({
         </form>
       </DialogContent>
     </Dialog>
+
+      <DirtyCloseConfirmDialog
+        open={closeGuard.confirmOpen}
+        onOpenChange={closeGuard.setConfirmOpen}
+        onConfirmDiscard={closeGuard.confirmDiscard}
+        onCancel={closeGuard.cancelDiscard}
+      />
+    </>
   );
 }

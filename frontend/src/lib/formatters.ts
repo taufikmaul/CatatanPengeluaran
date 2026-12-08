@@ -127,31 +127,71 @@ export function toIsoDate(d: Date): string {
 export function getCategoryColor(category: string): { bg: string; text: string; border: string } {
   const cat = (category || "").toLowerCase();
   if (cat.includes("bahan")) {
-    return { bg: "bg-amber-50 text-amber-700", text: "text-amber-700", border: "border-amber-200" };
+    return {
+      bg: "bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300",
+      text: "text-amber-800 dark:text-amber-300",
+      border: "border-amber-200 dark:border-amber-800/70",
+    };
   }
   if (cat.includes("kemasan") || cat.includes("packaging")) {
-    return { bg: "bg-blue-50 text-blue-700", text: "text-blue-700", border: "border-blue-200" };
+    return {
+      bg: "bg-sky-50 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300",
+      text: "text-sky-800 dark:text-sky-300",
+      border: "border-sky-200 dark:border-sky-800/70",
+    };
   }
   if (cat.includes("operasional")) {
-    return { bg: "bg-emerald-50 text-emerald-700", text: "text-emerald-700", border: "border-emerald-200" };
+    return {
+      bg: "bg-[var(--brand-soft)] text-[var(--brand-soft-ink)]",
+      text: "text-[var(--brand-soft-ink)]",
+      border: "border-[var(--brand-soft-border)]",
+    };
   }
   if (cat.includes("alat") || cat.includes("peralatan")) {
-    return { bg: "bg-purple-50 text-purple-700", text: "text-purple-700", border: "border-purple-200" };
+    return {
+      bg: "bg-[var(--signal-talangan-soft)] text-[var(--signal-talangan)]",
+      text: "text-[var(--signal-talangan)]",
+      border: "border-[var(--signal-talangan-border)]",
+    };
   }
   if (cat.includes("gaji") || cat.includes("sdm") || cat.includes("upah") || cat.includes("payroll")) {
-    return { bg: "bg-rose-50 text-rose-700", text: "text-rose-700", border: "border-rose-200" };
+    return {
+      bg: "bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)]",
+      text: "text-[var(--signal-unpaid)]",
+      border: "border-[var(--signal-unpaid-border)]",
+    };
   }
   if (cat.includes("marketing") || cat.includes("iklan") || cat.includes("promosi")) {
-    return { bg: "bg-pink-50 text-pink-700", text: "text-pink-700", border: "border-pink-200" };
+    return {
+      bg: "bg-rose-50 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300",
+      text: "text-rose-800 dark:text-rose-300",
+      border: "border-rose-200 dark:border-rose-800/70",
+    };
   }
   if (cat.includes("sewa")) {
-    return { bg: "bg-violet-50 text-violet-700", text: "text-violet-700", border: "border-violet-200" };
+    return {
+      bg: "bg-violet-50 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300",
+      text: "text-violet-800 dark:text-violet-300",
+      border: "border-violet-200 dark:border-violet-800/70",
+    };
   }
   if (cat.includes("software") || cat.includes("aplikasi") || cat.includes("it") || cat.includes("cloud")) {
-    return { bg: "bg-cyan-50 text-cyan-700", text: "text-cyan-700", border: "border-cyan-200" };
+    return {
+      bg: "bg-[var(--signal-transfer-soft)] text-[var(--signal-transfer)]",
+      text: "text-[var(--signal-transfer)]",
+      border: "border-[var(--signal-transfer-border)]",
+    };
   }
   if (cat.includes("maintenance") || cat.includes("servis") || cat.includes("service") || cat.includes("perawatan")) {
-    return { bg: "bg-orange-50 text-orange-700", text: "text-orange-700", border: "border-orange-200" };
+    return {
+      bg: "bg-orange-50 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300",
+      text: "text-orange-800 dark:text-orange-300",
+      border: "border-orange-200 dark:border-orange-800/70",
+    };
   }
-  return { bg: "bg-slate-100 text-slate-700", text: "text-slate-700", border: "border-slate-200" };
+  return {
+    bg: "bg-[var(--ledger-recessed)] text-[var(--ledger-ink)]",
+    text: "text-[var(--ledger-ink)]",
+    border: "border-[color:var(--ledger-hairline)]",
+  };
 }

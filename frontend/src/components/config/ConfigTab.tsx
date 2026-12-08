@@ -10,6 +10,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import {
   api,
   clearAiErrorLogs,
@@ -74,6 +75,10 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({ config, onRefreshConfig })
   const [ongkirThreadIds, setOngkirThreadIds] = useState("");
   const [requestBelanjaThreadId, setRequestBelanjaThreadId] = useState<number | "">("");
   const [requestBelanjaChatId, setRequestBelanjaChatId] = useState("");
+  const [produksiChatId, setProduksiChatId] = useState("");
+  const [produksiThreadIds, setProduksiThreadIds] = useState("");
+  const [produksiReminderEnabled, setProduksiReminderEnabled] = useState(true);
+  const [produksiReminderHour, setProduksiReminderHour] = useState(20);
   const [botPassword, setBotPassword] = useState("");
   const [adminInputPassword, setAdminInputPassword] = useState("");
   const [purchasingPassword, setPurchasingPassword] = useState("");
@@ -170,6 +175,14 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({ config, onRefreshConfig })
           : ""
       );
       setRequestBelanjaChatId(config.request_belanja_chat_id || "");
+      setProduksiChatId(config.produksi_chat_id || "");
+      setProduksiThreadIds(config.produksi_thread_ids || "");
+      setProduksiReminderEnabled(
+        config.produksi_reminder_enabled !== undefined ? Boolean(config.produksi_reminder_enabled) : true
+      );
+      setProduksiReminderHour(
+        typeof config.produksi_reminder_hour === "number" ? config.produksi_reminder_hour : 20
+      );
       setBotPassword("");
       setAdminInputPassword("");
       setPurchasingPassword("");
@@ -226,6 +239,10 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({ config, onRefreshConfig })
         request_belanja_chat_id: requestBelanjaChatId.trim(),
         request_belanja_thread_id:
           requestBelanjaThreadId !== "" ? Number(requestBelanjaThreadId) : null,
+        produksi_chat_id: produksiChatId.trim(),
+        produksi_thread_ids: produksiThreadIds.trim(),
+        produksi_reminder_enabled: Boolean(produksiReminderEnabled),
+        produksi_reminder_hour: Math.min(23, Math.max(0, Number(produksiReminderHour) || 20)),
         webhook_url: webhookUrl.trim(),
         monthly_budget_limit: Number(monthlyBudgetLimit) || 0,
         category_budgets: categoryBudgets,
@@ -638,7 +655,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({ config, onRefreshConfig })
                   className="h-10 text-xs rounded-xl"
                 />
                 <span className="text-[11px] text-slate-500 mt-1 block">
-                  Default: 7 (Topic bot Catatan Pengeluaran)
+                  Default: 7 (Topic bot Catatan Kerja)
                 </span>
               </div>
 
@@ -722,6 +739,72 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({ config, onRefreshConfig })
                 <span className="text-[11px] text-slate-500 mt-1 block">
                   Isi jika notifikasi belanja ingin dikirim ke grup Telegram terpisah
                 </span>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">
+                  Topic ID Khusus Catatan Produksi
+                </label>
+                <Input
+                  type="text"
+                  value={produksiThreadIds}
+                  onChange={(e) => setProduksiThreadIds(e.target.value)}
+                  placeholder="Contoh: 21, 22"
+                  className="h-10 text-xs rounded-xl"
+                />
+                <span className="text-[11px] text-slate-500 mt-1 block">
+                  Pesan teks, foto catatan, &amp; voice note di topic ini otomatis diproses sebagai draft produksi
+                </span>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">
+                  Chat ID Grup Produksi (Opsional)
+                </label>
+                <Input
+                  type="text"
+                  value={produksiChatId}
+                  onChange={(e) => setProduksiChatId(e.target.value)}
+                  placeholder="Kosongkan jika sama dengan Grup Toko"
+                  className="h-10 text-xs rounded-xl"
+                />
+                <span className="text-[11px] text-slate-500 mt-1 block">
+                  Target grup Telegram untuk pengingat tutup shift produksi harian
+                </span>
+              </div>
+
+              <div className="md:col-span-2 rounded-xl border border-slate-200 dark:border-slate-800 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-900/40">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    Pengingat Harian Catatan Produksi (Telegram)
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Kirim pengingat otomatis jika staf dapur belum mengirim catatan produksi hari berjalan.
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="produksi-reminder-hour" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Jam (WIB)
+                    </label>
+                    <Input
+                      id="produksi-reminder-hour"
+                      type="number"
+                      min={0}
+                      max={23}
+                      value={produksiReminderHour}
+                      onChange={(e) => setProduksiReminderHour(Number(e.target.value))}
+                      className="h-9 w-20 text-xs rounded-lg tabular-nums"
+                    />
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <Switch
+                      checked={produksiReminderEnabled}
+                      onCheckedChange={setProduksiReminderEnabled}
+                    />
+                    <span>{produksiReminderEnabled ? "Aktif" : "Nonaktif"}</span>
+                  </label>
+                </div>
               </div>
 
               <div className="md:col-span-2">

@@ -1,7 +1,16 @@
 import React, { useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { ItemSuggestion, PurchaseRequest, PurchaseRequestFormData } from "@/types";
 import { usePurchaseRequestWorkflow } from "@/components/requests/usePurchaseRequestWorkflow";
 import { RequestCard } from "@/components/requests/RequestCard";
+import {
+  RequestDetailModal,
+  useRequestIdQueryParam,
+} from "@/components/requests/RequestDetailModal";
+import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
 import { PurchaseRequestDrawer } from "@/components/forms/PurchaseRequestDrawer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,13 +56,31 @@ export const ApprovalBelanjaPage: React.FC<ApprovalBelanjaPageProps> = ({
   itemSuggestions = [],
   currentUser = "",
 }) => {
+  const navigate = useNavigate();
   const [viewMode, setViewMode] = useState<"PENDING" | "HISTORY">("PENDING");
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedRequests, setExpandedRequests] = useState<Record<number, boolean>>({});
+  const { requestIdFromUrl, clearRequestIdParam } = useRequestIdQueryParam();
+  const [selectedDetailId, setSelectedDetailId] = useState<number | null>(null);
+  const activeDetailId = selectedDetailId ?? requestIdFromUrl;
 
   // Reject dialog state
   const [rejectTarget, setRejectTarget] = useState<PurchaseRequest | null>(null);
   const [rejectReason, setRejectReason] = useState("Stok di gudang masih cukup");
+
+  const isRejectDirty =
+    Boolean(rejectTarget) && rejectReason.trim() !== "Stok di gudang masih cukup";
+
+  const {
+    confirmOpen: rejectConfirmOpen,
+    setConfirmOpen: setRejectConfirmOpen,
+    requestClose: requestCloseReject,
+    confirmDiscard: confirmRejectDiscard,
+    cancelDiscard: cancelRejectDiscard,
+  } = useDirtyCloseConfirm(isRejectDirty, () => {
+    setRejectTarget(null);
+    setRejectReason("Stok di gudang masih cukup");
+  });
 
   // Edit pending request before approving
   const [editingRequest, setEditingRequest] = useState<PurchaseRequest | null>(null);
@@ -300,6 +327,7 @@ export const ApprovalBelanjaPage: React.FC<ApprovalBelanjaPageProps> = ({
                 setRejectTarget(r);
                 setRejectReason("Stok di gudang masih cukup");
               }}
+              onViewDetail={(r) => setSelectedDetailId(r.id)}
               onEdit={(r) => setEditingRequest(r)}
               onDelete={(r) => {
                 if (confirm(`Hapus pengajuan "${r.title}"?`)) {
@@ -313,16 +341,21 @@ export const ApprovalBelanjaPage: React.FC<ApprovalBelanjaPageProps> = ({
       </SearchHighlightProvider>
 
       {/* Modal Tolak Pengajuan */}
-      <Dialog open={!!rejectTarget} onOpenChange={(open) => !open && setRejectTarget(null)}>
-        <DialogContent className="w-[calc(100vw-1rem)] sm:max-w-md bg-white dark:bg-zinc-950 rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+      <Dialog
+        open={!!rejectTarget}
+        onOpenChange={(open) => {
+          if (!open) requestCloseReject();
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-1rem)] sm:max-w-md max-h-[92dvh] flex flex-col p-0 overflow-hidden bg-white dark:bg-zinc-950 rounded-2xl">
+          <DialogHeader className="px-5 pt-4 pb-3 border-b border-zinc-100 dark:border-zinc-800 shrink-0 text-left">
+            <DialogTitle className="text-base font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2 pr-6">
               <XCircle className="w-5 h-5 text-rose-700 dark:text-rose-400" /> Tolak Request Belanja
             </DialogTitle>
           </DialogHeader>
 
           {rejectTarget && (
-            <div className="py-2 space-y-3">
+            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
               <p className="text-xs text-zinc-700 dark:text-zinc-300">
                 Tolak pengajuan{" "}
                 <strong className="text-zinc-900 dark:text-zinc-100">
@@ -337,7 +370,7 @@ export const ApprovalBelanjaPage: React.FC<ApprovalBelanjaPageProps> = ({
                     key={preset}
                     type="button"
                     onClick={() => setRejectReason(preset)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                    className={`px-2.5 py-1.5 min-h-[36px] rounded-lg text-[11px] font-semibold border transition-colors ${
                       rejectReason === preset
                         ? "border-rose-600 bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
                         : "border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
@@ -358,12 +391,12 @@ export const ApprovalBelanjaPage: React.FC<ApprovalBelanjaPageProps> = ({
             </div>
           )}
 
-          <DialogFooter className="flex items-center justify-end gap-2 pt-2">
+          <DialogFooter className="px-5 py-3 border-t border-zinc-100 dark:border-zinc-800 shrink-0 flex items-center justify-end gap-2">
             <Button
               type="button"
               variant="outline"
-              onClick={() => setRejectTarget(null)}
-              className="h-10 sm:h-9 px-3 text-xs rounded-xl"
+              onClick={requestCloseReject}
+              className="min-h-[44px] sm:min-h-[36px] px-3 text-xs rounded-xl"
             >
               Batal
             </Button>
@@ -371,13 +404,38 @@ export const ApprovalBelanjaPage: React.FC<ApprovalBelanjaPageProps> = ({
               type="button"
               onClick={handleConfirmReject}
               disabled={rejectMutation.isPending}
-              className="h-10 sm:h-9 px-4 text-xs bg-rose-700 hover:bg-rose-800 text-white font-semibold rounded-xl"
+              className="min-h-[44px] sm:min-h-[36px] px-4 text-xs bg-rose-700 hover:bg-rose-800 text-white font-semibold rounded-xl"
             >
               {rejectMutation.isPending ? "Menolak..." : "Konfirmasi Tolak"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DirtyCloseConfirmDialog
+        open={rejectConfirmOpen}
+        onOpenChange={setRejectConfirmOpen}
+        onConfirmDiscard={confirmRejectDiscard}
+        onCancel={cancelRejectDiscard}
+      />
+
+      <RequestDetailModal
+        requestId={activeDetailId}
+        isOpen={Boolean(activeDetailId)}
+        onClose={() => {
+          setSelectedDetailId(null);
+          clearRequestIdParam();
+        }}
+        mode="approval"
+        canOpenWarehouse={true}
+        isMutating={approveMutation.isPending || rejectMutation.isPending}
+        onApprove={(r) => approveMutation.mutate(r.id)}
+        onReject={(r) => {
+          setRejectTarget(r);
+          setRejectReason("Stok di gudang masih cukup");
+        }}
+        onOpenCheckBarang={(reqId) => navigate(`/gudang?request_id=${reqId}`)}
+      />
 
       {/* Koreksi Request Sebelum Approval */}
       <PurchaseRequestDrawer

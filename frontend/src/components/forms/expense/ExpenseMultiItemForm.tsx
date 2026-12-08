@@ -90,6 +90,7 @@ interface ExpenseMultiItemFormProps {
   ocrSeedItems?: OcrExtractedItem[];
   onBatchSubmit: (items: ExpenseFormData[]) => void;
   onClose: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const createEmptyRow = (category: string): MultiExpenseRow => {
@@ -120,6 +121,7 @@ export const ExpenseMultiItemForm: React.FC<ExpenseMultiItemFormProps> = ({
   ocrSeedItems,
   onBatchSubmit,
   onClose,
+  onDirtyChange,
 }) => {
   const initialCat =
     (defaultCategory && categories.includes(defaultCategory)
@@ -159,6 +161,80 @@ export const ExpenseMultiItemForm: React.FC<ExpenseMultiItemFormProps> = ({
     string | null
   >(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [initialMultiSnapshot, setInitialMultiSnapshot] = useState<string | null>(null);
+
+  const currentMultiSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        expenseDate,
+        supplier,
+        invoiceNumber,
+        payMethod,
+        payStatus,
+        dueDate,
+        dpType,
+        dpPercent,
+        dpPaidAmount,
+        dpPaymentDate,
+        bankAccountId,
+        isReimbursement,
+        userId,
+        shippingFee,
+        tax,
+        otherFee,
+        discount,
+        rows: rows.map((r) => ({
+          category: r.category,
+          item_name: r.item_name,
+          qty: r.qty,
+          unit: r.unit,
+          unit_price: r.unit_price,
+          notes: r.notes,
+        })),
+      }),
+    [
+      expenseDate,
+      supplier,
+      invoiceNumber,
+      payMethod,
+      payStatus,
+      dueDate,
+      dpType,
+      dpPercent,
+      dpPaidAmount,
+      dpPaymentDate,
+      bankAccountId,
+      isReimbursement,
+      userId,
+      shippingFee,
+      tax,
+      otherFee,
+      discount,
+      rows,
+    ]
+  );
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setInitialMultiSnapshot((prev) => prev ?? currentMultiSnapshot);
+    }, 40);
+    return () => window.clearTimeout(timer);
+    // Capture initial resting state once upon mounting multi-item tab
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!onDirtyChange) return;
+    if (ocrSeedItems && ocrSeedItems.length > 0) {
+      onDirtyChange(true);
+      return;
+    }
+    if (initialMultiSnapshot === null) {
+      onDirtyChange(false);
+      return;
+    }
+    onDirtyChange(currentMultiSnapshot !== initialMultiSnapshot);
+  }, [currentMultiSnapshot, initialMultiSnapshot, ocrSeedItems, onDirtyChange]);
 
   useEffect(() => {
     if (ocrSeedItems && ocrSeedItems.length > 0) {
@@ -496,6 +572,7 @@ export const ExpenseMultiItemForm: React.FC<ExpenseMultiItemFormProps> = ({
 
   return (
     <form
+      noValidate
       onSubmit={handleSubmitMulti}
       className="flex-1 flex flex-col min-h-0 overflow-hidden"
     >

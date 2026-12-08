@@ -866,6 +866,10 @@ export interface SystemConfig {
   allowed_thread_ids?: string;
   tukar_cash_thread_ids?: string;
   ongkir_thread_ids?: string;
+  produksi_chat_id?: string;
+  produksi_thread_ids?: string;
+  produksi_reminder_enabled?: boolean;
+  produksi_reminder_hour?: number;
   report_chat_id: string;
   report_thread_id: number;
   bot_password_configured?: boolean;
@@ -1296,6 +1300,9 @@ export interface PurchaseRequest {
   reject_reason?: string | null;
   expense_id?: number | null;
   fulfilled_at?: string | null;
+  topic_tg_chat_id?: number | null;
+  topic_tg_thread_id?: number | null;
+  topic_tg_message_id?: number | null;
   created_at?: string;
   updated_at?: string;
   items: PurchaseRequestItem[];
@@ -1308,6 +1315,7 @@ export interface PurchaseRequestItemFormData {
   unit: string;
   category?: string;
   estimated_price?: number;
+  supplier_id?: number | null;
   supplier_name?: string;
   notes?: string;
 }
@@ -1374,6 +1382,13 @@ export interface PurchasingItemCreateInput {
   supplier_name?: string;
   estimated_price?: number;
   notes?: string;
+}
+
+export interface PurchasingBatchItemCreateInput {
+  request_id?: number | null;
+  supplier_id?: number | null;
+  supplier_name?: string | null;
+  items: PurchasingItemCreateInput[];
 }
 
 export interface WarehouseReceiveItemInput {
@@ -2003,6 +2018,8 @@ export interface MenuProduct {
   sku?: string | null;
   category: string;
   product_group?: string | null;
+  base_flavor?: string | null;
+  cake_size?: string | null;
   unit: string;
   item_type: MenuItemType;
   is_sellable: boolean;
@@ -2057,6 +2074,8 @@ export interface MenuProductPayload {
   sku?: string | null;
   category: string;
   product_group?: string | null;
+  base_flavor?: string | null;
+  cake_size?: string | null;
   unit: string;
   item_type?: MenuItemType;
   is_sellable?: boolean;
@@ -2889,6 +2908,283 @@ export interface AiProviderTestResult {
   tested_at: string;
   message: string;
 }
+
+export type ProductionStreamType = "cake_stock" | "cake_ready" | "custom" | "batch_pastry";
+
+export interface ProductionCatalogItem {
+  id: number;
+  name: string;
+  category: string;
+  product_group?: string | null;
+  item_type: MenuItemType;
+  base_flavor?: string | null;
+  cake_size?: string | null;
+  unit: string;
+  has_base_sub_menu: boolean;
+}
+
+export interface CustomCakeBaseMapping {
+  id: number;
+  custom_flavor: string;
+  size_label: string;
+  base_menu_product_id: number;
+  base_menu_name?: string | null;
+  base_flavor?: string | null;
+  base_cake_size?: string | null;
+  qty_per_unit: number;
+  is_active: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface ProductionCatalogResponse {
+  ok: boolean;
+  items: ProductionCatalogItem[];
+  custom_flavors: string[];
+  standard_sizes: string[];
+  custom_mappings: CustomCakeBaseMapping[];
+}
+
+export interface ProductionCatalogSyncResponse {
+  ok: boolean;
+  created_menus: number;
+  existing_menus: number;
+  linked_base_ingredients: number;
+  created_custom_mappings: number;
+}
+
+export interface ProductionEntryInput {
+  stream_type: ProductionStreamType;
+  menu_product_id?: number | null;
+  product_name_snapshot?: string | null;
+  category_snapshot?: string | null;
+  flavor?: string | null;
+  size_label?: string | null;
+  qty_good: number;
+  qty_reject: number;
+  reject_reason?: string | null;
+  notes?: string | null;
+}
+
+export interface ProductionBatchCreatePayload {
+  production_date?: string;
+  source_channel?: string;
+  performed_by?: string | null;
+  raw_input_text?: string | null;
+  notes?: string | null;
+  entries: ProductionEntryInput[];
+}
+
+export interface ProductionEntry {
+  id: number;
+  batch_id?: number | null;
+  production_date: string;
+  stream_type: ProductionStreamType;
+  menu_product_id?: number | null;
+  menu_product_name?: string | null;
+  product_name_snapshot: string;
+  category_snapshot?: string | null;
+  flavor?: string | null;
+  size_label?: string | null;
+  qty_good: number;
+  qty_reject: number;
+  qty_total: number;
+  reject_reason?: string | null;
+  notes?: string | null;
+  is_stock_deficit: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface ProductionBatch {
+  id: number;
+  production_date: string;
+  source_channel: string;
+  performed_by?: string | null;
+  actor?: string | null;
+  msg_link?: string | null;
+  is_historical_backfill: boolean;
+  raw_input_text?: string | null;
+  notes?: string | null;
+  total_good: number;
+  total_reject: number;
+  entry_count: number;
+  entries: ProductionEntry[];
+  created_at?: string | null;
+}
+
+export interface ProductionYesterdayPatternItem {
+  stream_type: ProductionStreamType;
+  menu_product_id?: number | null;
+  product_name_snapshot: string;
+  category_snapshot?: string | null;
+  flavor?: string | null;
+  size_label?: string | null;
+  qty_good: number;
+  qty_reject: number;
+}
+
+export interface ProductionYesterdayPatternResponse {
+  ok: boolean;
+  source_date: string | null;
+  entries: ProductionYesterdayPatternItem[];
+}
+
+export interface ParsedProductionItem {
+  stream_type: ProductionStreamType;
+  menu_product_id?: number | null;
+  product_name_snapshot: string;
+  category_snapshot?: string | null;
+  flavor?: string | null;
+  size_label?: string | null;
+  qty_good: number;
+  qty_reject: number;
+  reject_reason?: string | null;
+  notes?: string | null;
+  is_mapped: boolean;
+  needs_size_clarification: boolean;
+}
+
+export interface ProductionParseTextResponse {
+  ok: boolean;
+  production_date?: string | null;
+  notes?: string | null;
+  status: "success" | "warning" | "error";
+  summary: string;
+  data: {
+    items: ParsedProductionItem[];
+    needs_size_indices: number[];
+    unmapped_indices: number[];
+    outlier_warnings: Array<{
+      index: number;
+      product_name: string;
+      qty_good: number;
+      avg_30d: number;
+    }>;
+    deficit_warnings: Array<{
+      index: number;
+      product_name: string;
+      base_menu_name: string;
+      projected_balance: number;
+    }>;
+  };
+  next_actions: string[];
+}
+
+export interface BaseCakeStockItem {
+  base_menu_product_id: number;
+  name: string;
+  category: string;
+  base_flavor: string;
+  cake_size: string;
+  unit: string;
+  opening_qty: number;
+  produced_qty: number;
+  consumed_qty: number;
+  adjustment_qty: number;
+  current_stock: number;
+  status: "ok" | "low" | "deficit";
+}
+
+export interface BaseCakeStockResponse {
+  ok: boolean;
+  summary: {
+    total_skus: number;
+    deficit_count: number;
+    low_count: number;
+    total_available_qty: number;
+  };
+  items: BaseCakeStockItem[];
+}
+
+export interface ProductionWeeklyRow {
+  label: string;
+  w1: number;
+  w2: number;
+  w3: number;
+  w4: number;
+  w5: number;
+  total: number;
+}
+
+export interface ProductionDashboardProductRow {
+  product_name: string;
+  stream_type: ProductionStreamType;
+  category: string;
+  flavor?: string | null;
+  size_label?: string | null;
+  qty_good: number;
+  qty_reject: number;
+  reject_rate_pct: number;
+  reject_loss_amount: number | null;
+  weeks: Record<number, number>;
+}
+
+export interface ProductionDashboardPosRow {
+  product_name: string;
+  stream_type: ProductionStreamType;
+  qty_produced_good: number;
+  qty_sold_pos: number;
+  variance_qty: number;
+  net_sales_pos: number | null;
+  match_status: "matched" | "no_pos_sales";
+}
+
+export interface ProductionTheoreticalMaterialRow {
+  master_item_id: number;
+  item_name: string;
+  category: string;
+  recipe_unit: string;
+  theoretical_qty: number;
+  actual_purchased_qty: number;
+  actual_purchased_spend: number | null;
+}
+
+export interface ProductionDashboardResponse {
+  ok: boolean;
+  period: {
+    start_date: string;
+    end_date: string;
+    label: string;
+  };
+  include_financials: boolean;
+  summary: {
+    total_good: number;
+    total_reject: number;
+    total_processed: number;
+    reject_rate_pct: number;
+    estimated_reject_hpp_loss: number | null;
+    deficit_entry_count: number;
+    active_production_days: number;
+    by_stream: Record<string, { good: number; reject: number }>;
+  };
+  weekly_tables: {
+    cake_ready_plus_custom_by_flavor: ProductionWeeklyRow[];
+    cake_ready_by_type: ProductionWeeklyRow[];
+    cake_stock_by_flavor: ProductionWeeklyRow[];
+    batch_pastry_by_category: ProductionWeeklyRow[];
+  };
+  by_product: ProductionDashboardProductRow[];
+  reject_analytics: {
+    total_reject: number;
+    reject_rate_pct: number;
+    estimated_hpp_loss: number | null;
+    by_reason: Array<{
+      reason: string;
+      qty_reject: number;
+      count: number;
+      hpp_loss: number | null;
+    }>;
+  };
+  pos_comparison: ProductionDashboardPosRow[];
+  unmatched_pos_items: Array<{
+    product_name: string;
+    qty_sold_pos: number;
+    net_sales_pos: number | null;
+  }>;
+  theoretical_materials: ProductionTheoreticalMaterialRow[];
+}
+
 
 
 

@@ -151,6 +151,14 @@ export const MasterItemCombobox: React.FC<MasterItemComboboxProps> = ({
                 role="button"
                 tabIndex={0}
                 aria-label="Hapus pilihan master item"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
                 onClick={(e) => {
                   e.stopPropagation();
                   onChange(null);

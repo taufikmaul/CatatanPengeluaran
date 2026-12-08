@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   getAccountingEntries,
@@ -32,6 +32,10 @@ import {
 } from "@/components/ui/dialog";
 import { LedgerStateBlock, LedgerStatusTabs } from "@/components/common/LedgerPrimitives";
 import { TransferProofPreviewDialog } from "@/components/talangan/ReimburseSettleModal";
+import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
 import { toast } from "sonner";
 import {
   Plus,
@@ -329,6 +333,119 @@ export const AdvancedTransactionsPanel: React.FC<AdvancedTransactionsPanelProps>
   const [kpRef, setKpRef] = useState("");
   const [kpProofUrl, setKpProofUrl] = useState("");
   const [kpProofName, setKpProofName] = useState("");
+
+  const [initEntrySnap, setInitEntrySnap] = useState<string | null>(null);
+  const [initLoanSnap, setInitLoanSnap] = useState<string | null>(null);
+  const [initInstSnap, setInitInstSnap] = useState<string | null>(null);
+  const [initKasbonSnap, setInitKasbonSnap] = useState<string | null>(null);
+  const [initKpSnap, setInitKpSnap] = useState<string | null>(null);
+
+  const curEntrySnap = JSON.stringify({
+    eType,
+    eDirection,
+    eDate,
+    eBankId,
+    eAmount,
+    eCounterparty,
+    eRef,
+    eBy,
+    eNotes,
+    eProofUrl,
+  });
+  const curLoanSnap = JSON.stringify({
+    lName,
+    lLender,
+    lType,
+    lDate,
+    lPrincipal,
+    lRate,
+    lTenor,
+    lBankId,
+    lRef,
+    lNotes,
+  });
+  const curInstSnap = JSON.stringify({
+    instDate,
+    instPrincipal,
+    instInterest,
+    instAdminFee,
+    instBankId,
+    instRef,
+    instProofUrl,
+  });
+  const curKasbonSnap = JSON.stringify({
+    kEmp,
+    kDate,
+    kDueDate,
+    kAmount,
+    kBankId,
+    kRef,
+    kNotes,
+  });
+  const curKpSnap = JSON.stringify({
+    kpDate,
+    kpAmount,
+    kpMethod,
+    kpBankId,
+    kpRef,
+    kpProofUrl,
+  });
+
+  useEffect(() => {
+    if (!entryModalOpen) { setInitEntrySnap(null); return; }
+    const t = window.setTimeout(() => setInitEntrySnap((p) => p ?? curEntrySnap), 40);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entryModalOpen, editingEntry]);
+
+  useEffect(() => {
+    if (!loanModalOpen) { setInitLoanSnap(null); return; }
+    const t = window.setTimeout(() => setInitLoanSnap((p) => p ?? curLoanSnap), 40);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loanModalOpen]);
+
+  useEffect(() => {
+    if (!instLoan) { setInitInstSnap(null); return; }
+    const t = window.setTimeout(() => setInitInstSnap((p) => p ?? curInstSnap), 40);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [instLoan]);
+
+  useEffect(() => {
+    if (!kasbonModalOpen) { setInitKasbonSnap(null); return; }
+    const t = window.setTimeout(() => setInitKasbonSnap((p) => p ?? curKasbonSnap), 40);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kasbonModalOpen]);
+
+  useEffect(() => {
+    if (!payingKasbon) { setInitKpSnap(null); return; }
+    const t = window.setTimeout(() => setInitKpSnap((p) => p ?? curKpSnap), 40);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payingKasbon]);
+
+  const entryCloseGuard = useDirtyCloseConfirm(
+    Boolean(entryModalOpen && initEntrySnap !== null && curEntrySnap !== initEntrySnap),
+    () => setEntryModalOpen(false)
+  );
+  const loanCloseGuard = useDirtyCloseConfirm(
+    Boolean(loanModalOpen && initLoanSnap !== null && curLoanSnap !== initLoanSnap),
+    () => setLoanModalOpen(false)
+  );
+  const instCloseGuard = useDirtyCloseConfirm(
+    Boolean(instLoan && initInstSnap !== null && curInstSnap !== initInstSnap),
+    () => setInstLoan(null)
+  );
+  const kasbonCloseGuard = useDirtyCloseConfirm(
+    Boolean(kasbonModalOpen && initKasbonSnap !== null && curKasbonSnap !== initKasbonSnap),
+    () => setKasbonModalOpen(false)
+  );
+  const kpCloseGuard = useDirtyCloseConfirm(
+    Boolean(payingKasbon && initKpSnap !== null && curKpSnap !== initKpSnap),
+    () => setPayingKasbon(null)
+  );
 
   const createKasbonMutation = useMutation({
     mutationFn: () => {
@@ -940,7 +1057,12 @@ export const AdvancedTransactionsPanel: React.FC<AdvancedTransactionsPanelProps>
       )}
 
       {/* Dialog: Create/Edit Accounting Entry */}
-      <Dialog open={entryModalOpen} onOpenChange={setEntryModalOpen}>
+      <Dialog
+        open={entryModalOpen}
+        onOpenChange={(open) => {
+          if (!open) entryCloseGuard.requestClose();
+        }}
+      >
         <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editingEntry ? "Edit Transaksi Akuntansi" : "Catat Transaksi Akuntansi Baru"}</DialogTitle>
@@ -1046,8 +1168,8 @@ export const AdvancedTransactionsPanel: React.FC<AdvancedTransactionsPanelProps>
             </div>
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setEntryModalOpen(false)}>Batal</Button>
-            <Button type="button" disabled={saveEntryMutation.isPending || isUploadingProof} onClick={() => saveEntryMutation.mutate()}>
+            <Button type="button" variant="outline" onClick={entryCloseGuard.requestClose} className="min-h-[44px] sm:min-h-[36px]">Batal</Button>
+            <Button type="button" disabled={saveEntryMutation.isPending || isUploadingProof} onClick={() => saveEntryMutation.mutate()} className="min-h-[44px] sm:min-h-[36px]">
               {saveEntryMutation.isPending ? "Menyimpan..." : "Simpan"}
             </Button>
           </DialogFooter>
@@ -1055,7 +1177,12 @@ export const AdvancedTransactionsPanel: React.FC<AdvancedTransactionsPanelProps>
       </Dialog>
 
       {/* Dialog: Create Loan */}
-      <Dialog open={loanModalOpen} onOpenChange={setLoanModalOpen}>
+      <Dialog
+        open={loanModalOpen}
+        onOpenChange={(open) => {
+          if (!open) loanCloseGuard.requestClose();
+        }}
+      >
         <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Catat Fasilitas Pinjaman Baru</DialogTitle>
@@ -1112,14 +1239,19 @@ export const AdvancedTransactionsPanel: React.FC<AdvancedTransactionsPanelProps>
             </div>
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setLoanModalOpen(false)}>Batal</Button>
-            <Button type="button" disabled={createLoanMutation.isPending} onClick={() => createLoanMutation.mutate()}>Simpan Pinjaman</Button>
+            <Button type="button" variant="outline" onClick={loanCloseGuard.requestClose} className="min-h-[44px] sm:min-h-[36px]">Batal</Button>
+            <Button type="button" disabled={createLoanMutation.isPending} onClick={() => createLoanMutation.mutate()} className="min-h-[44px] sm:min-h-[36px]">Simpan Pinjaman</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Dialog: Record Loan Installment */}
-      <Dialog open={Boolean(instLoan)} onOpenChange={(o) => !o && setInstLoan(null)}>
+      <Dialog
+        open={Boolean(instLoan)}
+        onOpenChange={(o) => {
+          if (!o) instCloseGuard.requestClose();
+        }}
+      >
         <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Bayar Cicilan Pinjaman</DialogTitle>
@@ -1174,8 +1306,8 @@ export const AdvancedTransactionsPanel: React.FC<AdvancedTransactionsPanelProps>
             </div>
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setInstLoan(null)}>Batal</Button>
-            <Button type="button" disabled={addInstallmentMutation.isPending || isUploadingProof} onClick={() => addInstallmentMutation.mutate()}>
+            <Button type="button" variant="outline" onClick={instCloseGuard.requestClose} className="min-h-[44px] sm:min-h-[36px]">Batal</Button>
+            <Button type="button" disabled={addInstallmentMutation.isPending || isUploadingProof} onClick={() => addInstallmentMutation.mutate()} className="min-h-[44px] sm:min-h-[36px]">
               Simpan Cicilan
             </Button>
           </DialogFooter>
@@ -1183,7 +1315,12 @@ export const AdvancedTransactionsPanel: React.FC<AdvancedTransactionsPanelProps>
       </Dialog>
 
       {/* Dialog: Create Kasbon */}
-      <Dialog open={kasbonModalOpen} onOpenChange={setKasbonModalOpen}>
+      <Dialog
+        open={kasbonModalOpen}
+        onOpenChange={(open) => {
+          if (!open) kasbonCloseGuard.requestClose();
+        }}
+      >
         <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Catat Kasbon Karyawan</DialogTitle>
@@ -1222,14 +1359,19 @@ export const AdvancedTransactionsPanel: React.FC<AdvancedTransactionsPanelProps>
             </div>
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setKasbonModalOpen(false)}>Batal</Button>
-            <Button type="button" disabled={createKasbonMutation.isPending} onClick={() => createKasbonMutation.mutate()}>Simpan Kasbon</Button>
+            <Button type="button" variant="outline" onClick={kasbonCloseGuard.requestClose} className="min-h-[44px] sm:min-h-[36px]">Batal</Button>
+            <Button type="button" disabled={createKasbonMutation.isPending} onClick={() => createKasbonMutation.mutate()} className="min-h-[44px] sm:min-h-[36px]">Simpan Kasbon</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Dialog: Pay Kasbon */}
-      <Dialog open={Boolean(payingKasbon)} onOpenChange={(o) => !o && setPayingKasbon(null)}>
+      <Dialog
+        open={Boolean(payingKasbon)}
+        onOpenChange={(o) => {
+          if (!o) kpCloseGuard.requestClose();
+        }}
+      >
         <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Pelunasan Kasbon Karyawan</DialogTitle>
@@ -1267,8 +1409,8 @@ export const AdvancedTransactionsPanel: React.FC<AdvancedTransactionsPanelProps>
             </div>
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setPayingKasbon(null)}>Batal</Button>
-            <Button type="button" disabled={payKasbonMutation.isPending} onClick={() => payKasbonMutation.mutate()}>Simpan Pelunasan</Button>
+            <Button type="button" variant="outline" onClick={kpCloseGuard.requestClose} className="min-h-[44px] sm:min-h-[36px]">Batal</Button>
+            <Button type="button" disabled={payKasbonMutation.isPending} onClick={() => payKasbonMutation.mutate()} className="min-h-[44px] sm:min-h-[36px]">Simpan Pelunasan</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1279,6 +1421,37 @@ export const AdvancedTransactionsPanel: React.FC<AdvancedTransactionsPanelProps>
         url={previewProof?.url}
         fileName={previewProof?.name}
         title={previewProof?.title}
+      />
+
+      <DirtyCloseConfirmDialog
+        open={entryCloseGuard.confirmOpen}
+        onOpenChange={entryCloseGuard.setConfirmOpen}
+        onConfirmDiscard={entryCloseGuard.confirmDiscard}
+        onCancel={entryCloseGuard.cancelDiscard}
+      />
+      <DirtyCloseConfirmDialog
+        open={loanCloseGuard.confirmOpen}
+        onOpenChange={loanCloseGuard.setConfirmOpen}
+        onConfirmDiscard={loanCloseGuard.confirmDiscard}
+        onCancel={loanCloseGuard.cancelDiscard}
+      />
+      <DirtyCloseConfirmDialog
+        open={instCloseGuard.confirmOpen}
+        onOpenChange={instCloseGuard.setConfirmOpen}
+        onConfirmDiscard={instCloseGuard.confirmDiscard}
+        onCancel={instCloseGuard.cancelDiscard}
+      />
+      <DirtyCloseConfirmDialog
+        open={kasbonCloseGuard.confirmOpen}
+        onOpenChange={kasbonCloseGuard.setConfirmOpen}
+        onConfirmDiscard={kasbonCloseGuard.confirmDiscard}
+        onCancel={kasbonCloseGuard.cancelDiscard}
+      />
+      <DirtyCloseConfirmDialog
+        open={kpCloseGuard.confirmOpen}
+        onOpenChange={kpCloseGuard.setConfirmOpen}
+        onConfirmDiscard={kpCloseGuard.confirmDiscard}
+        onCancel={kpCloseGuard.cancelDiscard}
       />
     </div>
   );

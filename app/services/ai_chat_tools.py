@@ -53,6 +53,7 @@ AI_CHAT_TOOL_LABELS: dict[str, str] = {
     "get_price_trends_and_suppliers": "Tren harga bahan & data supplier",
     "get_menu_hpp_summary": "HPP, margin & food cost menu produk",
     "get_assets_and_purchase_requests": "Inventaris aset tetap & pengajuan belanja",
+    "get_production_summary": "Catatan produksi dapur, stok base cake & reject",
 }
 
 AI_CHAT_TOOL_SCHEMAS: list[dict[str, Any]] = [
@@ -238,6 +239,33 @@ AI_CHAT_TOOL_SCHEMAS: list[dict[str, Any]] = [
                         "type": "string",
                         "description": "Filter status request belanja: DRAFT, PENDING, APPROVED, ORDERED, RECEIVED, FULFILLED, REJECTED.",
                     },
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_production_summary",
+            "description": (
+                "Ambil ringkasan catatan produksi dapur (Cake Stock, Cake Ready, Custom, Dessert Box/Pastry), "
+                "tingkat reject dan alasan gagal produksi, saldo stok Cake Stock yang defisit/menipis, "
+                "perbandingan produksi vs penjualan POS, serta estimasi pemakaian bahan baku teoritis."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "year": {"type": "integer", "description": "Tahun 4 digit, misal 2026. Kosongkan untuk bulan berjalan."},
+                    "month": {"type": "integer", "description": "Bulan 1-12. Kosongkan untuk bulan berjalan."},
+                    "start_date": {"type": "string", "description": "Tanggal mulai format YYYY-MM-DD."},
+                    "end_date": {"type": "string", "description": "Tanggal akhir format YYYY-MM-DD."},
+                    "stream_type": {
+                        "type": "string",
+                        "enum": ["all", "cake_stock", "cake_ready", "custom", "batch_pastry"],
+                        "description": "Filter jenis aliran produksi (opsional).",
+                    },
+                    "keyword": {"type": "string", "description": "Filter kata kunci nama produk atau rasa (opsional)."},
                 },
                 "additionalProperties": False,
             },
@@ -1067,6 +1095,121 @@ async def _tool_get_assets_and_purchase_requests(db: AsyncSession, args: dict[st
     )
 
 
+async def _tool_get_production_summary(db: AsyncSession, args: dict[str, Any]) -> dict[str, Any]:
+    from app.services.production_service import (
+        get_base_cake_stock_status,
+        get_production_dashboard,
+    )
+
+    s_raw = args.get("start_date")
+    e_raw = args.get("end_date")
+    s_date = _parse_iso_date(s_raw) if s_raw else None
+    e_date = _parse_iso_date(e_raw) if e_raw else None
+    if s_raw and s_date is None:
+        return _make_observation(
+            tool="get_production_summary",
+            status="error",
+            period="-",
+            summary="Format start_date tidak valid (gunakan YYYY-MM-DD).",
+            data={"error": "Format start_date tidak valid."},
+        )
+    if e_raw and e_date is None:
+        return _make_observation(
+            tool="get_production_summary",
+            status="error",
+            period="-",
+            summary="Format end_date tidak valid (gunakan YYYY-MM-DD).",
+            data={"error": "Format end_date tidak valid."},
+        )
+
+    if s_date or e_date:
+        year, month = None, None
+        s_date = s_date or e_date
+        e_date = e_date or s_date
+    else:
+        year, month = _resolve_year_month(args.get("year"), args.get("month"))
+        if year is None:
+            return _make_observation(
+                tool="get_production_summary",
+                status="error",
+                period="-",
+                summary="Parameter year/month tidak valid.",
+                data={"error": "Bulan harus 1-12 dan tahun antara 2000-2100."},
+            )
+
+    stream_type = str(args.get("stream_type") or "all").strip().lower()
+    if stream_type not in ("all", "cake_stock", "cake_ready", "custom", "batch_pastry"):
+        stream_type = "all"
+
+    keyword = str(args.get("keyword") or "").strip().lower()
+
+    dash = await get_production_dashboard(
+        db,
+        year=year,
+        month=month,
+        start_date=s_date,
+        end_date=e_date,
+        stream_type=stream_type,
+        include_financials=True,
+    )
+    base_stock = await get_base_cake_stock_status(db)
+
+    by_product = dash.get("by_product") or []
+    pos_comp = dash.get("pos_comparison") or []
+    if keyword:
+        by_product = [
+            p
+            for p in by_product
+            if keyword in str(p.get("product_name", "")).lower()
+            or keyword in str(p.get("flavor", "")).lower()
+            or keyword in str(p.get("category", "")).lower()
+        ]
+        pos_comp = [
+            p for p in pos_comp if keyword in str(p.get("product_name", "")).lower()
+        ]
+
+    critical_base = [
+        b
+        for b in (base_stock.get("items") or [])
+        if b.get("status") in ("deficit", "low")
+    ][:15]
+
+    summ = dash.get("summary") or {}
+    period_lbl = (dash.get("period") or {}).get("label") or "-"
+    base_summ = base_stock.get("summary") or {}
+    has_deficit = (base_summ.get("deficit_count") or 0) > 0
+
+    summary = (
+        f"Produksi {period_lbl}: {summ.get('total_good', 0):g} pcs layak jual, "
+        f"{summ.get('total_reject', 0):g} pcs reject ({summ.get('reject_rate_pct', 0):g}%, "
+        f"estimasi rugi HPP {fmt_rupiah(summ.get('estimated_reject_hpp_loss') or 0)}). "
+        f"Saldo Cake Stock: {base_summ.get('deficit_count', 0)} defisit, {base_summ.get('low_count', 0)} menipis."
+    )
+
+    obs = _make_observation(
+        tool="get_production_summary",
+        status="warning" if has_deficit else "success",
+        period=period_lbl,
+        summary=summary,
+        data={
+            "production_summary": summ,
+            "weekly_tables": dash.get("weekly_tables"),
+            "top_products": by_product[:20],
+            "reject_analytics": dash.get("reject_analytics"),
+            "base_cake_stock_summary": base_summ,
+            "critical_base_cake_stock": critical_base,
+            "pos_comparison_top": pos_comp[:15],
+            "theoretical_materials_top": (dash.get("theoretical_materials") or [])[:15],
+        },
+    )
+    obs["next_actions"] = (
+        ["Segera cek dan rekonsiliasi item Cake Stock yang berstatus defisit."]
+        if has_deficit
+        else ["Tinjau gap produksi vs penjualan POS untuk optimasi batch besok."]
+    )
+    return obs
+
+
 _TOOL_HANDLERS = {
     "get_monthly_expense_summary": _tool_get_monthly_expense_summary,
     "search_expenses": _tool_search_expenses,
@@ -1077,6 +1220,7 @@ _TOOL_HANDLERS = {
     "get_price_trends_and_suppliers": _tool_get_price_trends_and_suppliers,
     "get_menu_hpp_summary": _tool_get_menu_hpp_summary,
     "get_assets_and_purchase_requests": _tool_get_assets_and_purchase_requests,
+    "get_production_summary": _tool_get_production_summary,
 }
 
 

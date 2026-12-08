@@ -4,7 +4,8 @@ Otak utama: menerima context, memilih tools, menjalankan chain, dan membalas
 """
 import logging
 import re
-from datetime import datetime, timezone
+import secrets
+from datetime import date, datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent.intent import Intent, classify_intent
@@ -27,6 +28,89 @@ from app.config import settings
 from app.services.ai_error_log_service import ai_error_db_context
 
 logger = logging.getLogger(__name__)
+
+
+def build_production_draft_preview(draft: dict, owner_user_id: int) -> tuple[str, dict]:
+    """Bangun pesan pratinjau draft produksi beserta inline keyboard konfirmasi / pilih ukuran."""
+    items = draft.get("items") or []
+    val = draft.get("validation") or {}
+    needs_size = val.get("needs_size_indices") or []
+    unmapped = val.get("unmapped_indices") or []
+    outliers = val.get("outlier_warnings") or []
+    deficits = val.get("deficit_warnings") or []
+    draft_id = draft.get("draft_id") or ""
+    prod_date = draft.get("production_date") or date.today().isoformat()
+
+    lines = [
+        f"Draft Catatan Produksi ({prod_date})",
+        "",
+    ]
+    stream_labels = {
+        "cake_stock": "Cake Stock",
+        "cake_ready": "Cake Ready",
+        "custom": "Custom",
+        "batch_pastry": "Pastry/Box",
+    }
+    for idx, it in enumerate(items, 1):
+        st_lbl = stream_labels.get(it.get("stream_type"), it.get("stream_type"))
+        qty_g = float(it.get("qty_good") or 0)
+        qty_r = float(it.get("qty_reject") or 0)
+        rej_str = f" | Reject: {qty_r:g} ({it.get('reject_reason') or 'Rusak'})" if qty_r > 0 else ""
+        size_warn = " [BUTUH UKURAN]" if it.get("needs_size_clarification") else ""
+        unmap_warn = " [Item Baru]" if not it.get("is_mapped", True) and not it.get("needs_size_clarification") else ""
+        lines.append(
+            f"{idx}. [{st_lbl}] {it.get('product_name_snapshot')} = {qty_g:g} pcs{rej_str}{size_warn}{unmap_warn}"
+        )
+
+    if outliers:
+        lines.append("")
+        lines.append("Peringatan Qty Tidak Wajar:")
+        for ow in outliers[:3]:
+            lines.append(f"- {ow['product_name']}: {ow['qty_good']:g} pcs (rata-rata 30h: {ow['avg_30d']:g})")
+
+    if deficits:
+        lines.append("")
+        lines.append("Peringatan Saldo Base Cake Akan Minus:")
+        for dw in deficits[:4]:
+            lines.append(f"- {dw['base_menu_name']} -> proyeksi sisa {dw['projected_balance']:g}")
+
+    if unmapped:
+        lines.append("")
+        lines.append(f"Catatan: {len(unmapped)} item belum terpetakan di MenuProduct.")
+
+    keyboard_rows: list[list[dict]] = []
+    if needs_size:
+        target_idx = needs_size[0]
+        target_item = items[target_idx]
+        lines.append("")
+        lines.append(f"Pilih ukuran loyang untuk: {target_item.get('product_name_snapshot')}")
+        size_choices = ["12 cm pendek", "12 cm tinggi", "14 cm", "16 cm", "18 cm", "20 cm"]
+        for row_start in range(0, len(size_choices), 3):
+            chunk = size_choices[row_start : row_start + 3]
+            keyboard_rows.append(
+                [
+                    {
+                        "text": sz,
+                        "callback_data": f"prod_sz:{owner_user_id}:{draft_id}:{target_idx}:{sz}",
+                    }
+                    for sz in chunk
+                ]
+            )
+        keyboard_rows.append(
+            [{"text": "Batal", "callback_data": f"prod_no:{owner_user_id}:{draft_id}"}]
+        )
+    else:
+        keyboard_rows.append(
+            [
+                {"text": "Simpan Produksi", "callback_data": f"prod_ok:{owner_user_id}:{draft_id}"},
+                {"text": "Batal", "callback_data": f"prod_no:{owner_user_id}:{draft_id}"},
+            ]
+        )
+        keyboard_rows.append(
+            [{"text": "Edit di Web", "url": f"{settings.public_dashboard_url}/produksi"}]
+        )
+
+    return "\n".join(lines), {"inline_keyboard": keyboard_rows}
 
 
 def _parse_purchase_request_text(text: str) -> dict:
@@ -161,12 +245,34 @@ class HermesAgent:
     ) -> None:
         intent, param = classify_intent(text, has_photo, has_voice)
         ctx = await get_user_context(self.db, self.user_id)
+        topic_type = settings.get_thread_topic_type(self.thread_id)
 
         # Simpan turn user ke memory
         await add_conversation_turn(self.db, self.user_id, "user", text or "[media]")
 
+        # Route topik khusus Catatan Produksi atau command /produksi
+        is_prod_photo = has_photo and (
+            topic_type == "produksi" or "/produksi" in (caption or "").lower()
+        )
+        is_prod_voice = has_voice and topic_type == "produksi"
+        is_prod_text = intent == Intent.CMD_PRODUKSI or (
+            topic_type == "produksi"
+            and not has_photo
+            and not has_voice
+            and intent in (Intent.TEXT_INPUT, Intent.CMD_CATAT, Intent.UNKNOWN)
+        )
+
         # Route ke handler yang sesuai
-        if intent == Intent.SCAN_RECEIPT:
+        if is_prod_photo:
+            await self._handle_production_photo(photo_base64, caption, msg_link, sender_name)
+
+        elif is_prod_voice:
+            await self._handle_production_voice(voice_base64, msg_link, sender_name)
+
+        elif is_prod_text:
+            await self._handle_production_text(param or text, msg_link, sender_name)
+
+        elif intent == Intent.SCAN_RECEIPT:
             await self._handle_receipt(photo_base64, caption, msg_link, sender_name)
 
         elif intent == Intent.VOICE_INPUT:
@@ -740,6 +846,7 @@ class HermesAgent:
             "💼 /reimburse - Review talangan (reimburse)\n"
             "🔍 /harga [nama] - Cari harga terakhir\n"
             "✏️ /catat [detail] - Catat belanja teks\n"
+            "🧁 /produksi [detail] - Catat produksi harian dapur\n"
             "🔎 /audit - Cek kategori data\n"
             "🔢 /audit hitung - Fix perhitungan\n\n"
             "💡 Atau langsung kirim *foto struk* / *voice note*!"
@@ -851,9 +958,29 @@ class HermesAgent:
             requester_name=requester_name,
         )
 
+        from app.services.purchase_request_alert_service import (
+            build_purchase_request_web_url,
+            get_owner_approval_targets,
+        )
+        owner_chat_ids = {cid for cid, _ in get_owner_approval_targets()}
+        detail_url = build_purchase_request_web_url("approval", req.id)
+        confirm_kb = (
+            {"inline_keyboard": [[{"text": "🔍 Detail Web", "url": detail_url}]]}
+            if detail_url
+            else None
+        )
+
         urg_label = "🔴 MENDESAK (URGENT)" if req.urgency == "URGENT" else "🟢 Biasa"
         est_price_str = f"\n💰 *Estimasi Biaya:* ~Rp {req.estimated_price:,.0f}" if req.estimated_price else ""
         notes_str = f"\n📝 *Catatan:* {req.notes}" if req.notes and req.notes != "-" else ""
+
+        if self.chat_id in owner_chat_ids:
+            short_msg = (
+                f"✅ *Pengajuan Belanja (#REQ-{req.id})* berhasil dicatat.\n"
+                f"_Kartu approval sudah dikirim ke chat Anda di atas._"
+            )
+            await tg.send_message(self.chat_id, short_msg, self.thread_id, confirm_kb)
+            return
 
         confirm_msg = (
             f"✅ *Pengajuan Belanja Berhasil Dibuat! (#REQ-{req.id})*\n\n"
@@ -863,20 +990,9 @@ class HermesAgent:
             f"👤 *Pemohon:* {req.requester_name}"
             f"{est_price_str}"
             f"{notes_str}\n\n"
-            f"⏳ _Menunggu persetujuan admin/owner..._"
+            f"⏳ _Notifikasi approval sudah dikirim ke Telegram Owner._"
         )
-
-        admin_keyboard = {
-            "inline_keyboard": [
-                [
-                    {"text": "✅ Setujui", "callback_data": f"req_app:{req.id}"},
-                    {"text": "❌ Tolak", "callback_data": f"req_rej:{req.id}"},
-                ]
-            ]
-        }
-
-        # Kirim konfirmasi ke chat/thread saat ini
-        await tg.send_message(self.chat_id, confirm_msg, self.thread_id, admin_keyboard)
+        await tg.send_message(self.chat_id, confirm_msg, self.thread_id, confirm_kb)
 
     async def _handle_config(self) -> None:
         """Tampilkan konfigurasi aktif."""
@@ -892,6 +1008,163 @@ class HermesAgent:
             f"- Database: *PostgreSQL / SQLite*"
         )
         await tg.send_message(self.chat_id, msg, self.thread_id)
+
+    # ──────────────────────────────────────────────
+    # Handler: Catatan Produksi Dapur (Draft -> Confirm)
+    # ──────────────────────────────────────────────
+
+    async def _handle_production_text(
+        self, text: str, msg_link: str, sender_name: str = ""
+    ) -> None:
+        clean_param = re.sub(r"^/(?:produksi|catatan_produksi|prod)\b\s*", "", (text or "").strip(), flags=re.IGNORECASE)
+        if not clean_param or len(clean_param) < 3:
+            guide = (
+                "Format Catatan Produksi Dapur:\n\n"
+                "1. Kirim chat natural atau voice note:\n"
+                "/produksi Cake stock coklat 12 pendek 26, bogel belgian 10, custom strawberry cheese 16cm 2, reject 1 bantat\n"
+                "2. Atau kirim foto papan tulis / nota produksi di topik Produksi."
+            )
+            await tg.send_message(self.chat_id, guide, self.thread_id, parse_mode=None)
+            return
+
+        sent = await tg.send_message(
+            self.chat_id, build_progress_text(0, "Memproses laporan produksi..."), self.thread_id
+        )
+        msg_id = sent["result"]["message_id"] if sent else None
+        try:
+            await tg.update_progress(self.chat_id, msg_id, 2, "Mencocokkan katalog produksi...")
+            res = await tools.tool_extract_production(self.db, text=clean_param)
+            await self._present_production_draft(
+                msg_id=msg_id,
+                obs=res,
+                msg_link=msg_link,
+                source_channel="telegram_text",
+                raw_text=clean_param,
+                sender_name=sender_name,
+            )
+        except Exception as e:
+            logger.exception("Error in _handle_production_text: %s", e)
+            if msg_id:
+                await tg.edit_message(
+                    self.chat_id,
+                    msg_id,
+                    "Terjadi kendala saat memproses catatan produksi.",
+                    parse_mode=None,
+                )
+            raise
+
+    async def _handle_production_photo(
+        self,
+        base64_img: str | None,
+        caption: str,
+        msg_link: str,
+        sender_name: str = "",
+    ) -> None:
+        if not base64_img:
+            await tg.send_message(self.chat_id, "Gagal mengunduh foto catatan produksi.", self.thread_id, parse_mode=None)
+            return
+        sent = await tg.send_message(
+            self.chat_id, build_progress_text(0, "Membaca foto catatan produksi..."), self.thread_id
+        )
+        msg_id = sent["result"]["message_id"] if sent else None
+        try:
+            await tg.update_progress(self.chat_id, msg_id, 2, "Ekstraksi item dari gambar...")
+            res = await tools.tool_extract_production(
+                self.db, base64_image=base64_img, caption=caption
+            )
+            await self._present_production_draft(
+                msg_id=msg_id,
+                obs=res,
+                msg_link=msg_link,
+                source_channel="telegram_photo",
+                raw_text=caption or "[foto catatan produksi]",
+                sender_name=sender_name,
+            )
+        except Exception as e:
+            logger.exception("Error in _handle_production_photo: %s", e)
+            if msg_id:
+                await tg.edit_message(
+                    self.chat_id,
+                    msg_id,
+                    "Terjadi kendala saat membaca foto catatan produksi.",
+                    parse_mode=None,
+                )
+            raise
+
+    async def _handle_production_voice(
+        self,
+        base64_audio: str | None,
+        msg_link: str,
+        sender_name: str = "",
+    ) -> None:
+        if not base64_audio:
+            await tg.send_message(self.chat_id, "Gagal mengunduh voice note produksi.", self.thread_id, parse_mode=None)
+            return
+        sent = await tg.send_message(
+            self.chat_id, build_progress_text(0, "Memproses voice note produksi..."), self.thread_id
+        )
+        msg_id = sent["result"]["message_id"] if sent else None
+        try:
+            await tg.update_progress(self.chat_id, msg_id, 2, "Transkripsi & ekstrak item...")
+            res = await tools.tool_extract_production(self.db, base64_audio=base64_audio)
+            await self._present_production_draft(
+                msg_id=msg_id,
+                obs=res,
+                msg_link=msg_link,
+                source_channel="telegram_voice",
+                raw_text="[voice note produksi]",
+                sender_name=sender_name,
+            )
+        except Exception as e:
+            logger.exception("Error in _handle_production_voice: %s", e)
+            if msg_id:
+                await tg.edit_message(
+                    self.chat_id,
+                    msg_id,
+                    "Terjadi kendala saat memproses voice note produksi.",
+                    parse_mode=None,
+                )
+            raise
+
+    async def _present_production_draft(
+        self,
+        *,
+        msg_id: int | None,
+        obs: dict,
+        msg_link: str,
+        source_channel: str,
+        raw_text: str,
+        sender_name: str,
+    ) -> None:
+        if obs.get("status") == "error":
+            err_text = obs.get("summary") or "Gagal memproses laporan produksi."
+            if msg_id:
+                await tg.edit_message(self.chat_id, msg_id, err_text, parse_mode=None)
+            else:
+                await tg.send_message(self.chat_id, err_text, self.thread_id, parse_mode=None)
+            return
+
+        draft_id = secrets.token_hex(4)
+        data = obs.get("data") or {}
+        draft = {
+            "type": "production_draft",
+            "draft_id": draft_id,
+            "production_date": data.get("production_date") or date.today().isoformat(),
+            "source_channel": source_channel,
+            "performed_by": sender_name or None,
+            "msg_link": msg_link,
+            "raw_input_text": raw_text,
+            "notes": data.get("notes"),
+            "items": data.get("items") or [],
+            "validation": data,
+        }
+        await update_user_context(self.db, self.user_id, {"pending_action": draft})
+
+        preview_text, keyboard = build_production_draft_preview(draft, self.user_id)
+        if msg_id:
+            await tg.edit_message(self.chat_id, msg_id, preview_text, keyboard, parse_mode=None)
+        else:
+            await tg.send_message(self.chat_id, preview_text, self.thread_id, keyboard, parse_mode=None)
 
     # ──────────────────────────────────────────────
     # Helper: Build duplicate warning & save success message

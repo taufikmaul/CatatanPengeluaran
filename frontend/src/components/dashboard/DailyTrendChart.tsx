@@ -19,28 +19,29 @@ interface DailyTrendChartProps {
 export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({ data }) => {
   if (!data || data.length === 0) {
     return (
-      <Card className="h-full flex flex-col justify-center items-center p-8 text-center border-slate-200">
-        <TrendingUp className="w-10 h-10 text-slate-300 mb-2" />
-        <p className="text-sm font-medium text-slate-500">Belum ada aktivitas transaksi harian</p>
+      <Card className="h-full flex flex-col justify-center items-center p-8 text-center border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] shadow-none">
+        <TrendingUp className="w-10 h-10 text-[var(--ledger-muted)] opacity-40 mb-2" />
+        <p className="text-sm font-medium text-[var(--ledger-muted)]">
+          Belum ada aktivitas transaksi harian
+        </p>
       </Card>
     );
   }
 
-  // Format date labels (e.g. "01", "02")
   const formattedData = data.map((d) => ({
     ...d,
     dayLabel: d.date.split("-")[2] || d.date,
   }));
 
   return (
-    <Card className="h-full flex flex-col border-slate-200 shadow-sm">
+    <Card className="h-full flex flex-col border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] shadow-none">
       <CardHeader className="p-4 md:p-5 pb-2">
         <div className="flex items-center justify-between">
-          <CardTitle className="text-sm md:text-base font-semibold text-slate-800 flex items-center gap-2">
-            <TrendingUp className="w-4 h-4 text-emerald-600" />
-            Tren Pengeluaran Harian
+          <CardTitle className="text-sm md:text-base font-bold text-[var(--ledger-ink)] flex items-center gap-2">
+            <TrendingUp className="w-4 h-4 text-[var(--brand-accent-ink)]" />
+            <span>Arus Pengeluaran Harian</span>
           </CardTitle>
-          <span className="text-xs text-slate-500 font-medium">Bulan Ini</span>
+          <span className="text-xs text-[var(--ledger-muted)] font-medium">Periode Aktif</span>
         </div>
       </CardHeader>
 
@@ -49,21 +50,21 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({ data }) => {
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={formattedData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
               <defs>
-                <linearGradient id="colorTotal" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
-                  <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
+                <linearGradient id="colorTotalCatatanKerja" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#0F6B4E" stopOpacity={0.28} />
+                  <stop offset="95%" stopColor="#0F6B4E" stopOpacity={0.0} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--ledger-hairline)" />
               <XAxis
                 dataKey="dayLabel"
-                stroke="#94a3b8"
+                stroke="var(--ledger-muted)"
                 fontSize={11}
                 tickLine={false}
                 axisLine={false}
               />
               <YAxis
-                stroke="#94a3b8"
+                stroke="var(--ledger-muted)"
                 fontSize={10}
                 tickLine={false}
                 axisLine={false}
@@ -78,12 +79,12 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({ data }) => {
                   if (active && payload && payload.length) {
                     const row = payload[0].payload;
                     return (
-                      <div className="rounded-xl border border-slate-200 bg-white/95 backdrop-blur-md p-2.5 shadow-lg text-xs">
-                        <div className="font-semibold text-slate-700">{formatDateId(row.date, true)}</div>
-                        <div className="text-emerald-600 font-bold tabular-nums mt-0.5">
+                      <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-2.5 shadow-lg text-xs">
+                        <div className="font-semibold text-[var(--ledger-ink)]">{formatDateId(row.date, true)}</div>
+                        <div className="text-[var(--brand-accent-ink)] font-bold tabular-nums mt-0.5">
                           {formatRupiah(row.total)}
                         </div>
-                        <div className="text-slate-500 text-[10px]">{row.count} transaksi</div>
+                        <div className="text-[var(--ledger-muted)] text-[10px]">{row.count} transaksi</div>
                       </div>
                     );
                   }
@@ -93,10 +94,10 @@ export const DailyTrendChart: React.FC<DailyTrendChartProps> = ({ data }) => {
               <Area
                 type="monotone"
                 dataKey="total"
-                stroke="#10b981"
-                strokeWidth={2.5}
+                stroke="#157A59"
+                strokeWidth={2.25}
                 fillOpacity={1}
-                fill="url(#colorTotal)"
+                fill="url(#colorTotalCatatanKerja)"
               />
             </AreaChart>
           </ResponsiveContainer>

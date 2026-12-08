@@ -33,6 +33,8 @@ class MenuProduct(Base):
     item_type: Mapped[str] = mapped_column(
         String(20), nullable=False, default="finished", server_default=text("'finished'"), index=True
     )  # finished | prepared | bundle
+    base_flavor: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    cake_size: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
     is_sellable: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )

@@ -5,7 +5,6 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  AlertCircle,
   Calendar,
   CheckCircle2,
   Clock,
@@ -27,17 +26,18 @@ export const UnpaidOrdersCard: React.FC<UnpaidOrdersCardProps> = ({
 }) => {
   const totalNominal = unpaidList.reduce((sum, item) => sum + (item.nominal || 0), 0);
 
-  // Helper to determine due date urgency status
   const getDueStatus = (dueDateStr?: string) => {
     if (!dueDateStr || dueDateStr === "-" || dueDateStr.trim() === "") {
-      return { label: "Tanpa Tempo", color: "bg-slate-100 text-slate-600 border-slate-200" };
+      return {
+        label: "Tanpa Tempo",
+        color: "bg-[var(--ledger-recessed)] text-[var(--ledger-muted)] border-[color:var(--ledger-hairline)]",
+      };
     }
 
     try {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
 
-      // Parse date (supports YYYY-MM-DD or DD/MM/YYYY)
       let due: Date | null = null;
       if (dueDateStr.includes("-")) {
         due = new Date(dueDateStr);
@@ -55,20 +55,18 @@ export const UnpaidOrdersCard: React.FC<UnpaidOrdersCardProps> = ({
 
         if (diffDays < 0) {
           return {
-            label: `Lewat ${Math.abs(diffDays)} Hari!`,
-            color: "bg-rose-100 text-rose-800 border-rose-300 font-bold",
-            isUrgent: true,
+            label: `Lewat ${Math.abs(diffDays)} Hari`,
+            color: "bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)] border-[var(--signal-unpaid-border)] font-bold",
           };
         } else if (diffDays === 0) {
           return {
             label: "Jatuh Tempo Hari Ini",
-            color: "bg-amber-100 text-amber-800 border-amber-300 font-bold",
-            isUrgent: true,
+            color: "bg-[var(--signal-dp-soft)] text-[var(--signal-dp)] border-[var(--signal-dp-border)] font-bold",
           };
         } else if (diffDays <= 3) {
           return {
             label: `${diffDays} Hari Lagi`,
-            color: "bg-amber-50 text-amber-700 border-amber-200 font-semibold",
+            color: "bg-[var(--signal-dp-soft)] text-[var(--signal-dp)] border-[var(--signal-dp-border)] font-semibold",
           };
         }
       }
@@ -78,33 +76,33 @@ export const UnpaidOrdersCard: React.FC<UnpaidOrdersCardProps> = ({
 
     return {
       label: `Tempo: ${dueDateStr}`,
-      color: "bg-blue-50 text-blue-700 border-blue-200",
+      color: "bg-[var(--signal-transfer-soft)] text-[var(--signal-transfer)] border-[var(--signal-transfer-border)]",
     };
   };
 
   return (
-    <Card className="h-full flex flex-col border-slate-200 shadow-xs bg-white overflow-hidden">
-      <CardHeader className="p-4 md:p-5 pb-3 border-b border-slate-100 bg-gradient-to-r from-rose-50/60 to-transparent">
+    <Card className="h-full flex flex-col border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] shadow-none overflow-hidden">
+      <CardHeader className="p-4 md:p-5 pb-3 border-b border-[color:var(--ledger-hairline)] ledger-recessed-subtle">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="p-2 rounded-xl bg-rose-100 text-rose-700 shrink-0">
+            <div className="p-2 rounded-xl bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)] border border-[var(--signal-unpaid-border)] shrink-0">
               <Clock className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <CardTitle className="text-sm md:text-base font-bold text-slate-800 flex items-center gap-2">
-                Orderan Perlu Pelunasan
+              <CardTitle className="text-sm md:text-base font-bold text-[var(--ledger-ink)] flex items-center gap-2">
+                <span>Tagihan Perlu Pelunasan</span>
               </CardTitle>
-              <p className="text-[11px] text-slate-500 font-medium truncate">
-                Tagihan hutang belanja & jatuh tempo
+              <p className="text-[11px] text-[var(--ledger-muted)] font-medium truncate">
+                Daftar hutang belanja dan jadwal jatuh tempo
               </p>
             </div>
           </div>
 
           <div className="text-right shrink-0">
-            <span className="text-xs md:text-sm font-bold text-rose-600 block tabular-nums">
+            <span className="text-xs md:text-sm font-bold text-[var(--signal-unpaid)] block tabular-nums">
               {formatRupiah(totalNominal)}
             </span>
-            <span className="text-[10px] text-slate-500 font-medium">
+            <span className="text-[10px] text-[var(--ledger-muted)] font-medium">
               {unpaidList.length} tagihan pending
             </span>
           </div>
@@ -114,67 +112,64 @@ export const UnpaidOrdersCard: React.FC<UnpaidOrdersCardProps> = ({
       <CardContent className="p-4 md:p-5 flex-1 flex flex-col justify-between">
         {unpaidList.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12 text-center space-y-2">
-            <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center">
+            <div className="w-12 h-12 rounded-full bg-[var(--signal-cleared-soft)] text-[var(--signal-cleared)] flex items-center justify-center">
               <CheckCircle2 className="w-6 h-6" />
             </div>
             <div>
-              <p className="text-sm font-bold text-emerald-700">Semua Tagihan Lunas!</p>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Tidak ada orderan pending di periode ini.
+              <p className="text-sm font-bold text-[var(--signal-cleared)]">Semua Tagihan Lunas</p>
+              <p className="text-xs text-[var(--ledger-muted)] mt-0.5">
+                Tidak ada tagihan belum lunas di periode ini.
               </p>
             </div>
           </div>
         ) : (
-          <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+          <div className="divide-y divide-[color:var(--ledger-hairline)] border-y border-[color:var(--ledger-hairline)] max-h-[380px] overflow-y-auto -mx-1 px-1">
             {unpaidList.map((item, idx) => {
               const status = getDueStatus(item.tempo);
               return (
                 <div
                   key={`unpaid-${item.id || idx}-${item.barang}`}
-                  className="p-3 rounded-xl border border-slate-200/90 hover:border-slate-300 bg-slate-50/40 hover:bg-white transition-all space-y-2 shadow-2xs group"
+                  className="py-3 px-1.5 ledger-hover-recessed transition-colors space-y-2"
                 >
                   <div className="flex items-start justify-between gap-2 text-xs">
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-bold text-slate-800 text-xs md:text-sm truncate">
+                        <span className="font-bold text-[var(--ledger-ink)] text-xs md:text-sm truncate">
                           {item.barang}
                         </span>
                         {item.kategori && (
-                          <span className="text-[10px] bg-slate-200/80 text-slate-700 px-1.5 py-0.2 rounded font-medium">
+                          <span className="text-[10px] bg-[var(--ledger-recessed)] text-[var(--ledger-muted)] border border-[color:var(--ledger-hairline)] px-1.5 py-0.2 rounded font-medium">
                             {item.kategori}
                           </span>
                         )}
                       </div>
 
-                      <div className="flex items-center gap-2 text-[11px] text-slate-500 truncate">
+                      <div className="flex items-center gap-2 text-[11px] text-[var(--ledger-muted)] truncate">
                         {item.supplier && item.supplier !== "-" && (
-                          <span className="flex items-center gap-1 text-slate-600 truncate">
-                            <Store className="w-3 h-3 text-slate-500 shrink-0" />
-                            {item.supplier}
+                          <span className="flex items-center gap-1 text-[var(--ledger-ink)] truncate">
+                            <Store className="w-3 h-3 text-[var(--ledger-muted)] shrink-0" />
+                            <span>{item.supplier}</span>
                           </span>
                         )}
-                        {item.tanggal && (
-                          <span>• Tgl: {item.tanggal}</span>
-                        )}
+                        {item.tanggal && <span>· Tgl: {item.tanggal}</span>}
                       </div>
                     </div>
 
                     <div className="text-right shrink-0">
-                      <span className="font-bold text-rose-600 text-xs md:text-sm block tabular-nums">
+                      <span className="font-bold text-[var(--signal-unpaid)] text-xs md:text-sm block tabular-nums">
                         {formatRupiah(item.nominal)}
                       </span>
                       {item.paid_amount !== undefined && item.paid_amount > 0 && item.total_invoice && (
-                        <span className="text-[10px] text-amber-700 font-semibold block tabular-nums">
+                        <span className="text-[10px] text-[var(--signal-dp)] font-semibold block tabular-nums">
                           DP {formatRupiah(item.paid_amount)} / {formatRupiah(item.total_invoice)}
                         </span>
                       )}
                     </div>
                   </div>
 
-                  {/* Due Date & Action Strip */}
-                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 text-[11px]">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
                     <div className="flex items-center gap-1.5">
-                      <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <Calendar className="w-3.5 h-3.5 text-[var(--ledger-muted)] shrink-0" />
                       <Badge
                         variant="outline"
                         className={`text-[10px] px-2 py-0.5 border ${status.color}`}
@@ -182,7 +177,7 @@ export const UnpaidOrdersCard: React.FC<UnpaidOrdersCardProps> = ({
                         {status.label}
                       </Badge>
                       {item.tempo && item.tempo !== "-" && (
-                        <span className="text-slate-500 font-mono text-[10px] hidden sm:inline">
+                        <span className="text-[var(--ledger-muted)] font-mono text-[10px] hidden sm:inline">
                           ({item.tempo})
                         </span>
                       )}
@@ -193,11 +188,11 @@ export const UnpaidOrdersCard: React.FC<UnpaidOrdersCardProps> = ({
                         size="sm"
                         variant="ghost"
                         onClick={() => onMarkPaid(item.id!)}
-                        className="h-6 px-2 text-[10px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 hover:text-emerald-800 rounded-lg gap-1 transition-all"
+                        className="h-7 px-2.5 text-[10px] font-semibold text-[var(--brand-soft-ink)] bg-[var(--brand-soft)] hover:opacity-90 border border-[var(--brand-soft-border)] rounded-lg gap-1 transition-opacity"
                         title="Tandai pembayaran ini sebagai Lunas"
                       >
                         <Check className="w-3 h-3" />
-                        Lunaskan
+                        <span>Lunaskan</span>
                       </Button>
                     )}
                   </div>
@@ -208,12 +203,13 @@ export const UnpaidOrdersCard: React.FC<UnpaidOrdersCardProps> = ({
         )}
 
         {unpaidList.length > 0 && onViewAll && (
-          <div className="pt-3 border-t border-slate-100 mt-2 text-center">
+          <div className="pt-3 mt-2 text-center">
             <button
+              type="button"
               onClick={onViewAll}
-              className="text-xs font-semibold text-blue-600 hover:text-blue-700 transition-colors inline-flex items-center gap-1"
+              className="text-xs font-semibold text-[var(--brand-accent-ink)] hover:underline inline-flex items-center gap-1"
             >
-              Lihat di Tabel Transaksi Belum Lunas
+              <span>Lihat di Tabel Tagihan Belum Lunas</span>
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>

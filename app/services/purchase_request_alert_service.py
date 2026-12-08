@@ -1,26 +1,98 @@
 """
 app/services/purchase_request_alert_service.py — Layanan Notifikasi Telegram untuk Alur Request Belanja
-Mengirim notifikasi feed aktivitas ke Telegram Topic Khusus Request Belanja (atau topic fallback) untuk:
-1. Pengajuan belanja (baru, diperbarui, dihapus)
-2. Approval belanja (disetujui, ditolak)
-3. Purchasing & gudang (penetapan supplier, koreksi item, item susulan, pembatalan item, order supplier)
-4. Penerimaan & realisasi (pemeriksaan fisik gudang & status terpenuhi)
+
+Alur komunikasi Telegram:
+1. Request Belanja disubmit (PENDING) -> kirim list daftar belanja ke Telegram Owner
+   dengan tombol approval (`✅ Setujui` / `❌ Tolak`) & tombol `🔍 Detail Web`.
+2. Setelah di-approve -> update pesan Owner dan kirim 1 pesan ringkasan ke
+   Topic Khusus Request Belanja sesuai ID yang dikonfigurasi, dengan tombol `🔍 Detail Web`
+   dan action (`🛍️ Tandai Dipesan`, `🔄 Refresh`).
+3. Setiap perubahan berikutnya (penetapan supplier, koreksi item, barang susulan, pembatalan item,
+   status dipesan -> muncul keterangan `Dipesan` + tombol `📦 Cek Barang`, serta hasil cek gudang)
+   memperbarui pesan Topic tersebut secara in-place (`edit_message`).
 """
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import json
 import logging
 from typing import Any
 
-from app.config import settings
 from app.bot import telegram_client as tg
+from app.config import settings
 from app.models.purchase_request import PurchaseRequest, PurchaseRequestItem
-from app.utils.formatters import fmt_rupiah
+from app.utils.formatters import escape_markdown, fmt_rupiah
 
 logger = logging.getLogger(__name__)
+WIB_TZ = timezone(timedelta(hours=7))
+
+
+def _now_wib_label() -> str:
+    return datetime.now(WIB_TZ).strftime("%d/%m %H:%M WIB")
+
+
+def _fmt_qty(val: Decimal | float | int | None) -> str:
+    if val is None:
+        return "0"
+    try:
+        return f"{float(val):g}"
+    except (TypeError, ValueError):
+        return str(val)
+
+
+def _extract_message_id(resp: dict | None) -> int | None:
+    if not isinstance(resp, dict):
+        return None
+    result = resp.get("result")
+    if isinstance(result, dict):
+        msg_id = result.get("message_id")
+        if msg_id is not None:
+            try:
+                return int(msg_id)
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def parse_owner_tg_messages(raw: str | None) -> list[dict[str, int]]:
+    """Parse JSON list referensi pesan Telegram Owner: [{'chat_id': int, 'message_id': int}]."""
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, list):
+            return []
+        cleaned: list[dict[str, int]] = []
+        for entry in data:
+            if not isinstance(entry, dict):
+                continue
+            cid = entry.get("chat_id")
+            mid = entry.get("message_id")
+            if cid is not None and mid is not None:
+                cleaned.append({"chat_id": int(cid), "message_id": int(mid)})
+        return cleaned
+    except Exception:
+        return []
+
+
+def dump_owner_tg_messages(refs: list[dict[str, int]]) -> str | None:
+    """Serialize list referensi pesan Owner menjadi JSON."""
+    if not refs:
+        return None
+    seen: set[tuple[int, int]] = set()
+    unique_refs: list[dict[str, int]] = []
+    for r in refs:
+        key = (int(r["chat_id"]), int(r["message_id"]))
+        if key not in seen:
+            seen.add(key)
+            unique_refs.append({"chat_id": key[0], "message_id": key[1]})
+    return json.dumps(unique_refs)
 
 
 def get_target_chat_and_thread() -> tuple[int | None, int | None]:
     """
-    Ambil target chat ID dan thread ID untuk notifikasi request belanja.
+    Ambil target chat ID dan thread ID untuk Topic Khusus Request Belanja.
     Prioritas Chat ID:
     1. REQUEST_BELANJA_CHAT_ID
     2. REPORT_CHAT_ID
@@ -43,426 +115,828 @@ def get_target_chat_and_thread() -> tuple[int | None, int | None]:
         return None, None
 
     thread_id = settings.request_belanja_thread_id
-    if thread_id is None:
+    if thread_id is None and not settings.request_belanja_chat_id:
         thread_id = settings.report_thread_id
 
-    return chat_id, thread_id
+    return chat_id, (thread_id or None)
 
 
-def _format_req_number(req: PurchaseRequest | None = None, request_id: int | None = None) -> str:
-    """Format nomor request secara konsisten."""
-    if req is not None:
-        if req.request_number:
-            return req.request_number
-        return f"REQ-{req.id:03d}" if req.id is not None else "REQ-?"
-    if request_id is not None:
-        return f"REQ-{request_id}"
-    return "REQ-?"
+def get_owner_approval_targets() -> list[tuple[int, int | None]]:
+    """
+    Ambil daftar chat ID Telegram Owner untuk notifikasi approval.
+    Prioritas:
+    1. ADMIN_TELEGRAM_IDS
+    2. DASHBOARD_PIN_CHAT_ID (beserta DASHBOARD_PIN_THREAD_ID bila grup)
+    3. Fallback ke get_target_chat_and_thread()
+    """
+    targets: list[tuple[int, int | None]] = []
+    seen_chats: set[int] = set()
+
+    if settings.admin_telegram_ids:
+        for raw_id in str(settings.admin_telegram_ids).split(","):
+            clean = raw_id.strip()
+            if clean.lstrip("-").isdigit():
+                cid = int(clean)
+                if cid not in seen_chats:
+                    seen_chats.add(cid)
+                    targets.append((cid, None))
+
+    if not targets and settings.dashboard_pin_chat_id:
+        for raw_id in str(settings.dashboard_pin_chat_id).split(","):
+            clean = raw_id.strip()
+            if clean.lstrip("-").isdigit():
+                cid = int(clean)
+                tid = (settings.dashboard_pin_thread_id or None) if cid < 0 else None
+                if cid not in seen_chats:
+                    seen_chats.add(cid)
+                    targets.append((cid, tid))
+
+    if not targets:
+        topic_chat, topic_thread = get_target_chat_and_thread()
+        if topic_chat:
+            targets.append((topic_chat, topic_thread))
+
+    return targets
 
 
-def _format_qty(qty: Any) -> str:
-    """Format angka qty agar rapi tanpa trailing zero berlebih."""
-    if qty is None:
-        return "0"
-    try:
-        return f"{float(qty):g}"
-    except (ValueError, TypeError):
-        return str(qty)
+def build_purchase_request_web_url(stage: str, request_id: int) -> str:
+    """Bangun deep link ke halaman web spesifik untuk Request Belanja / Gudang."""
+    base = (settings.public_dashboard_url or "").strip().rstrip("/")
+    if not base.startswith(("http://", "https://")):
+        return ""
+    clean_stage = stage.strip().lstrip("/")
+    return f"{base}/{clean_stage}?request_id={request_id}"
 
 
-def _format_item_req_tag(item: PurchaseRequestItem) -> str:
-    """Format tag nomor request untuk baris item."""
-    if getattr(item, "request", None) is not None and item.request.request_number:
-        return f" `[{item.request.request_number}]`"
-    if item.request_id:
-        return f" `[REQ-{item.request_id}]`"
-    return ""
+def _build_request_items_preview(req: PurchaseRequest, max_items: int = 25) -> str:
+    items = list(req.items or [])
+    if not items and req.item_name:
+        est = f" (~{fmt_rupiah(float(req.estimated_price) * float(req.qty or 1))})" if req.estimated_price else ""
+        safe_name = escape_markdown(req.item_name)
+        safe_unit = escape_markdown(req.unit or "Pcs")
+        return f"1. *{safe_name}* — {_fmt_qty(req.qty)} {safe_unit}{est}"
+
+    if not items:
+        return "_Tidak ada detail barang_"
+
+    lines: list[str] = []
+    for idx, it in enumerate(items[:max_items], start=1):
+        safe_name = escape_markdown(it.item_name)
+        safe_unit = escape_markdown(it.unit or "Pcs")
+        est = ""
+        if it.estimated_price and float(it.estimated_price) > 0:
+            est = f" (~{fmt_rupiah(float(it.estimated_price) * float(it.qty or 1))})"
+        sup = ""
+        if it.supplier_name and it.supplier_name != "-":
+            sup = f" • 🏪 {escape_markdown(it.supplier_name)}"
+        note = ""
+        if it.notes and it.notes != "-":
+            note = f" _({escape_markdown(it.notes)})_"
+        lines.append(f"{idx}. *{safe_name}* — {_fmt_qty(it.qty)} {safe_unit}{est}{sup}{note}")
+
+    if len(items) > max_items:
+        lines.append(f"_...dan {len(items) - max_items} barang lainnya_")
+    return "\n".join(lines)
 
 
-def _build_request_items_lines(
+def _format_topic_item_line(idx: int, it: PurchaseRequestItem) -> str:
+    safe_name = escape_markdown(it.item_name)
+    safe_unit = escape_markdown(it.unit or "Pcs")
+    qty_str = _fmt_qty(it.qty)
+    sup_str = (
+        f" • 🏪 {escape_markdown(it.supplier_name)}"
+        if it.supplier_name and it.supplier_name != "-"
+        else ""
+    )
+    susulan_tag = " `[Susulan]`" if (it.notes and "susulan" in it.notes.lower()) else ""
+
+    if it.order_status == "CANCELLED":
+        raw_cancel = getattr(it, "cancel_reason", None) or (
+            it.notes if it.notes and it.notes != "-" else None
+        )
+        reason_str = (
+            f" ({escape_markdown(raw_cancel)})"
+            if raw_cancel
+            else ""
+        )
+        return f"🚫 {idx}. {safe_name} ({qty_str} {safe_unit}) — *Dibatalkan*{reason_str}"
+
+    recv_status = (getattr(it, "receiving_status", None) or "PENDING").upper()
+    if recv_status != "PENDING":
+        recv_qty = _fmt_qty(it.qty_received if it.qty_received is not None else it.qty)
+        if recv_status == "SESUAI":
+            badge = "✅"
+            check_label = f"Sesuai ({recv_qty} {safe_unit})"
+        elif recv_status == "KURANG":
+            badge = "⚠️"
+            check_label = f"Kurang ({recv_qty}/{qty_str} {safe_unit})"
+        elif recv_status == "LEBIH":
+            badge = "🔵"
+            check_label = f"Lebih ({recv_qty}/{qty_str} {safe_unit})"
+        else:
+            badge = "❗"
+            check_label = f"{escape_markdown(recv_status)} ({recv_qty} {safe_unit})"
+
+        exp_str = f" | Exp: {it.expired_date.strftime('%d/%m/%Y')}" if it.expired_date else ""
+        note_str = (
+            f" | Catatan: {escape_markdown(it.receiving_notes)}"
+            if it.receiving_notes and it.receiving_notes != "-"
+            else ""
+        )
+        by_str = f" | Oleh: {escape_markdown(it.received_by)}" if it.received_by else ""
+        return (
+            f"{badge} {idx}. *{safe_name}*{susulan_tag} — {qty_str} {safe_unit}{sup_str}\n"
+            f"   └ 📦 Cek Gudang: *{check_label}*{exp_str}{by_str}{note_str}"
+        )
+
+    if it.order_status == "ORDERED":
+        ord_time = ""
+        if it.ordered_at:
+            ord_time = f" ({it.ordered_at.strftime('%d/%m %H:%M')})"
+        note_part = (
+            f" • _{escape_markdown(it.notes)}_"
+            if it.notes and it.notes != "-" and "susulan" not in it.notes.lower()
+            else ""
+        )
+        return f"🛍️ {idx}. *{safe_name}*{susulan_tag} — {qty_str} {safe_unit} — *DIPESAN*{ord_time}{sup_str}{note_part}"
+
+    est_str = ""
+    if it.estimated_price and float(it.estimated_price) > 0:
+        est_str = f" (~{fmt_rupiah(float(it.estimated_price) * float(it.qty or 1))})"
+    return f"⏳ {idx}. *{safe_name}*{susulan_tag} — {qty_str} {safe_unit} — _Siap dipesan_{sup_str}{est_str}"
+
+
+def build_owner_approval_text_and_keyboard(
     req: PurchaseRequest,
     *,
-    include_total: bool = False,
-) -> tuple[list[str], Decimal, bool]:
-    """Bangun daftar baris item untuk header PurchaseRequest."""
-    lines: list[str] = []
-    total_est = Decimal("0")
-    has_est = False
+    decision_status: str | None = None,
+    actor: str | None = None,
+    reason: str | None = None,
+) -> tuple[str, dict]:
+    """Bangun pesan approval request belanja untuk Owner Telegram beserta keyboard inline."""
+    req_num = escape_markdown(req.request_number or f"REQ-{req.id}")
+    title = escape_markdown(req.title or "Request Belanja")
+    requester = escape_markdown(req.requester_name or "-")
+    urg_badge = "🔴 MENDESAK (URGENT)" if req.urgency == "URGENT" else "🟢 Biasa"
+    tgl = req.request_date.strftime("%d/%m/%Y") if req.request_date else "-"
+    notes_line = (
+        f"\n📝 *Catatan:* {escape_markdown(req.notes)}"
+        if req.notes and req.notes != "-"
+        else ""
+    )
 
-    if req.items:
-        for idx, item in enumerate(req.items, 1):
-            item_line = f"{idx}. *{item.item_name}* — {_format_qty(item.qty)} {item.unit}"
-            extra_parts: list[str] = []
-            if item.estimated_price and item.estimated_price > 0:
-                subtotal = Decimal(str(item.estimated_price)) * Decimal(str(item.qty))
-                extra_parts.append(f"Est: {fmt_rupiah(float(subtotal))}")
-                total_est += subtotal
-                has_est = True
-            if item.supplier_name and item.supplier_name != "-":
-                extra_parts.append(f"Supplier: {item.supplier_name}")
-            if item.notes and item.notes != "-":
-                extra_parts.append(f"Ket: {item.notes}")
-            if extra_parts:
-                item_line += f" ({', '.join(extra_parts)})"
-            lines.append(item_line)
+    items = list(req.items or [])
+    total_est = sum(
+        float(it.estimated_price or 0) * float(it.qty or 1)
+        for it in items
+        if it.order_status != "CANCELLED"
+    )
+    if not items and req.estimated_price:
+        total_est = float(req.estimated_price) * float(req.qty or 1)
+    est_line = f"\n💰 *Total Estimasi:* ~{fmt_rupiah(total_est)}" if total_est > 0 else ""
+
+    items_block = _build_request_items_preview(req)
+    item_count = len(items) if items else (1 if req.item_name else 0)
+
+    detail_url = build_purchase_request_web_url("approval", req.id)
+    reviewer_label = escape_markdown(actor or req.reviewer_name or "Owner / Manager")
+
+    if decision_status == "APPROVED":
+        header = "✅ *REQUEST BELANJA DISETUJUI*"
+        footer = (
+            f"\n👑 *Disetujui oleh:* {reviewer_label} ({_now_wib_label()})\n"
+            f"📌 _Daftar belanja telah diteruskan ke Topic Request Belanja._"
+        )
+        rows = [[{"text": "🔍 Detail Web", "url": detail_url}]] if detail_url else []
+    elif decision_status == "REJECTED":
+        reason_label = escape_markdown(reason or req.reject_reason or "Ditolak oleh admin")
+        header = "❌ *REQUEST BELANJA DITOLAK*"
+        footer = (
+            f"\n👑 *Ditolak oleh:* {reviewer_label} ({_now_wib_label()})\n"
+            f"💬 *Alasan:* {reason_label}"
+        )
+        rows = [[{"text": "🔍 Detail Web", "url": detail_url}]] if detail_url else []
+    else:
+        header = "🛒 *PENGAJUAN REQUEST BELANJA — BUTUH APPROVAL OWNER*"
+        footer = "\n⏳ _Silakan setujui, tolak, atau buka detail di web dashboard._"
+        rows = [
+            [
+                {"text": "✅ Setujui", "callback_data": f"req_app:{req.id}"},
+                {"text": "❌ Tolak", "callback_data": f"req_rej:{req.id}"},
+            ]
+        ]
+        if detail_url:
+            rows.append([{"text": "🔍 Detail Web", "url": detail_url}])
+
+    text = (
+        f"{header}\n"
+        f"🔖 *No:* `{req_num}` • *Judul:* {title}\n"
+        f"👤 *Pemohon:* {requester} • 📅 *Tgl:* {tgl} • ⚡ {urg_badge}"
+        f"{notes_line}{est_line}\n\n"
+        f"📋 *Daftar Belanja ({item_count} item):*\n{items_block}"
+        f"{footer}"
+    )
+    if len(text) > 3950:
+        text = text[:3940] + "\n_... (lihat detail lengkap di web)_"
+
+    return text, {"inline_keyboard": rows}
+
+
+def build_topic_request_text_and_keyboard(
+    req: PurchaseRequest,
+    *,
+    event_note: str | None = None,
+    actor: str | None = None,
+) -> tuple[str, dict]:
+    """Bangun pesan live-tracked untuk Topic Khusus Request Belanja beserta tombol aksi & web link."""
+    req_num = escape_markdown(req.request_number or f"REQ-{req.id}")
+    title = escape_markdown(req.title or "Request Belanja")
+    requester = escape_markdown(req.requester_name or "-")
+    tgl = req.request_date.strftime("%d/%m/%Y") if req.request_date else "-"
+    urg_badge = "🔴 URGENT" if req.urgency == "URGENT" else "🟢 Biasa"
+    notes_line = (
+        f"\n📝 *Catatan:* {escape_markdown(req.notes)}"
+        if req.notes and req.notes != "-"
+        else ""
+    )
+    approver_line = (
+        f" • 👑 *ACC:* {escape_markdown(req.reviewer_name)}"
+        if req.reviewer_name
+        else ""
+    )
+
+    items = list(req.items or [])
+    cancelled_cnt = sum(1 for it in items if it.order_status == "CANCELLED")
+    received_cnt = sum(
+        1
+        for it in items
+        if it.order_status != "CANCELLED"
+        and (getattr(it, "receiving_status", None) or "PENDING").upper() != "PENDING"
+    )
+    ordered_cnt = sum(
+        1
+        for it in items
+        if it.order_status == "ORDERED"
+        and (getattr(it, "receiving_status", None) or "PENDING").upper() == "PENDING"
+    )
+    pending_cnt = sum(
+        1
+        for it in items
+        if it.order_status == "PENDING"
+        and (getattr(it, "receiving_status", None) or "PENDING").upper() == "PENDING"
+    )
+    active_cnt = len(items) - cancelled_cnt
+
+    status_map = {
+        "PENDING": ("⏳", "MENUNGGU APPROVAL"),
+        "APPROVED": ("🟢", "SIAP DIPESAN (Disetujui)"),
+        "PARTIAL_ORDERED": ("🛍️", "DIPESAN SEBAGIAN"),
+        "ORDERED": ("📦", "SUDAH DIPESAN (Menunggu Cek Gudang)"),
+        "RECEIVED": ("📬", "SUDAH DITERIMA & DICEK GUDANG"),
+        "FULFILLED": ("✅", "SELESAI / TERPENUHI"),
+        "REJECTED": ("❌", "DITOLAK"),
+        "CANCELLED": ("🚫", "DIBATALKAN"),
+    }
+    st_icon, st_label = status_map.get(req.status or "APPROVED", ("📌", str(req.status)))
+
+    item_lines: list[str] = []
+    if items:
+        for idx, it in enumerate(items[:25], start=1):
+            item_lines.append(_format_topic_item_line(idx, it))
+        if len(items) > 25:
+            item_lines.append(f"_...dan {len(items) - 25} item lainnya (lihat Web)_")
     elif req.item_name:
-        lines.append(f"1. *{req.item_name}* — {_format_qty(req.qty)} {req.unit}")
-        if req.estimated_price:
-            subtotal = Decimal(str(req.estimated_price)) * Decimal(str(req.qty))
-            total_est = subtotal
-            has_est = True
+        item_lines.append(
+            f"⏳ 1. *{escape_markdown(req.item_name)}* — {_fmt_qty(req.qty)} {escape_markdown(req.unit or 'Pcs')}"
+        )
+    else:
+        item_lines.append("_Belum ada item belanja_")
 
-    if include_total and has_est and total_est > 0:
-        lines.append("")
-        lines.append(f"💰 *Total Estimasi Biaya:* *{fmt_rupiah(float(total_est))}*")
+    summary_parts = [
+        f"{pending_cnt} Siap Pesan",
+        f"{ordered_cnt} Dipesan",
+        f"{received_cnt} Dicek Gudang",
+    ]
+    if cancelled_cnt > 0:
+        summary_parts.append(f"{cancelled_cnt} Batal")
+    summary_line = f"📊 *Progres:* {' • '.join(summary_parts)}"
 
-    return lines, total_est, has_est
+    update_line = ""
+    if event_note:
+        actor_part = f" oleh {escape_markdown(actor)}" if actor else ""
+        update_line = f"\n🔄 *Update ({_now_wib_label()}):* {escape_markdown(event_note)}{actor_part}"
+    else:
+        update_line = f"\n🔄 *Disinkronkan:* {_now_wib_label()}"
+
+    text = (
+        f"{st_icon} *REQUEST BELANJA — {req_num}*\n"
+        f"📌 *{title}* | Status: *{st_label}*\n"
+        f"👤 *Pemohon:* {requester} • 📅 *Tgl:* {tgl} • ⚡ {urg_badge}{approver_line}"
+        f"{notes_line}\n\n"
+        f"📋 *Daftar Barang ({active_cnt} aktif):*\n"
+        + "\n".join(item_lines)
+        + f"\n\n{summary_line}"
+        + update_line
+    )
+    if len(text) > 3950:
+        text = text[:3940] + "\n_... (buka Detail Web untuk daftar lengkap)_"
+
+    # Build contextual inline keyboard
+    detail_url = build_purchase_request_web_url("purchasing", req.id)
+    gudang_url = build_purchase_request_web_url("gudang", req.id)
+    rows: list[list[dict[str, str]]] = []
+
+    row1: list[dict[str, str]] = []
+    if detail_url:
+        row1.append({"text": "🔍 Detail Web", "url": detail_url})
+    if req.status not in ("REJECTED", "CANCELLED", "FULFILLED") and pending_cnt > 0:
+        row1.append({"text": "🛍️ Tandai Dipesan", "callback_data": f"req_ord:{req.id}"})
+    if row1:
+        rows.append(row1)
+
+    row2: list[dict[str, str]] = []
+    if (ordered_cnt > 0 or received_cnt > 0) and gudang_url and req.status not in ("REJECTED", "CANCELLED"):
+        cek_label = "📦 Cek Barang (Web)" if ordered_cnt > 0 else "📦 Hasil Cek Barang (Web)"
+        row2.append({"text": cek_label, "url": gudang_url})
+    if req.status not in ("REJECTED", "CANCELLED", "FULFILLED") and pending_cnt == 0 and ordered_cnt == 0 and received_cnt > 0:
+        row2.append({"text": "🏁 Tandai Selesai", "callback_data": f"req_ful:{req.id}"})
+    if row2:
+        rows.append(row2)
+
+    if req.status not in ("REJECTED", "CANCELLED", "FULFILLED"):
+        rows.append([{"text": "🔄 Refresh Status", "callback_data": f"req_ref:{req.id}"}])
+
+    return text, {"inline_keyboard": rows}
 
 
-async def _send_topic_alert(text: str, action_label: str) -> None:
-    """Kirim pesan aktivitas ke Topic Khusus Request Belanja tanpa melempar exception."""
+async def _send_topic_alert(
+    text: str, reply_markup: dict | None = None
+) -> tuple[int | None, int | None, int | None]:
+    """Helper internal untuk mengirim pesan ke Topic Request Belanja tanpa pernah melempar exception."""
     chat_id, thread_id = get_target_chat_and_thread()
     if not chat_id:
-        return
-
+        return None, None, None
     try:
-        await tg.send_message(chat_id=chat_id, text=text, thread_id=thread_id)
-    except Exception as e:
-        logger.warning(f"Gagal mengirim notifikasi {action_label} ke Telegram: {e}")
+        resp = await tg.send_message(
+            chat_id=chat_id,
+            text=text,
+            thread_id=thread_id,
+            reply_markup=reply_markup,
+        )
+        return chat_id, thread_id, _extract_message_id(resp)
+    except Exception as exc:
+        logger.warning("Gagal mengirim alert Request Belanja ke Telegram (%s): %s", chat_id, exc)
+        return chat_id, thread_id, None
 
 
-# ──────────────────────────────────────────────
-# 1. Pengajuan Belanja
-# ──────────────────────────────────────────────
+async def _edit_or_send_topic_message(
+    req: PurchaseRequest,
+    *,
+    event_note: str | None = None,
+    actor: str | None = None,
+) -> tuple[int, int | None, int] | None:
+    """
+    Edit pesan Topic Khusus Request Belanja jika message_id sudah tersimpan,
+    atau kirim pesan baru ke Topic jika belum ada. Mengembalikan (chat_id, thread_id, msg_id)
+    hanya jika baru terbuat/berubah.
+    """
+    text, keyboard = build_topic_request_text_and_keyboard(
+        req, event_note=event_note, actor=actor
+    )
+    if req.topic_tg_chat_id and req.topic_tg_message_id:
+        try:
+            await tg.edit_message(
+                chat_id=int(req.topic_tg_chat_id),
+                message_id=int(req.topic_tg_message_id),
+                text=text,
+                reply_markup=keyboard,
+            )
+            return None
+        except Exception as exc:
+            logger.warning(
+                "Gagal update pesan Topic #REQ-%s (%s/%s): %s",
+                req.id,
+                req.topic_tg_chat_id,
+                req.topic_tg_message_id,
+                exc,
+            )
+            return None
 
-async def notify_new_purchase_request(req: PurchaseRequest) -> None:
-    """Kirim notifikasi Telegram saat pengajuan belanja baru dibuat."""
-    urgency_badge = "🔥 *[URGENT]*" if req.urgency == "URGENT" else "🟢 *[NORMAL]*"
-    req_num = _format_req_number(req)
-    date_str = req.request_date.strftime("%d/%m/%Y") if req.request_date else "-"
+    chat_id, thread_id = get_target_chat_and_thread()
+    if not chat_id:
+        return None
+    try:
+        resp = await tg.send_message(
+            chat_id=chat_id,
+            text=text,
+            thread_id=thread_id,
+            reply_markup=keyboard,
+        )
+        msg_id = _extract_message_id(resp)
+        req.topic_tg_chat_id = chat_id
+        req.topic_tg_thread_id = thread_id
+        if msg_id:
+            req.topic_tg_message_id = msg_id
+            return chat_id, thread_id, msg_id
+    except Exception as exc:
+        logger.warning("Gagal mengirim pesan Topic #REQ-%s: %s", req.id, exc)
+    return None
 
-    lines = [
-        f"🛒 *REQUEST BELANJA BARU* {urgency_badge}",
-        f"📋 *No. Req:* `{req_num}`",
-        f"👤 *Diajukan oleh:* {req.requester_name}",
-        f"📅 *Tanggal:* {date_str}",
-    ]
 
-    if req.title and req.title != "Request Belanja":
-        lines.append(f"📌 *Judul:* {req.title}")
-    if req.notes and req.notes != "-":
-        lines.append(f"📝 *Catatan:* {req.notes}")
+async def _update_owner_notifications(
+    req: PurchaseRequest,
+    *,
+    decision_status: str | None = None,
+    actor: str | None = None,
+    reason: str | None = None,
+) -> list[dict[str, int]]:
+    """Update seluruh pesan Owner approval yang sudah terkirim."""
+    refs = parse_owner_tg_messages(getattr(req, "owner_tg_messages", None))
+    if not refs:
+        return []
+    text, keyboard = build_owner_approval_text_and_keyboard(
+        req, decision_status=decision_status, actor=actor, reason=reason
+    )
+    for ref in refs:
+        try:
+            await tg.edit_message(
+                chat_id=ref["chat_id"],
+                message_id=ref["message_id"],
+                text=text,
+                reply_markup=keyboard,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Gagal update notifikasi Owner (%s/%s) untuk #REQ-%s: %s",
+                ref["chat_id"],
+                ref["message_id"],
+                req.id,
+                exc,
+            )
+    return refs
 
-    lines.append("")
-    lines.append("📦 *Daftar Barang Belanja:*")
-    item_lines, _, _ = _build_request_items_lines(req, include_total=True)
-    lines.extend(item_lines)
-    lines.append("")
-    lines.append("👉 _Menunggu approval belanja di menu Approval (Owner / Manager)._")
 
-    await _send_topic_alert("\n".join(lines), "request belanja baru")
+async def sync_purchase_request_topic_message(
+    req: PurchaseRequest,
+    *,
+    event_note: str | None = None,
+    actor: str | None = None,
+) -> tuple[int, int | None, int] | None:
+    """Sinkronkan status terbaru request belanja ke pesan Topic Telegram secara in-place."""
+    if req.status == "DRAFT":
+        return None
+    if req.status == "PENDING" and not req.topic_tg_message_id:
+        await _update_owner_notifications(req, actor=actor)
+        return None
+    return await _edit_or_send_topic_message(req, event_note=event_note, actor=actor)
+
+
+async def notify_new_purchase_request(req: PurchaseRequest) -> list[dict[str, int]]:
+    """Notifikasi saat pengajuan belanja baru diajukan -> kirim ke Telegram Owner untuk approval."""
+    targets = get_owner_approval_targets()
+    if not targets:
+        return []
+
+    text, keyboard = build_owner_approval_text_and_keyboard(req)
+    sent_refs: list[dict[str, int]] = []
+    for chat_id, thread_id in targets:
+        try:
+            resp = await tg.send_message(
+                chat_id=chat_id,
+                text=text,
+                thread_id=thread_id,
+                reply_markup=keyboard,
+            )
+            msg_id = _extract_message_id(resp)
+            if msg_id:
+                sent_refs.append({"chat_id": chat_id, "message_id": msg_id})
+        except Exception as exc:
+            logger.warning("Gagal kirim approval request ke Owner (%s): %s", chat_id, exc)
+
+    if sent_refs:
+        req.owner_tg_messages = dump_owner_tg_messages(sent_refs)
+    return sent_refs
 
 
 async def notify_purchase_request_updated(
-    req: PurchaseRequest,
-    actor: str = "Staf / Admin",
+    req: PurchaseRequest, actor: str = "Staf / Admin"
 ) -> None:
-    """Kirim notifikasi Telegram saat pengajuan belanja diperbarui."""
-    urgency_badge = "🔥 *[URGENT]*" if req.urgency == "URGENT" else "🟢 *[NORMAL]*"
-    req_num = _format_req_number(req)
+    """Notifikasi saat daftar/detail request belanja diperbarui."""
+    if req.status == "PENDING":
+        existing = parse_owner_tg_messages(getattr(req, "owner_tg_messages", None))
+        if existing:
+            await _update_owner_notifications(req, actor=actor)
+        else:
+            await notify_new_purchase_request(req)
+        return
 
-    lines = [
-        f"✏️ *PENGAJUAN BELANJA DIPERBARUI* {urgency_badge}",
-        f"📋 *No. Req:* `{req_num}`",
-        f"👤 *Pemohon:* {req.requester_name}",
-        f"🛠️ *Diperbarui oleh:* {actor}",
-    ]
-
-    if req.title and req.title != "Request Belanja":
-        lines.append(f"📌 *Judul:* {req.title}")
-    if req.notes and req.notes != "-":
-        lines.append(f"📝 *Catatan:* {req.notes}")
-
-    lines.append("")
-    lines.append("📦 *Daftar Barang Terbaru:*")
-    item_lines, _, _ = _build_request_items_lines(req, include_total=True)
-    lines.extend(item_lines)
-
-    await _send_topic_alert("\n".join(lines), "perubahan request belanja")
+    if req.status != "DRAFT":
+        await sync_purchase_request_topic_message(
+            req, event_note="Daftar belanja diperbarui", actor=actor
+        )
 
 
 async def notify_purchase_request_deleted(
     req_number: str,
-    title: str = "Request Belanja",
-    requester_name: str = "-",
-    items_summary: list[str] | None = None,
-    actor: str = "Admin / Staf",
+    title: str,
+    requester_name: str,
+    items_summary: str | list[str],
+    actor: str = "Admin",
+    *,
+    owner_tg_messages: str | None = None,
+    topic_tg_chat_id: int | None = None,
+    topic_tg_message_id: int | None = None,
 ) -> None:
-    """Kirim notifikasi Telegram saat pengajuan belanja dihapus."""
-    lines = [
-        "🗑️ *PENGAJUAN BELANJA DIHAPUS*",
-        f"📋 *No. Req:* `{req_number}`",
-        f"👤 *Pemohon:* {requester_name}",
-        f"🛠️ *Dihapus oleh:* {actor}",
-    ]
-    if title and title != "Request Belanja":
-        lines.append(f"📌 *Judul:* {title}")
-    if items_summary:
-        lines.append("")
-        lines.append("📦 *Barang:*")
-        for idx, entry in enumerate(items_summary[:10], 1):
-            lines.append(f"{idx}. {entry}")
+    """Notifikasi saat pengajuan belanja dibatalkan / dihapus."""
+    if isinstance(items_summary, list):
+        summary_str = ", ".join(items_summary) if items_summary else "-"
+    else:
+        summary_str = items_summary or "-"
+    cancel_text = (
+        f"🗑️ *PENGAJUAN BELANJA DIHAPUS — {escape_markdown(req_number)}*\n"
+        f"📌 *Judul:* {escape_markdown(title)}\n"
+        f"👤 *Pemohon:* {escape_markdown(requester_name)}\n"
+        f"📦 *Daftar Item:* {escape_markdown(summary_str)}\n"
+        f"🔧 *Dihapus Oleh:* {escape_markdown(actor)} ({_now_wib_label()})"
+    )
+    empty_kb = {"inline_keyboard": []}
+    for ref in parse_owner_tg_messages(owner_tg_messages):
+        try:
+            await tg.edit_message(ref["chat_id"], ref["message_id"], cancel_text, empty_kb)
+        except Exception:
+            pass
+    if topic_tg_chat_id and topic_tg_message_id:
+        try:
+            await tg.edit_message(
+                int(topic_tg_chat_id), int(topic_tg_message_id), cancel_text, empty_kb
+            )
+        except Exception:
+            pass
+        return
+    if not owner_tg_messages:
+        await _send_topic_alert(cancel_text)
 
-    await _send_topic_alert("\n".join(lines), "penghapusan request belanja")
-
-
-# ──────────────────────────────────────────────
-# 2. Approval Belanja
-# ──────────────────────────────────────────────
 
 async def notify_purchase_request_approved(
-    req: PurchaseRequest,
-    actor: str = "Owner / Manager",
-) -> None:
-    """Kirim notifikasi Telegram saat pengajuan belanja disetujui."""
-    urgency_badge = "🔥 *[URGENT]*" if req.urgency == "URGENT" else "🟢 *[NORMAL]*"
-    req_num = _format_req_number(req)
-
-    lines = [
-        f"✅ *APPROVAL BELANJA: DISETUJUI* {urgency_badge}",
-        f"📋 *No. Req:* `{req_num}`",
-        f"👤 *Pemohon:* {req.requester_name}",
-        f"👑 *Disetujui oleh:* {actor}",
-    ]
-
-    if req.title and req.title != "Request Belanja":
-        lines.append(f"📌 *Judul:* {req.title}")
-
-    lines.append("")
-    lines.append("📦 *Daftar Barang Disetujui:*")
-    item_lines, _, _ = _build_request_items_lines(req, include_total=True)
-    lines.extend(item_lines)
-    lines.append("")
-    lines.append("👉 _Diteruskan ke Tim Purchasing untuk penetapan supplier & pemesanan._")
-
-    await _send_topic_alert("\n".join(lines), "approval belanja disetujui")
+    req: PurchaseRequest, actor: str = "Owner / Manager"
+) -> tuple[int, int | None, int] | None:
+    """
+    Saat request belanja disetujui:
+    1. Edit pesan approval Owner -> tampilkan status Disetujui + Detail Web.
+    2. Kirim pesan ringkasan belanja ke Topic Khusus Request Belanja dengan Detail Web & action buttons.
+    """
+    await _update_owner_notifications(req, decision_status="APPROVED", actor=actor)
+    return await _edit_or_send_topic_message(
+        req,
+        event_note="Disetujui Owner — siap diproses Purchasing",
+        actor=actor,
+    )
 
 
 async def notify_purchase_request_rejected(
     req: PurchaseRequest,
+    reason: str | None = None,
     actor: str = "Owner / Manager",
 ) -> None:
-    """Kirim notifikasi Telegram saat pengajuan belanja ditolak."""
-    req_num = _format_req_number(req)
+    """Saat request belanja ditolak: edit notif Owner dan Topic jika ada."""
+    final_reason = reason or req.reject_reason or "Ditolak oleh admin"
+    updated_owner = await _update_owner_notifications(
+        req, decision_status="REJECTED", actor=actor, reason=final_reason
+    )
+    if req.topic_tg_chat_id and req.topic_tg_message_id:
+        await _edit_or_send_topic_message(
+            req, event_note=f"Ditolak ({final_reason})", actor=actor
+        )
+    elif not updated_owner:
+        text, kb = build_owner_approval_text_and_keyboard(
+            req, decision_status="REJECTED", actor=actor, reason=final_reason
+        )
+        for chat_id, thread_id in get_owner_approval_targets():
+            try:
+                await tg.send_message(
+                    chat_id=chat_id, text=text, thread_id=thread_id, reply_markup=kb
+                )
+            except Exception as exc:
+                logger.warning("Gagal kirim info penolakan ke Owner (%s): %s", chat_id, exc)
 
-    lines = [
-        "❌ *APPROVAL BELANJA: DITOLAK*",
-        f"📋 *No. Req:* `{req_num}`",
-        f"👤 *Pemohon:* {req.requester_name}",
-        f"👑 *Ditolak oleh:* {actor}",
-        f"📝 *Alasan:* {req.reject_reason or 'Ditolak oleh admin'}",
-    ]
-
-    lines.append("")
-    lines.append("📦 *Daftar Barang Ditolak:*")
-    item_lines, _, _ = _build_request_items_lines(req, include_total=False)
-    lines.extend(item_lines)
-
-    await _send_topic_alert("\n".join(lines), "approval belanja ditolak")
-
-
-# ──────────────────────────────────────────────
-# 3. Purchasing & Gudang
-# ──────────────────────────────────────────────
 
 async def notify_purchasing_supplier_assigned(
     item: PurchaseRequestItem,
     actor: str = "Purchasing",
-) -> None:
-    """Kirim notifikasi Telegram saat Purchasing menetapkan supplier untuk item belanja."""
-    req_tag = _format_item_req_tag(item)
-    lines = [
-        "🏬 *PURCHASING: SUPPLIER DITETAPKAN*",
-        f"👤 *Purchasing:* {actor}",
-        f"📦 *Barang:* *{item.item_name}* — {_format_qty(item.qty)} {item.unit}{req_tag}",
-        f"🏬 *Supplier:* *{item.supplier_name or '-'}*",
-    ]
-    if item.estimated_price and item.estimated_price > 0:
-        lines.append(f"💰 *Harga Estimasi:* {fmt_rupiah(float(item.estimated_price))} / {item.unit}")
-
-    await _send_topic_alert("\n".join(lines), "penetapan supplier purchasing")
+    *,
+    req: PurchaseRequest | None = None,
+) -> tuple[int, int | None, int] | None:
+    """Update Topic saat supplier ditetapkan/diubah untuk item."""
+    parent_req = req or getattr(item, "request", None)
+    sup_name = item.supplier_name or "-"
+    note = f"Supplier diset: {item.item_name} -> {sup_name}"
+    if parent_req is not None:
+        return await sync_purchase_request_topic_message(
+            parent_req, event_note=note, actor=actor
+        )
+    req_num = getattr(item, "request_id", "-")
+    msg = (
+        f"🏪 *SUPPLIER DITETAPKAN — REQ-{req_num}*\n"
+        f"📦 *{escape_markdown(item.item_name)}* ({_fmt_qty(item.qty)} {escape_markdown(item.unit)}) -> *{escape_markdown(sup_name)}*"
+    )
+    await _send_topic_alert(msg)
+    return None
 
 
 async def notify_purchasing_item_updated(
     item: PurchaseRequestItem,
     actor: str = "Purchasing",
-) -> None:
-    """Kirim notifikasi Telegram saat Purchasing mengoreksi detail item belanja."""
-    req_tag = _format_item_req_tag(item)
-    lines = [
-        "✏️ *PURCHASING: KOREKSI ITEM BELANJA*",
-        f"👤 *Purchasing:* {actor}",
-        f"📦 *Barang:* *{item.item_name}* — {_format_qty(item.qty)} {item.unit}{req_tag}",
-    ]
-    if item.supplier_name and item.supplier_name != "-":
-        lines.append(f"🏬 *Supplier:* {item.supplier_name}")
-    if item.estimated_price and item.estimated_price > 0:
-        lines.append(f"💰 *Harga Estimasi:* {fmt_rupiah(float(item.estimated_price))} / {item.unit}")
-    if item.notes and item.notes != "-":
-        lines.append(f"📝 *Catatan:* {item.notes}")
-
-    await _send_topic_alert("\n".join(lines), "koreksi item purchasing")
+    *,
+    req: PurchaseRequest | None = None,
+) -> tuple[int, int | None, int] | None:
+    """Update Topic saat item dikoreksi."""
+    parent_req = req or getattr(item, "request", None)
+    note = f"Item dikoreksi: {item.item_name} ({_fmt_qty(item.qty)} {item.unit})"
+    if parent_req is not None:
+        return await sync_purchase_request_topic_message(
+            parent_req, event_note=note, actor=actor
+        )
+    msg = (
+        f"✏️ *KOREKSI ITEM BELANJA — {escape_markdown(item.item_name)}*\n"
+        f"📊 {_fmt_qty(item.qty)} {escape_markdown(item.unit)}"
+    )
+    await _send_topic_alert(msg)
+    return None
 
 
 async def notify_purchasing_item_added(
     item: PurchaseRequestItem,
     actor: str = "Purchasing",
-) -> None:
-    """Kirim notifikasi Telegram saat Purchasing menambahkan item susulan/koreksi."""
-    req_tag = _format_item_req_tag(item)
-    lines = [
-        "➕ *PURCHASING: ITEM SUSULAN / TAMBAHAN*",
-        f"👤 *Purchasing:* {actor}",
-        f"📦 *Barang:* *{item.item_name}* — {_format_qty(item.qty)} {item.unit}{req_tag}",
-    ]
-    if item.supplier_name and item.supplier_name != "-":
-        lines.append(f"🏬 *Supplier:* {item.supplier_name}")
-    if item.estimated_price and item.estimated_price > 0:
-        lines.append(f"💰 *Harga Estimasi:* {fmt_rupiah(float(item.estimated_price))} / {item.unit}")
-    if item.notes and item.notes != "-":
-        lines.append(f"📝 *Catatan:* {item.notes}")
+    *,
+    req: PurchaseRequest | None = None,
+) -> tuple[int, int | None, int] | None:
+    """Update Topic saat 1 barang susulan ditambahkan."""
+    parent_req = req or getattr(item, "request", None)
+    note = f"Tambahan barang susulan: {item.item_name} ({_fmt_qty(item.qty)} {item.unit})"
+    if parent_req is not None:
+        return await sync_purchase_request_topic_message(
+            parent_req, event_note=note, actor=actor
+        )
+    msg = (
+        f"➕ *BARANG SUSULAN — {escape_markdown(item.item_name)}*\n"
+        f"📊 {_fmt_qty(item.qty)} {escape_markdown(item.unit)}"
+    )
+    await _send_topic_alert(msg)
+    return None
 
-    await _send_topic_alert("\n".join(lines), "penambahan item purchasing")
+
+async def notify_purchasing_items_batch_added(
+    req: PurchaseRequest,
+    added_items: list[PurchaseRequestItem],
+    actor: str = "Purchasing",
+) -> tuple[int, int | None, int] | None:
+    """Update Topic sekaligus setelah beberapa barang susulan ditambahkan."""
+    if len(added_items) == 1:
+        it = added_items[0]
+        note = f"Tambahan barang susulan: {it.item_name} ({_fmt_qty(it.qty)} {it.unit})"
+    else:
+        preview = ", ".join(it.item_name for it in added_items[:3])
+        if len(added_items) > 3:
+            preview += f" (+{len(added_items) - 3} lainnya)"
+        note = f"Tambahan {len(added_items)} barang susulan: {preview}"
+    return await sync_purchase_request_topic_message(req, event_note=note, actor=actor)
 
 
 async def notify_purchasing_item_cancelled(
     item: PurchaseRequestItem,
-    reason: str = "Barang tidak tersedia di supplier",
+    reason: str,
     actor: str = "Purchasing",
-) -> None:
-    """Kirim notifikasi Telegram saat Purchasing membatalkan item belanja."""
-    req_tag = _format_item_req_tag(item)
-    lines = [
-        "🚫 *PURCHASING: ITEM DIBATALKAN*",
-        f"👤 *Purchasing:* {actor}",
-        f"📦 *Barang:* *{item.item_name}* — {_format_qty(item.qty)} {item.unit}{req_tag}",
-        f"📝 *Alasan:* {reason or 'Barang tidak tersedia di supplier'}",
-    ]
-    if item.supplier_name and item.supplier_name != "-":
-        lines.append(f"🏬 *Supplier:* {item.supplier_name}")
-
-    await _send_topic_alert("\n".join(lines), "pembatalan item purchasing")
+    *,
+    req: PurchaseRequest | None = None,
+) -> tuple[int, int | None, int] | None:
+    """Update Topic saat item dibatalkan / ditandai stok kosong."""
+    parent_req = req or getattr(item, "request", None)
+    note = f"Item dibatalkan: {item.item_name} ({reason})"
+    if parent_req is not None:
+        return await sync_purchase_request_topic_message(
+            parent_req, event_note=note, actor=actor
+        )
+    msg = (
+        f"🚫 *ITEM TIDAK TERSEDIA — {escape_markdown(item.item_name)}*\n"
+        f"💬 Alasan: {escape_markdown(reason)}"
+    )
+    await _send_topic_alert(msg)
+    return None
 
 
 async def notify_purchasing_ordered(
     items: list[PurchaseRequestItem],
     supplier_name: str | None = None,
     actor: str = "Purchasing",
-) -> None:
-    """Kirim notifikasi Telegram saat purchasing telah memesan daftar item ke supplier."""
-    if not items:
-        return
+    *,
+    reqs: list[PurchaseRequest] | None = None,
+) -> list[tuple[int, int | None, int]]:
+    """Update pesan Topic agar menampilkan keterangan DIPESAN & tombol Cek Barang."""
+    created_topic_refs: list[tuple[int, int | None, int]] = []
+    if not items and not reqs:
+        return created_topic_refs
 
+    target_reqs: dict[int, PurchaseRequest] = {}
+    for r in reqs or []:
+        if getattr(r, "id", None):
+            target_reqs[int(r.id)] = r
+    for it in items:
+        r = getattr(it, "request", None)
+        if r is not None and getattr(r, "id", None) and int(r.id) not in target_reqs:
+            target_reqs[int(r.id)] = r
+
+    sup_label = supplier_name
+    if not sup_label:
+        sups = {it.supplier_name for it in items if it.supplier_name and it.supplier_name != "-"}
+        if len(sups) == 1:
+            sup_label = next(iter(sups))
+
+    item_names = ", ".join(it.item_name for it in items[:3])
+    if len(items) > 3:
+        item_names += f" (+{len(items) - 3} lainnya)"
+    sup_suffix = f" ({sup_label})" if sup_label else ""
+    note = f"Dipesan: {item_names}{sup_suffix}"
+
+    if target_reqs:
+        for req_obj in target_reqs.values():
+            res = await sync_purchase_request_topic_message(
+                req_obj, event_note=note, actor=actor
+            )
+            if res:
+                created_topic_refs.append(res)
+        return created_topic_refs
+
+    # Fallback jika dipanggil dengan item terisolasi (tanpa relasi request)
     lines = [
-        "🛍️ *PESANAN BELANJA TELAH DIBELI / DIORDER*",
-        f"👤 *Purchasing:* {actor}",
+        f"• *{escape_markdown(it.item_name)}* — {_fmt_qty(it.qty)} {escape_markdown(it.unit)}"
+        for it in items[:15]
     ]
+    msg = (
+        f"🛍️ *PESANAN BELANJA DIPROSES / DIPESAN*\n"
+        f"🏪 *Supplier:* {escape_markdown(sup_label or 'Multi-Supplier')}\n"
+        f"🛒 *Daftar Dipesan:*\n" + "\n".join(lines) + f"\n\n🔧 *Oleh:* {escape_markdown(actor)}"
+    )
+    await _send_topic_alert(msg)
+    return created_topic_refs
 
-    if supplier_name and supplier_name != "-":
-        lines.append(f"🏬 *Supplier:* *{supplier_name}*")
-
-    lines.append("")
-    lines.append("📦 *Daftar Item Dipesan:*")
-
-    for idx, item in enumerate(items, 1):
-        req_info = _format_item_req_tag(item)
-        sup_info = ""
-        if not supplier_name and item.supplier_name and item.supplier_name != "-":
-            sup_info = f" (Supplier: {item.supplier_name})"
-
-        lines.append(f"{idx}. *{item.item_name}* — {_format_qty(item.qty)} {item.unit}{req_info}{sup_info}")
-
-    lines.append("")
-    lines.append("🚚 *Status:* Menunggu kedatangan fisik & pemeriksaan oleh Tim Gudang.")
-
-    await _send_topic_alert("\n".join(lines), "pembelian belanja")
-
-
-# ──────────────────────────────────────────────
-# 4. Penerimaan & Realisasi
-# ──────────────────────────────────────────────
 
 async def notify_warehouse_received(
     item: PurchaseRequestItem,
-    actor: str = "Gudang",
+    actor: str = "Staf Gudang",
     all_received: bool = False,
-) -> None:
-    """
-    Kirim notifikasi Telegram saat barang fisik tiba dan diperiksa oleh Gudang.
-    Mencakup status kesesuaian qty (SESUAI/KURANG/LEBIH), Tanggal Expired, dan catatan kondisi.
-    """
-    status_map = {
-        "SESUAI": "✅ *SESUAI*",
-        "KURANG": "⚠️ *KURANG (SELISIH)*",
-        "LEBIH": "ℹ️ *LEBIH*",
-    }
-    status_str = status_map.get(item.receiving_status or "SESUAI", f"*{item.receiving_status}*")
+    *,
+    req: PurchaseRequest | None = None,
+) -> tuple[int, int | None, int] | None:
+    """Update pesan Topic dengan hasil pengecekan fisik gudang (sesuai/kurang/lebih & exp date)."""
+    parent_req = req or getattr(item, "request", None)
+    status_check = (getattr(item, "receiving_status", None) or "SESUAI").upper()
+    recv_qty = _fmt_qty(item.qty_received if item.qty_received is not None else item.qty)
+    status_word = {
+        "SESUAI": "Sesuai",
+        "KURANG": f"Kurang ({recv_qty}/{_fmt_qty(item.qty)} {item.unit})",
+        "LEBIH": f"Lebih ({recv_qty}/{_fmt_qty(item.qty)} {item.unit})",
+    }.get(status_check, status_check)
 
-    req_num = ""
-    if getattr(item, "request", None) is not None and item.request.request_number:
-        req_num = item.request.request_number
-    elif item.request_id:
-        req_num = f"REQ-{item.request_id}"
+    note = f"Cek gudang: {item.item_name} — {status_word}"
+    if all_received:
+        note += " (Semua item request sudah dicek)"
 
-    exp_str = item.expired_date.strftime("%d/%m/%Y") if item.expired_date else "-"
+    if parent_req is not None:
+        return await sync_purchase_request_topic_message(
+            parent_req, event_note=note, actor=actor
+        )
 
-    lines = [
-        "📥 *BARANG DITERIMA DI GUDANG*",
-        f"👤 *Pemeriksa Gudang:* {actor}",
-        f"📦 *Barang:* *{item.item_name}*",
-    ]
-
-    if item.supplier_name and item.supplier_name != "-":
-        lines.append(f"🏬 *Supplier:* {item.supplier_name}")
-    if req_num:
-        lines.append(f"📋 *No. Req:* `{req_num}`")
-
-    lines.append("")
-    lines.append("📊 *Hasil Pemeriksaan:*")
-    lines.append(f"• Jumlah Dipesan: *{_format_qty(item.qty)} {item.unit}*")
-    lines.append(f"• Jumlah Diterima: *{_format_qty(item.qty_received or item.qty)} {item.unit}*")
-    lines.append(f"• Kesesuaian Fisik: {status_str}")
-    lines.append(f"• Tanggal Expired: `{exp_str}`")
-
-    if item.receiving_notes and item.receiving_notes != "-":
-        lines.append(f"• Catatan Kondisi: _{item.receiving_notes}_")
-
-    if all_received and req_num:
-        lines.append("")
-        lines.append(f"🎉 _Seluruh item pada `{req_num}` telah selesai diterima di gudang._")
-
-    await _send_topic_alert("\n".join(lines), "penerimaan barang")
+    exp_str = (
+        f"\n📅 *Exp Date:* `{item.expired_date.strftime('%d/%m/%Y')}`"
+        if getattr(item, "expired_date", None)
+        else ""
+    )
+    note_str = (
+        f"\n📝 *Catatan:* {escape_markdown(item.receiving_notes)}"
+        if item.receiving_notes and item.receiving_notes != "-"
+        else ""
+    )
+    msg = (
+        f"📦 *CEK BARANG GUDANG — {escape_markdown(item.item_name)}*\n"
+        f"⚖️ *Hasil:* {escape_markdown(status_word)} ({escape_markdown(status_check)})\n"
+        f"👤 *Petugas:* {escape_markdown(actor)}"
+        f"{exp_str}{note_str}"
+    )
+    await _send_topic_alert(msg)
+    return None
 
 
 async def notify_purchase_request_fulfilled(
     req: PurchaseRequest,
-    actor: str = "Sistem",
+    actor: str = "Purchasing / Sistem",
     source_note: str | None = None,
-) -> None:
-    """Kirim notifikasi Telegram saat request belanja selesai / terpenuhi (FULFILLED)."""
-    req_num = _format_req_number(req)
-    lines = [
-        "🏁 *REQUEST BELANJA TERPENUHI (SELESAI)*",
-        f"📋 *No. Req:* `{req_num}`",
-        f"👤 *Pemohon:* {req.requester_name}",
-        f"🛠️ *Diproses oleh:* {actor}",
-    ]
-    if source_note:
-        lines.append(f"🧾 *Keterangan:* {source_note}")
-
-    lines.append("")
-    lines.append("📦 *Daftar Barang:*")
-    item_lines, _, _ = _build_request_items_lines(req, include_total=False)
-    lines.extend(item_lines)
-
-    await _send_topic_alert("\n".join(lines), "realisasi request belanja")
+) -> tuple[int, int | None, int] | None:
+    """Update pesan Topic menjadi status selesai / terpenuhi."""
+    note = source_note or "Semua barang request belanja selesai direalisasikan"
+    if req.topic_tg_chat_id and req.topic_tg_message_id:
+        return await sync_purchase_request_topic_message(
+            req, event_note=note, actor=actor
+        )
+    return await sync_purchase_request_topic_message(
+        req, event_note=note, actor=actor
+    )

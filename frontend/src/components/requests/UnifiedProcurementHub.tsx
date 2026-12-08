@@ -44,25 +44,25 @@ export const UnifiedProcurementHub: React.FC<UnifiedProcurementHubProps> = ({
     <div className="space-y-3">
       {/* Stepper Pipeline Navigation & Action */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="flex items-center gap-1 p-1 bg-slate-100/90 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1 p-1 bg-[var(--ledger-recessed)] border border-[color:var(--ledger-hairline)] rounded-xl overflow-x-auto no-scrollbar">
           {/* Step 1: Pengajuan Staf */}
         <Button
           variant={activeStage === "requests" ? "secondary" : "ghost"}
           size="sm"
           onClick={() => onStageChange("requests")}
-          className={`h-9 rounded-xl text-xs font-semibold gap-1.5 shrink-0 transition-all ${
+          className={`h-9 rounded-lg text-xs font-semibold gap-1.5 shrink-0 transition-colors ${
             activeStage === "requests"
-              ? "bg-white dark:bg-slate-800 text-amber-800 dark:text-amber-300 shadow-xs"
-              : "text-slate-600 dark:text-slate-400 hover:text-amber-700 hover:bg-white/60 dark:hover:bg-slate-800/50"
+              ? "bg-[var(--ledger-surface)] text-[var(--signal-dp)] shadow-2xs border border-[var(--signal-dp-border)]"
+              : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
           }`}
         >
-          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold dark:bg-amber-900/60 dark:text-amber-300">
+          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--signal-dp-soft)] text-[var(--signal-dp)] border border-[var(--signal-dp-border)] text-[10px] font-bold">
             1
           </span>
           <span>Pengajuan Belanja</span>
         </Button>
 
-        <ArrowRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-700 shrink-0 hidden md:block" />
+        <ArrowRight className="w-3.5 h-3.5 text-[var(--ledger-muted)] opacity-50 shrink-0 hidden md:block" />
 
         {/* Step 2: Approval Belanja */}
         {(isOwner || isAdminInput) && (
@@ -71,24 +71,24 @@ export const UnifiedProcurementHub: React.FC<UnifiedProcurementHubProps> = ({
               variant={activeStage === "approval" ? "secondary" : "ghost"}
               size="sm"
               onClick={() => onStageChange("approval")}
-              className={`h-9 rounded-xl text-xs font-semibold gap-1.5 shrink-0 transition-all ${
+              className={`h-9 rounded-lg text-xs font-semibold gap-1.5 shrink-0 transition-colors ${
                 activeStage === "approval"
-                  ? "bg-white dark:bg-slate-800 text-emerald-800 dark:text-emerald-300 shadow-xs"
-                  : "text-slate-600 dark:text-slate-400 hover:text-emerald-700 hover:bg-white/60 dark:hover:bg-slate-800/50"
+                  ? "bg-[var(--ledger-surface)] text-[var(--brand-soft-ink)] shadow-2xs border border-[var(--brand-soft-border)]"
+                  : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
               }`}
             >
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold dark:bg-emerald-900/60 dark:text-emerald-300">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--brand-soft)] text-[var(--brand-soft-ink)] border border-[var(--brand-soft-border)] text-[10px] font-bold">
                 2
               </span>
               <span>Approval Owner</span>
               {pendingApprovalCount > 0 && (
-                <Badge className="ml-1 text-[10px] px-1.5 py-0 bg-amber-500 text-white font-bold rounded-full">
+                <Badge className="ml-1 text-[10px] px-1.5 py-0 bg-[#9A5A0A] text-white dark:bg-[#F2B45A] dark:text-[#181C24] font-bold rounded-full border-none">
                   {pendingApprovalCount}
                 </Badge>
               )}
             </Button>
 
-            <ArrowRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-700 shrink-0 hidden md:block" />
+            <ArrowRight className="w-3.5 h-3.5 text-[var(--ledger-muted)] opacity-50 shrink-0 hidden md:block" />
           </>
         )}
 
@@ -99,24 +99,24 @@ export const UnifiedProcurementHub: React.FC<UnifiedProcurementHubProps> = ({
               variant={activeStage === "purchasing" ? "secondary" : "ghost"}
               size="sm"
               onClick={() => onStageChange("purchasing")}
-              className={`h-9 rounded-xl text-xs font-semibold gap-1.5 shrink-0 transition-all ${
+              className={`h-9 rounded-lg text-xs font-semibold gap-1.5 shrink-0 transition-colors ${
                 activeStage === "purchasing"
-                  ? "bg-white dark:bg-slate-800 text-blue-800 dark:text-blue-300 shadow-xs"
-                  : "text-slate-600 dark:text-slate-400 hover:text-blue-700 hover:bg-white/60 dark:hover:bg-slate-800/50"
+                  ? "bg-[var(--ledger-surface)] text-[var(--signal-transfer)] shadow-2xs border border-[var(--signal-transfer-border)]"
+                  : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
               }`}
             >
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-100 text-blue-800 text-[10px] font-bold dark:bg-blue-900/60 dark:text-blue-300">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--signal-transfer-soft)] text-[var(--signal-transfer)] border border-[var(--signal-transfer-border)] text-[10px] font-bold">
                 3
               </span>
               <span>Pemesanan (PO)</span>
               {purchasingReadyCount > 0 && (
-                <Badge className="ml-1 text-[10px] px-1.5 py-0 bg-emerald-500 text-white font-bold rounded-full">
+                <Badge className="ml-1 text-[10px] px-1.5 py-0 bg-[var(--brand-accent)] text-white font-bold rounded-full border-none">
                   {purchasingReadyCount}
                 </Badge>
               )}
             </Button>
 
-            <ArrowRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-700 shrink-0 hidden md:block" />
+            <ArrowRight className="w-3.5 h-3.5 text-[var(--ledger-muted)] opacity-50 shrink-0 hidden md:block" />
           </>
         )}
 
@@ -126,13 +126,13 @@ export const UnifiedProcurementHub: React.FC<UnifiedProcurementHubProps> = ({
             variant={activeStage === "gudang" ? "secondary" : "ghost"}
             size="sm"
             onClick={() => onStageChange("gudang")}
-            className={`h-9 rounded-xl text-xs font-semibold gap-1.5 shrink-0 transition-all ${
+            className={`h-9 rounded-lg text-xs font-semibold gap-1.5 shrink-0 transition-colors ${
               activeStage === "gudang"
-                ? "bg-white dark:bg-slate-800 text-purple-800 dark:text-purple-300 shadow-xs"
-                : "text-slate-600 dark:text-slate-400 hover:text-purple-700 hover:bg-white/60 dark:hover:bg-slate-800/50"
+                ? "bg-[var(--ledger-surface)] text-[var(--signal-talangan)] shadow-2xs border border-[var(--signal-talangan-border)]"
+                : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
             }`}
           >
-            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-purple-100 text-purple-800 text-[10px] font-bold dark:bg-purple-900/60 dark:text-purple-300">
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--signal-talangan-soft)] text-[var(--signal-talangan)] border border-[var(--signal-talangan-border)] text-[10px] font-bold">
               4
             </span>
             <span>Terima di Gudang</span>
@@ -146,7 +146,7 @@ export const UnifiedProcurementHub: React.FC<UnifiedProcurementHubProps> = ({
           <Button
             onClick={onOpenCreateRequest}
             size="sm"
-            className="h-9 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold shadow-xs gap-1.5 text-xs px-3.5"
+            className="h-9 rounded-xl bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white font-semibold gap-1.5 text-xs px-3.5 ledger-press"
           >
             <Plus className="w-4 h-4" />
             <span>Minta Belanja Baru</span>

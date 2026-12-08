@@ -93,6 +93,8 @@ class MenuProductCreate(BaseModel):
     product_group: Optional[str] = Field(None, max_length=100)
     unit: str = Field("Porsi", min_length=1, max_length=50)
     item_type: str = Field("finished", pattern="^(finished|prepared|bundle)$")
+    base_flavor: Optional[str] = Field(None, max_length=100)
+    cake_size: Optional[str] = Field(None, max_length=60)
     is_sellable: Optional[bool] = None
     batch_yield_qty: float = Field(1.0, gt=0)
     batch_yield_unit: Optional[str] = Field(None, max_length=50)
@@ -120,6 +122,8 @@ class MenuProductUpdate(BaseModel):
     product_group: Optional[str] = Field(None, max_length=100)
     unit: Optional[str] = Field(None, min_length=1, max_length=50)
     item_type: Optional[str] = Field(None, pattern="^(finished|prepared|bundle)$")
+    base_flavor: Optional[str] = Field(None, max_length=100)
+    cake_size: Optional[str] = Field(None, max_length=60)
     is_sellable: Optional[bool] = None
     batch_yield_qty: Optional[float] = Field(None, gt=0)
     batch_yield_unit: Optional[str] = Field(None, max_length=50)
@@ -1022,6 +1026,8 @@ async def api_create_menu(
         product_group=(payload.product_group or "").strip() or None,
         unit=unit_val,
         item_type=payload.item_type,
+        base_flavor=(payload.base_flavor or "").strip() or None,
+        cake_size=(payload.cake_size or "").strip() or None,
         is_sellable=is_sellable_val,
         batch_yield_qty=float(payload.batch_yield_qty or 1.0),
         batch_yield_unit=(payload.batch_yield_unit or "").strip() or unit_val,
@@ -1205,6 +1211,10 @@ async def api_update_menu(
         menu.unit = payload.unit.strip() or "Porsi"
     if payload.item_type is not None:
         menu.item_type = payload.item_type
+    if payload.base_flavor is not None:
+        menu.base_flavor = payload.base_flavor.strip() or None
+    if payload.cake_size is not None:
+        menu.cake_size = payload.cake_size.strip() or None
     if payload.is_sellable is not None:
         menu.is_sellable = payload.is_sellable
     if payload.batch_yield_qty is not None:

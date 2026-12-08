@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { MasterDataOption } from "@/types";
 import {
@@ -23,6 +23,10 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
 import {
   CreditCard,
   Tag,
@@ -124,6 +128,28 @@ export const MasterDataSection: React.FC<MasterDataSectionProps> = ({ onRefreshC
   // Dialog Delete State
   const [deletingItem, setDeletingItem] = useState<MasterDataOption | null>(null);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
+  const [initialFormSnapshot, setInitialFormSnapshot] = useState<string | null>(null);
+
+  const currentFormSnapshot = JSON.stringify(formData);
+  useEffect(() => {
+    if (!isDialogOpen) {
+      setInitialFormSnapshot(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setInitialFormSnapshot((prev) => prev ?? currentFormSnapshot);
+    }, 40);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDialogOpen, editingItem]);
+
+  const isMasterFormDirty = Boolean(
+    isDialogOpen && initialFormSnapshot !== null && currentFormSnapshot !== initialFormSnapshot
+  );
+
+  const masterCloseGuard = useDirtyCloseConfirm(isMasterFormDirty, () =>
+    setIsDialogOpen(false)
+  );
 
   // Fetch Master Data
   const { data: allItems = [], isLoading, refetch } = useQuery({
@@ -619,8 +645,13 @@ export const MasterDataSection: React.FC<MasterDataSectionProps> = ({ onRefreshC
       </Card>
 
       {/* Dialog Add / Edit (Zero Nested Card, Hairline Sections) */}
-      <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent className="sm:max-w-md rounded-xl">
+      <Dialog
+        open={isDialogOpen}
+        onOpenChange={(open) => {
+          if (!open) masterCloseGuard.requestClose();
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-1rem)] sm:max-w-md max-h-[92dvh] overflow-y-auto rounded-xl">
           <DialogHeader className="pb-2 border-b border-border/80">
             <DialogTitle className="text-base font-bold tracking-tight text-foreground">
               {editingItem
@@ -629,7 +660,7 @@ export const MasterDataSection: React.FC<MasterDataSectionProps> = ({ onRefreshC
             </DialogTitle>
           </DialogHeader>
 
-          <form onSubmit={handleSave} className="space-y-4 pt-2">
+          <form noValidate onSubmit={handleSave} className="space-y-4 pt-2">
             <div className="space-y-1">
               <label className="text-xs font-medium text-foreground block">
                 Nama {TYPE_CONFIG[activeType].singular} *
@@ -799,8 +830,8 @@ export const MasterDataSection: React.FC<MasterDataSectionProps> = ({ onRefreshC
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setIsDialogOpen(false)}
-                className="h-9 px-4 text-xs"
+                onClick={masterCloseGuard.requestClose}
+                className="min-h-[44px] sm:min-h-[36px] px-4 text-xs"
               >
                 Batal
               </Button>
@@ -884,6 +915,13 @@ export const MasterDataSection: React.FC<MasterDataSectionProps> = ({ onRefreshC
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DirtyCloseConfirmDialog
+        open={masterCloseGuard.confirmOpen}
+        onOpenChange={masterCloseGuard.setConfirmOpen}
+        onConfirmDiscard={masterCloseGuard.confirmDiscard}
+        onCancel={masterCloseGuard.cancelDiscard}
+      />
     </div>
   );
 };

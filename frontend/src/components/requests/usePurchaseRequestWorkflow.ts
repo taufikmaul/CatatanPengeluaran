@@ -13,6 +13,7 @@ import {
   getPurchasingOrders,
   assignPurchasingSupplier,
   addPurchasingItem,
+  addPurchasingItemsBatch,
   updatePurchasingItem,
   cancelPurchasingItem,
   markPurchasingOrdered,
@@ -22,6 +23,7 @@ import {
 } from "@/lib/api";
 import {
   PurchaseRequestFormData,
+  PurchasingBatchItemCreateInput,
   PurchasingItemCreateInput,
   PurchasingItemUpdateInput,
   WarehouseReceiveItemInput,
@@ -57,6 +59,7 @@ export function usePurchaseRequestWorkflow(options: UsePurchaseRequestWorkflowOp
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ["purchase-requests"] });
     queryClient.invalidateQueries({ queryKey: ["purchase-requests-recent"] });
+    queryClient.invalidateQueries({ queryKey: ["purchase-request-detail"] });
     queryClient.invalidateQueries({ queryKey: ["purchase-request-stats"] });
     queryClient.invalidateQueries({ queryKey: ["purchasing-orders"] });
     queryClient.invalidateQueries({ queryKey: ["warehouse-incoming"] });
@@ -269,6 +272,18 @@ export function usePurchaseRequestWorkflow(options: UsePurchaseRequestWorkflowOp
     },
   });
 
+  const addPurchasingItemsBatchMutation = useMutation({
+    mutationFn: (data: PurchasingBatchItemCreateInput) => addPurchasingItemsBatch(data),
+    onSuccess: (createdItems) => {
+      invalidateAll();
+      const count = Array.isArray(createdItems) ? createdItems.length : 1;
+      toast.success(`${count} barang susulan berhasil ditambahkan ke antrean Purchasing.`);
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.detail || "Gagal menambahkan barang susulan");
+    },
+  });
+
   const receiveItemMutation = useMutation({
     mutationFn: ({ itemId, data }: { itemId: number; data: WarehouseReceiveItemInput }) =>
       receiveWarehouseItem(itemId, data),
@@ -326,6 +341,7 @@ export function usePurchaseRequestWorkflow(options: UsePurchaseRequestWorkflowOp
     updatePurchasingItemMutation,
     cancelPurchasingItemMutation,
     addPurchasingItemMutation,
+    addPurchasingItemsBatchMutation,
     receiveItemMutation,
   };
 }

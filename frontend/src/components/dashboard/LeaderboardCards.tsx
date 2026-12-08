@@ -29,28 +29,28 @@ const THEME_STYLES: Record<
   }
 > = {
   blue: {
-    badge: "text-blue-700 border-blue-200 bg-blue-50/70 dark:text-blue-300 dark:border-blue-800 dark:bg-blue-950/40",
-    hoverText: "group-hover:text-blue-600 dark:group-hover:text-blue-400",
-    valueText: "text-blue-700 dark:text-blue-400",
-    barColor: "bg-blue-600 dark:bg-blue-400",
+    badge: "text-[var(--signal-transfer)] border-[var(--signal-transfer-border)] bg-[var(--signal-transfer-soft)]",
+    hoverText: "group-hover:text-[var(--signal-transfer)]",
+    valueText: "text-[var(--signal-transfer)]",
+    barColor: "bg-[var(--signal-transfer)]",
   },
   emerald: {
-    badge: "text-emerald-700 border-emerald-200 bg-emerald-50/70 dark:text-emerald-300 dark:border-emerald-800 dark:bg-emerald-950/40",
-    hoverText: "group-hover:text-emerald-700 dark:group-hover:text-emerald-400",
+    badge: "text-[var(--signal-cleared)] border-[var(--signal-cleared-border)] bg-[var(--signal-cleared-soft)]",
+    hoverText: "group-hover:text-[var(--signal-cleared)]",
     valueText: "text-[var(--signal-cleared)]",
-    barColor: "bg-emerald-600 dark:bg-emerald-400",
+    barColor: "bg-[var(--brand-accent)]",
   },
   rose: {
-    badge: "text-rose-700 border-rose-200 bg-rose-50/70 dark:text-rose-300 dark:border-rose-800 dark:bg-rose-950/40",
-    hoverText: "group-hover:text-rose-600 dark:group-hover:text-rose-400",
+    badge: "text-[var(--signal-unpaid)] border-[var(--signal-unpaid-border)] bg-[var(--signal-unpaid-soft)]",
+    hoverText: "group-hover:text-[var(--signal-unpaid)]",
     valueText: "text-[var(--signal-unpaid)]",
-    barColor: "bg-rose-600 dark:bg-rose-400",
+    barColor: "bg-[var(--signal-unpaid)]",
   },
   purple: {
-    badge: "text-purple-700 border-purple-200 bg-purple-50/70 dark:text-purple-300 dark:border-purple-800 dark:bg-purple-950/40",
-    hoverText: "group-hover:text-purple-700 dark:group-hover:text-purple-400",
+    badge: "text-[var(--signal-talangan)] border-[var(--signal-talangan-border)] bg-[var(--signal-talangan-soft)]",
+    hoverText: "group-hover:text-[var(--signal-talangan)]",
     valueText: "text-[var(--signal-talangan)]",
-    barColor: "bg-[#5B3EAE] dark:bg-[#AD9CFF]",
+    barColor: "bg-[var(--signal-talangan)]",
   },
 };
 
@@ -258,7 +258,7 @@ export const LeaderboardCards: React.FC<LeaderboardCardsProps> = ({
             <div>
               <CardHeader className="px-3.5 py-2.5 border-b border-[color:var(--ledger-hairline)] ledger-recessed-subtle flex flex-col justify-center gap-1">
                 <div className="flex items-center justify-between gap-2 w-full">
-                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--signal-transfer)]">
                     <ShoppingBag className="w-3 h-3 shrink-0" />
                     <span>Frekuensi</span>
                   </span>

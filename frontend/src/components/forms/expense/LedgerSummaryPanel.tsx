@@ -780,6 +780,7 @@ export const LedgerSummaryPanel: React.FC<LedgerSummaryPanelProps> = React.memo(
                     type="number"
                     min={1}
                     max={99}
+                    step="any"
                     value={Number(dpPercent || 50)}
                     onChange={(e) => setValue("dp_percent", Number(e.target.value))}
                     aria-label="Persentase DP"

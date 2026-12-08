@@ -1,5 +1,9 @@
-import React, { useState, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
 import {
   getSupplierById,
   updateSupplier,
@@ -142,6 +146,69 @@ export const SupplierDetailPage: React.FC<SupplierDetailPageProps> = ({
     new Date().toISOString().split("T")[0]
   );
   const [newNotes, setNewNotes] = useState("");
+  const [initialEditSnapshot, setInitialEditSnapshot] = useState<string | null>(null);
+  const [initialExpenseSnapshot, setInitialExpenseSnapshot] = useState<string | null>(null);
+
+  const currentEditSnapshot = JSON.stringify({
+    editName,
+    editPhone,
+    editAddress,
+    editAliases,
+    editNotes,
+    editIsActive,
+  });
+
+  const currentExpenseSnapshot = JSON.stringify({
+    newItemName,
+    newQty,
+    newUnit,
+    newUnitPrice,
+    newTotalPrice,
+    newCategory,
+    newPayMethod,
+    newPayStatus,
+    newInvoiceNumber,
+    newDueDate,
+    newExpenseDate,
+    newNotes,
+  });
+
+  useEffect(() => {
+    if (!isEditOpen) {
+      setInitialEditSnapshot(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setInitialEditSnapshot((prev) => prev ?? currentEditSnapshot);
+    }, 40);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEditOpen]);
+
+  useEffect(() => {
+    if (!isAddExpenseOpen) {
+      setInitialExpenseSnapshot(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setInitialExpenseSnapshot((prev) => prev ?? currentExpenseSnapshot);
+    }, 40);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAddExpenseOpen]);
+
+  const editCloseGuard = useDirtyCloseConfirm(
+    Boolean(isEditOpen && initialEditSnapshot !== null && currentEditSnapshot !== initialEditSnapshot),
+    () => setIsEditOpen(false)
+  );
+  const addExpenseCloseGuard = useDirtyCloseConfirm(
+    Boolean(
+      isAddExpenseOpen &&
+        initialExpenseSnapshot !== null &&
+        currentExpenseSnapshot !== initialExpenseSnapshot
+    ),
+    () => setIsAddExpenseOpen(false)
+  );
   const newCatProfile = useMemo(() => getCategoryFormProfile(newCategory), [newCategory]);
 
   const handleCategoryChange = (cat: string) => {
@@ -1319,8 +1386,13 @@ export const SupplierDetailPage: React.FC<SupplierDetailPageProps> = ({
       />
 
       {/* Modal Edit Informasi Toko */}
-      <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
-        <DialogContent className="max-w-md">
+      <Dialog
+        open={isEditOpen}
+        onOpenChange={(open) => {
+          if (!open) editCloseGuard.requestClose();
+        }}
+      >
+        <DialogContent className="max-w-md max-h-[92dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-base font-bold">Edit Informasi Toko</DialogTitle>
             <DialogDescription className="text-xs">
@@ -1329,6 +1401,7 @@ export const SupplierDetailPage: React.FC<SupplierDetailPageProps> = ({
           </DialogHeader>
 
           <form
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
               updateMutation.mutate({
@@ -1428,7 +1501,8 @@ export const SupplierDetailPage: React.FC<SupplierDetailPageProps> = ({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setIsEditOpen(false)}
+                onClick={editCloseGuard.requestClose}
+                className="min-h-[44px] sm:min-h-[36px]"
               >
                 Batal
               </Button>
@@ -1446,7 +1520,12 @@ export const SupplierDetailPage: React.FC<SupplierDetailPageProps> = ({
       </Dialog>
 
       {/* Modal Tambah Catatan Belanja di Toko Ini (Wide Desktop & Adaptive Mobile) */}
-      <Dialog open={isAddExpenseOpen} onOpenChange={setIsAddExpenseOpen}>
+      <Dialog
+        open={isAddExpenseOpen}
+        onOpenChange={(open) => {
+          if (!open) addExpenseCloseGuard.requestClose();
+        }}
+      >
         <DialogContent className="w-[calc(100vw-1rem)] sm:w-[95vw] sm:max-w-2xl lg:max-w-4xl max-h-[94dvh] flex flex-col p-0 overflow-hidden rounded-2xl sm:rounded-3xl">
           <DialogHeader className="px-4 sm:px-6 pt-4 pb-3 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 shrink-0 space-y-2.5 text-left">
             <div className="flex items-center justify-between gap-2 pr-7 flex-wrap">
@@ -1493,7 +1572,7 @@ export const SupplierDetailPage: React.FC<SupplierDetailPageProps> = ({
             </div>
           </DialogHeader>
 
-          <form onSubmit={handleCreateExpense} className="flex-1 flex flex-col min-h-0 overflow-hidden text-xs">
+          <form noValidate onSubmit={handleCreateExpense} className="flex-1 flex flex-col min-h-0 overflow-hidden text-xs">
             <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                 {/* Left Column: Tanggal, Kategori, Nama Barang, No Invoice, Catatan */}
@@ -1723,7 +1802,7 @@ export const SupplierDetailPage: React.FC<SupplierDetailPageProps> = ({
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => setIsAddExpenseOpen(false)}
+                  onClick={addExpenseCloseGuard.requestClose}
                   className="rounded-xl text-xs h-11 sm:h-10 px-4 font-semibold"
                 >
                   Batal
@@ -1753,6 +1832,20 @@ export const SupplierDetailPage: React.FC<SupplierDetailPageProps> = ({
           queryClient.invalidateQueries({ queryKey: ["supplier-top-items", supplierId] });
           queryClient.invalidateQueries({ queryKey: ["supplier-priciest-items", supplierId] });
         }}
+      />
+
+      <DirtyCloseConfirmDialog
+        open={editCloseGuard.confirmOpen}
+        onOpenChange={editCloseGuard.setConfirmOpen}
+        onConfirmDiscard={editCloseGuard.confirmDiscard}
+        onCancel={editCloseGuard.cancelDiscard}
+      />
+
+      <DirtyCloseConfirmDialog
+        open={addExpenseCloseGuard.confirmOpen}
+        onOpenChange={addExpenseCloseGuard.setConfirmOpen}
+        onConfirmDiscard={addExpenseCloseGuard.confirmDiscard}
+        onCancel={addExpenseCloseGuard.cancelDiscard}
       />
     </div>
   );

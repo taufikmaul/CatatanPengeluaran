@@ -261,7 +261,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           <Button
             onClick={onOpenAddExpense}
             size="sm"
-            className="bg-slate-900 hover:bg-slate-800 text-white dark:bg-slate-100 dark:hover:bg-slate-200 dark:text-slate-900 rounded-lg gap-1.5 h-9 font-semibold px-3.5 text-xs shrink-0 ledger-press"
+            className="bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white rounded-lg gap-1.5 h-9 font-semibold px-3.5 text-xs shrink-0 ledger-press"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Tambah Catatan</span>
@@ -321,7 +321,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           <select
             value={payMethod || ""}
             onChange={(e) => onPayMethodChange(e.target.value)}
-            className="h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer max-w-[140px] truncate"
+            className="h-8 rounded-lg border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] px-2.5 text-xs font-medium text-[var(--ledger-ink)] focus:outline-none focus:ring-2 focus:ring-ring cursor-pointer max-w-[140px] truncate"
             title="Filter Metode Bayar"
           >
             <option value="">Semua Metode</option>
@@ -340,7 +340,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           <select
             value={selectedUserId !== null && selectedUserId !== undefined ? String(selectedUserId) : ""}
             onChange={(e) => onUserChange?.(e.target.value ? Number(e.target.value) : null)}
-            className="h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer max-w-[150px] truncate"
+            className="h-8 rounded-lg border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] px-2.5 text-xs font-medium text-[var(--ledger-ink)] focus:outline-none focus:ring-2 focus:ring-ring cursor-pointer max-w-[150px] truncate"
           >
             <option value="">Semua Penginput</option>
             {users.map((u) => (
@@ -352,27 +352,30 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         )}
 
         {/* Status Pills */}
-        <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg ml-auto md:ml-0">
+        <div className="flex items-center gap-1 bg-[var(--ledger-recessed)] border border-[color:var(--ledger-hairline)] p-0.5 rounded-lg ml-auto md:ml-0">
           <button
+            type="button"
             onClick={() => onStatusChange("")}
-            className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-all ${
-              status === "" ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs font-semibold" : "text-slate-500 hover:text-slate-900 dark:hover:text-slate-200"
+            className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors ${
+              status === "" ? "bg-[var(--ledger-surface)] text-[var(--ledger-ink)] shadow-2xs font-semibold" : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
             }`}
           >
             Semua
           </button>
           <button
+            type="button"
             onClick={() => onStatusChange("Lunas")}
-            className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-all ${
-              status === "Lunas" ? "bg-emerald-500 text-white shadow-xs font-semibold" : "text-slate-500 hover:text-slate-900 dark:hover:text-slate-200"
+            className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors ${
+              status === "Lunas" ? "bg-[var(--brand-accent)] text-white font-semibold" : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
             }`}
           >
             Lunas
           </button>
           <button
+            type="button"
             onClick={() => onStatusChange("Belum Lunas")}
-            className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-all ${
-              status === "Belum Lunas" ? "bg-rose-500 text-white shadow-xs font-semibold" : "text-slate-500 hover:text-slate-900 dark:hover:text-slate-200"
+            className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors ${
+              status === "Belum Lunas" ? "bg-[#B4232C] text-white font-semibold" : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
             }`}
           >
             Belum Lunas
@@ -384,10 +387,10 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           <button
             type="button"
             onClick={() => onReimbursementChange(isReimbursement ? null : true)}
-            className={`h-8 px-2.5 rounded-lg text-xs font-medium border transition-all flex items-center gap-1.5 ${
+            className={`h-8 px-2.5 rounded-lg text-xs font-medium border transition-colors flex items-center gap-1.5 ${
               isReimbursement
-                ? "bg-purple-600 text-white border-purple-600 shadow-xs"
-                : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50"
+                ? "bg-[#5C3D99] text-white border-[#5C3D99]"
+                : "bg-[var(--ledger-surface)] text-[var(--ledger-muted)] border-[color:var(--ledger-hairline)] hover:text-[var(--ledger-ink)]"
             }`}
           >
             <Tag className="w-3.5 h-3.5 shrink-0" />
@@ -404,7 +407,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             variant="ghost"
             size="sm"
             onClick={onReset}
-            className="h-8 px-2 text-xs text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 gap-1 ml-auto"
+            className="h-8 px-2 text-xs text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)] gap-1 ml-auto"
           >
             <RotateCcw className="w-3 h-3" />
             Reset

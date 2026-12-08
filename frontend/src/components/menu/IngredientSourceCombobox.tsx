@@ -412,6 +412,14 @@ export const IngredientSourceCombobox: React.FC<IngredientSourceComboboxProps> =
                 role="button"
                 tabIndex={0}
                 aria-label="Hapus pilihan sumber bahan"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
                 onClick={(e) => {
                   e.stopPropagation();
                   onChange({ master_item_id: null, sub_menu_id: null });

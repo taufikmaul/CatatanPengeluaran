@@ -52,11 +52,11 @@ export const GovernanceHubView: React.FC<GovernanceHubViewProps> = ({
               className={cn(
                 "inline-flex items-center gap-1.5 px-2.5 min-h-[44px] sm:min-h-[38px] text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset rounded-t-md",
                 activeSubTab === "accounting"
-                  ? "border-blue-600 text-[var(--ledger-ink)] dark:border-blue-400"
+                  ? "border-[var(--brand-accent-ink)] text-[var(--ledger-ink)]"
                   : "border-transparent text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
               )}
             >
-              <Scale className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              <Scale className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
               <span>Laporan Akuntansi</span>
             </button>
           )}
@@ -70,11 +70,11 @@ export const GovernanceHubView: React.FC<GovernanceHubViewProps> = ({
               className={cn(
                 "inline-flex items-center gap-1.5 px-2.5 min-h-[44px] sm:min-h-[38px] text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset rounded-t-md",
                 activeSubTab === "laporan-umum"
-                  ? "border-emerald-600 text-[var(--ledger-ink)] dark:border-emerald-400"
+                  ? "border-[var(--signal-transfer)] text-[var(--ledger-ink)]"
                   : "border-transparent text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
               )}
             >
-              <BarChart3 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <BarChart3 className="w-3.5 h-3.5 text-[var(--signal-transfer)]" />
               <span>Laporan Umum</span>
             </button>
           )}
@@ -108,7 +108,7 @@ export const GovernanceHubView: React.FC<GovernanceHubViewProps> = ({
                 onClick={onOpenDataHygiene}
                 className="h-8 rounded-lg text-xs gap-1.5 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
               >
-                <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                <Sparkles className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
                 <span>Rapikan Data</span>
               </Button>
             )}
@@ -120,7 +120,7 @@ export const GovernanceHubView: React.FC<GovernanceHubViewProps> = ({
                 onClick={onOpenAuditDuplicates}
                 className="h-8 rounded-lg text-xs gap-1.5 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
               >
-                <ShieldAlert className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                <ShieldAlert className="w-3.5 h-3.5 text-[var(--signal-dp)]" />
                 <span>Audit Duplikat</span>
               </Button>
             )}

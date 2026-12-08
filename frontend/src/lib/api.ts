@@ -805,6 +805,11 @@ export async function getPurchaseRequestStats(): Promise<import("@/types").Purch
   return res.data;
 }
 
+export async function getPurchaseRequestDetail(id: number): Promise<import("@/types").PurchaseRequest> {
+  const res = await api.get(`/requests/${id}`);
+  return res.data;
+}
+
 export async function createPurchaseRequest(
   data: import("@/types").PurchaseRequestFormData
 ): Promise<import("@/types").PurchaseRequest> {
@@ -879,6 +884,13 @@ export async function addPurchasingItem(
   data: import("@/types").PurchasingItemCreateInput
 ): Promise<import("@/types").PurchaseRequestItem> {
   const res = await api.post("/requests/purchasing/items", data);
+  return res.data;
+}
+
+export async function addPurchasingItemsBatch(
+  data: import("@/types").PurchasingBatchItemCreateInput
+): Promise<import("@/types").PurchaseRequestItem[]> {
+  const res = await api.post("/requests/purchasing/items/batch", data);
   return res.data;
 }
 
@@ -2105,6 +2117,213 @@ export async function clearAiErrorLogs(
   const res = await api.delete(`/config/ai-errors${query ? `?${query}` : ""}`);
   return res.data;
 }
+
+// ─────────────────────────────────────────────────────────────
+// Catatan Produksi, Stok Base Cake & Dashboard APIs
+// ─────────────────────────────────────────────────────────────
+
+export async function getProductionCatalog(): Promise<import("@/types").ProductionCatalogResponse> {
+  const res = await api.get("/production/catalog");
+  return res.data;
+}
+
+export async function syncProductionCatalog(
+  attachMissingBase = true
+): Promise<import("@/types").ProductionCatalogSyncResponse> {
+  const res = await api.post(`/production/catalog/sync?attach_missing_base=${attachMissingBase}`);
+  return res.data;
+}
+
+export async function getCustomCakeMappings(
+  activeOnly = false
+): Promise<import("@/types").CustomCakeBaseMapping[]> {
+  const res = await api.get(`/production/custom-mappings?active_only=${activeOnly}`);
+  return res.data.items || [];
+}
+
+export async function createCustomCakeMapping(payload: {
+  custom_flavor: string;
+  size_label: string;
+  base_menu_product_id: number;
+  qty_per_unit?: number;
+  is_active?: boolean;
+}): Promise<import("@/types").CustomCakeBaseMapping> {
+  const res = await api.post("/production/custom-mappings", payload);
+  return res.data.item;
+}
+
+export async function updateCustomCakeMapping(
+  mappingId: number,
+  payload: {
+    custom_flavor: string;
+    size_label: string;
+    base_menu_product_id: number;
+    qty_per_unit?: number;
+    is_active?: boolean;
+  }
+): Promise<import("@/types").CustomCakeBaseMapping> {
+  const res = await api.put(`/production/custom-mappings/${mappingId}`, payload);
+  return res.data.item;
+}
+
+export async function deleteCustomCakeMapping(mappingId: number): Promise<void> {
+  await api.delete(`/production/custom-mappings/${mappingId}`);
+}
+
+export async function getProductionBatches(params?: {
+  start_date?: string;
+  end_date?: string;
+  limit?: number;
+}): Promise<import("@/types").ProductionBatch[]> {
+  const q = new URLSearchParams();
+  if (params?.start_date) q.set("start_date", params.start_date);
+  if (params?.end_date) q.set("end_date", params.end_date);
+  if (params?.limit) q.set("limit", String(params.limit));
+  const res = await api.get(`/production/batches${q.toString() ? `?${q.toString()}` : ""}`);
+  return res.data.items || [];
+}
+
+export async function createProductionBatch(
+  payload: import("@/types").ProductionBatchCreatePayload
+): Promise<{
+  ok: boolean;
+  batch: import("@/types").ProductionBatch;
+  deficit_items: Array<{
+    entry_id?: number;
+    base_menu_product_id: number;
+    base_menu_name: string;
+    new_balance: number;
+  }>;
+  warnings: string[];
+}> {
+  const res = await api.post("/production/batches", payload);
+  return res.data;
+}
+
+export async function getProductionEntries(params?: {
+  start_date?: string;
+  end_date?: string;
+  stream_type?: string;
+  search?: string;
+  only_reject?: boolean;
+  limit?: number;
+}): Promise<import("@/types").ProductionEntry[]> {
+  const q = new URLSearchParams();
+  if (params?.start_date) q.set("start_date", params.start_date);
+  if (params?.end_date) q.set("end_date", params.end_date);
+  if (params?.stream_type && params.stream_type !== "all") q.set("stream_type", params.stream_type);
+  if (params?.search) q.set("search", params.search);
+  if (params?.only_reject) q.set("only_reject", "true");
+  if (params?.limit) q.set("limit", String(params.limit));
+  const res = await api.get(`/production/entries${q.toString() ? `?${q.toString()}` : ""}`);
+  return res.data.items || [];
+}
+
+export async function updateProductionEntry(
+  entryId: number,
+  payload: Partial<import("@/types").ProductionEntryInput> & { production_date?: string }
+): Promise<{
+  ok: boolean;
+  entry: import("@/types").ProductionEntry;
+  deficit_items?: Array<{ base_menu_name: string; new_balance: number }>;
+  warnings?: string[];
+}> {
+  const res = await api.put(`/production/entries/${entryId}`, payload);
+  return res.data;
+}
+
+export async function deleteProductionEntry(entryId: number): Promise<void> {
+  await api.delete(`/production/entries/${entryId}`);
+}
+
+export async function getProductionYesterdayPattern(
+  targetDate?: string
+): Promise<import("@/types").ProductionYesterdayPatternResponse> {
+  const qs = targetDate ? `?target_date=${encodeURIComponent(targetDate)}` : "";
+  const res = await api.get(`/production/yesterday-pattern${qs}`);
+  return res.data;
+}
+
+export async function parseProductionText(
+  text: string
+): Promise<import("@/types").ProductionParseTextResponse> {
+  const res = await api.post("/production/parse-text", { text });
+  return res.data;
+}
+
+export async function getBaseCakeStock(params?: {
+  flavor?: string;
+  status?: string;
+}): Promise<import("@/types").BaseCakeStockResponse> {
+  const q = new URLSearchParams();
+  if (params?.flavor && params.flavor !== "all") q.set("flavor", params.flavor);
+  if (params?.status && params.status !== "all") q.set("status", params.status);
+  const res = await api.get(`/production/base-stock${q.toString() ? `?${q.toString()}` : ""}`);
+  return res.data;
+}
+
+export async function adjustBaseCakeStock(payload: {
+  base_menu_product_id: number;
+  ledger_type: "opening_balance" | "stock_adjustment";
+  movement_date?: string;
+  delta_qty?: number;
+  target_physical_qty?: number;
+  notes: string;
+}): Promise<{
+  ok: boolean;
+  ledger_id: number;
+  base_menu_product_id: number;
+  base_menu_name: string;
+  previous_balance: number;
+  delta_qty: number;
+  new_balance: number;
+  movement_date: string;
+}> {
+  const res = await api.post("/production/base-stock/adjust", payload);
+  return res.data;
+}
+
+export interface ProductionDashboardQueryParams {
+  year?: number;
+  month?: number;
+  month_end?: number;
+  start_date?: string;
+  end_date?: string;
+  stream_type?: string;
+}
+
+function buildProductionDashboardQuery(params?: ProductionDashboardQueryParams): string {
+  const q = new URLSearchParams();
+  if (params?.year !== undefined) q.set("year", String(params.year));
+  if (params?.month !== undefined) q.set("month", String(params.month));
+  if (params?.month_end !== undefined) q.set("month_end", String(params.month_end));
+  if (params?.start_date) q.set("start_date", params.start_date);
+  if (params?.end_date) q.set("end_date", params.end_date);
+  if (params?.stream_type && params.stream_type !== "all") q.set("stream_type", params.stream_type);
+  return q.toString();
+}
+
+export async function getProductionDashboard(
+  params?: ProductionDashboardQueryParams
+): Promise<import("@/types").ProductionDashboardResponse> {
+  const qs = buildProductionDashboardQuery(params);
+  const res = await api.get(`/production/dashboard${qs ? `?${qs}` : ""}`);
+  return res.data;
+}
+
+export async function exportProductionDashboardCsv(
+  params?: ProductionDashboardQueryParams
+): Promise<void> {
+  const qs = buildProductionDashboardQuery(params);
+  const suffix = params?.start_date && params?.end_date
+    ? `${params.start_date}_${params.end_date}`
+    : `${params?.year || new Date().getFullYear()}-${String(params?.month || new Date().getMonth() + 1).padStart(2, "0")}`;
+  return triggerCsvDownload(
+    `/production/dashboard/export${qs ? `?${qs}` : ""}`,
+    `laporan_produksi_${suffix}.csv`
+  );
+}
+
 
 
 

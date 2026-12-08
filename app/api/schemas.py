@@ -905,6 +905,10 @@ class SystemConfigUpdate(BaseModel):
     staff_password: str | None = None
     request_belanja_chat_id: str | None = None
     request_belanja_thread_id: int | None = None
+    produksi_chat_id: str | None = None
+    produksi_thread_ids: str | None = None
+    produksi_reminder_enabled: bool | None = None
+    produksi_reminder_hour: int | None = Field(default=None, ge=0, le=23)
     webhook_url: str | None = None
     monthly_budget_limit: int | None = None
     category_budgets: dict[str, float] | None = None
@@ -1242,6 +1246,13 @@ class PurchasingItemCreateInput(BaseModel):
     notes: str = ""
 
 
+class PurchasingBatchItemCreateInput(BaseModel):
+    request_id: int | None = None
+    supplier_id: int | None = None
+    supplier_name: str | None = None
+    items: list[PurchasingItemCreateInput] = Field(..., min_length=1)
+
+
 class PurchasingItemCancelInput(BaseModel):
     reason: str = "Barang tidak tersedia di supplier"
 
@@ -1274,6 +1285,9 @@ class PurchaseRequestResponse(PurchaseRequestBase):
     reject_reason: str | None = None
     expense_id: int | None = None
     fulfilled_at: datetime | None = None
+    topic_tg_chat_id: int | None = None
+    topic_tg_thread_id: int | None = None
+    topic_tg_message_id: int | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
     items: list[PurchaseRequestItemResponse] = []

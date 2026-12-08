@@ -227,7 +227,7 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
     const lr = accountingData.laba_rugi;
     const cs = accountingData.analisis.cost_structure;
     const lines = [
-      `LAPORAN AKUNTANSI KEUANGAN (SAK EMKM) - HISTORYCAKE`,
+      `LAPORAN AKUNTANSI KEUANGAN (SAK EMKM) - CATATAN KERJA`,
       `Periode: ${accountingData.month_name} ${accountingData.year}`,
       `Dicetak pada: ${new Date().toLocaleString("id-ID")}`,
       "",

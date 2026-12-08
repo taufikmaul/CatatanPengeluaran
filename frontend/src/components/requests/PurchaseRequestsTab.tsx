@@ -545,7 +545,7 @@ export const PurchaseRequestsTab: React.FC<PurchaseRequestsTabProps> = ({
       });
     } catch {
       // Fallback client-side template
-      let text = `Halo ${group.supplier_name},\nKami dari Historycake Bakery ingin memesan bahan berikut:\n\n`;
+      let text = `Halo ${group.supplier_name},\nKami dari tim Catatan Kerja ingin memesan bahan berikut:\n\n`;
       group.items.forEach((it, idx) => {
         text += `${idx + 1}. ${it.item_name} - ${it.qty} ${it.unit}\n`;
       });

@@ -9,6 +9,10 @@ import {
   getMasterData,
 } from "@/lib/api";
 import { formatRupiah } from "@/lib/formatters";
+import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Card3D, Card3DItem } from "@/components/velora/3d-card";
 import { Button } from "@/components/ui/button";
@@ -174,6 +178,14 @@ export const BankAccountSection: React.FC = () => {
   }, [masterPayMethods]);
 
   const [customCoaMode, setCustomCoaMode] = useState(false);
+  const [initialFormSnapshot, setInitialFormSnapshot] = useState<string>("");
+
+  const isBankFormDirty =
+    dialogOpen && initialFormSnapshot !== "" && JSON.stringify(form) !== initialFormSnapshot;
+
+  const bankCloseGuard = useDirtyCloseConfirm(isBankFormDirty, () =>
+    setDialogOpen(false)
+  );
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -220,6 +232,7 @@ export const BankAccountSection: React.FC = () => {
     setEditing(null);
     setForm(EMPTY_FORM);
     setCustomCoaMode(false);
+    setInitialFormSnapshot(JSON.stringify(EMPTY_FORM));
     setDialogOpen(true);
   };
 
@@ -227,7 +240,7 @@ export const BankAccountSection: React.FC = () => {
     setEditing(acc);
     const code = acc.account_code || DEFAULT_COA_BY_TYPE[acc.account_type] || "1-1120";
     setCustomCoaMode(!coaOptions.some((o) => o.code === code));
-    setForm({
+    const nextForm: FormState = {
       name: acc.name,
       bank_name: acc.bank_name,
       account_number: acc.account_number || "",
@@ -240,7 +253,9 @@ export const BankAccountSection: React.FC = () => {
       notes: acc.notes || "",
       is_default: acc.is_default,
       is_active: acc.is_active,
-    });
+    };
+    setForm(nextForm);
+    setInitialFormSnapshot(JSON.stringify(nextForm));
     setDialogOpen(true);
   };
 
@@ -518,7 +533,12 @@ export const BankAccountSection: React.FC = () => {
         </CardContent>
       </Card>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={(open) => {
+          if (!open) bankCloseGuard.requestClose();
+        }}
+      >
         <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto rounded-xl">
           <DialogHeader className="pb-2 border-b border-border/80">
             <DialogTitle className="text-base font-bold tracking-tight text-foreground">
@@ -730,10 +750,11 @@ export const BankAccountSection: React.FC = () => {
 
           <DialogFooter className="pt-3 border-t border-border/70">
             <Button
+              type="button"
               variant="outline"
               size="sm"
-              onClick={() => setDialogOpen(false)}
-              className="h-9 px-4 text-xs"
+              onClick={bankCloseGuard.requestClose}
+              className="min-h-[44px] sm:min-h-[36px] px-4 text-xs"
             >
               Batal
             </Button>
@@ -755,6 +776,13 @@ export const BankAccountSection: React.FC = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DirtyCloseConfirmDialog
+        open={bankCloseGuard.confirmOpen}
+        onOpenChange={bankCloseGuard.setConfirmOpen}
+        onConfirmDiscard={bankCloseGuard.confirmDiscard}
+        onCancel={bankCloseGuard.cancelDiscard}
+      />
     </div>
   );
 };

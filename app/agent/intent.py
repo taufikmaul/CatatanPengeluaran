@@ -21,6 +21,7 @@ class Intent(str, Enum):
     CMD_ONGKIR = "cmd_ongkir"
     CMD_TUKAR_CASH = "cmd_tukar_cash"
     CMD_REQUEST = "cmd_request"
+    CMD_PRODUKSI = "cmd_produksi"
 
     # Input media
     SCAN_RECEIPT = "scan_receipt"    # foto struk
@@ -50,10 +51,12 @@ _COMMANDS = {
     r"^/ongkir": Intent.CMD_ONGKIR,
     r"^/(tukercash|tukarcash|tukar_cash)": Intent.CMD_TUKAR_CASH,
     r"^/(request|minta_beli|ajukan|request_belanja|req)\b": Intent.CMD_REQUEST,
+    r"^/(produksi|catatan_produksi|prod)\b": Intent.CMD_PRODUKSI,
 }
 
 # Pola untuk natural language (tanpa command)
 _NL_PATTERNS = {
+    r"^(?:catatan\s+produksi|laporan\s+produksi|produksi\s+hari\s+ini|baking\s+hari\s+ini)\b": Intent.CMD_PRODUKSI,
     r"(tolong\s+beli|minta\s+beli|request\s+beli|ajukan\s+belanja|beliin|stok\s+habis|bahan\s+habis)\s*": Intent.CMD_REQUEST,
     r"(daftar\s+request|cek\s+request|list\s+request|belanjaan\s+siap\s+beli)": Intent.CMD_REQUEST,
     r"(analisis|analisa|evaluasi|insight|saran).*(keuangan|pengeluaran|belanja|biaya|toko)": Intent.CMD_ANALISIS,

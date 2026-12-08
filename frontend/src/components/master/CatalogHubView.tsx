@@ -47,11 +47,11 @@ export const CatalogHubView: React.FC<CatalogHubViewProps> = ({
               className={cn(
                 "inline-flex items-center gap-1.5 px-2.5 min-h-[44px] sm:min-h-[38px] text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset rounded-t-md",
                 activeSubTab === "master"
-                  ? "border-blue-600 text-[var(--ledger-ink)] dark:border-blue-400"
+                  ? "border-[var(--brand-accent-ink)] text-[var(--ledger-ink)]"
                   : "border-transparent text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
               )}
             >
-              <PackageCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              <PackageCheck className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
               <span>Item &amp; Satuan</span>
             </button>
           )}

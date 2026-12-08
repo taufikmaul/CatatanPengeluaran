@@ -1,5 +1,9 @@
-import React, { useState, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
 import {
   getAssets,
   createAsset,
@@ -246,6 +250,37 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
   const [newLocation, setNewLocation] = useState("Dapur Produksi");
   const [newVendor, setNewVendor] = useState("");
   const [newWarranty, setNewWarranty] = useState("12");
+  const [initialAddSnapshot, setInitialAddSnapshot] = useState<string | null>(null);
+
+  const currentAddSnapshot = JSON.stringify({
+    newName,
+    newGroup,
+    newCost,
+    newDate,
+    newLocation,
+    newVendor,
+    newWarranty,
+  });
+
+  useEffect(() => {
+    if (!isAddOpen) {
+      setInitialAddSnapshot(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setInitialAddSnapshot((prev) => prev ?? currentAddSnapshot);
+    }, 40);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAddOpen]);
+
+  const isAddAssetDirty = Boolean(
+    isAddOpen && initialAddSnapshot !== null && currentAddSnapshot !== initialAddSnapshot
+  );
+
+  const addAssetCloseGuard = useDirtyCloseConfirm(isAddAssetDirty, () =>
+    setIsAddOpen(false)
+  );
 
   const effectiveSearch = useMemo(() => getEffectiveSearchQuery(search), [search]);
 
@@ -957,8 +992,13 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
       </Dialog>
 
       {/* Modal Tambah Aset Manual */}
-      <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
-        <DialogContent className="max-w-md">
+      <Dialog
+        open={isAddOpen}
+        onOpenChange={(open) => {
+          if (!open) addAssetCloseGuard.requestClose();
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-md max-h-[92dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-base font-bold">Tambah Aset Inventaris</DialogTitle>
             <DialogDescription className="text-xs">
@@ -966,8 +1006,17 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
             </DialogDescription>
           </DialogHeader>
           <form
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
+              if (!newName.trim()) {
+                toast.error("Nama aset wajib diisi.");
+                return;
+              }
+              if (Number(newCost) < 0 || Number.isNaN(Number(newCost))) {
+                toast.error("Harga perolehan harus bernilai 0 atau lebih.");
+                return;
+              }
               createMutation.mutate();
             }}
             className="space-y-3 text-xs"
@@ -992,11 +1041,11 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
               </div>
               <div>
                 <label className="font-semibold text-slate-700 block mb-1">Harga Perolehan (Rp) *</label>
-                <Input type="number" min={0} value={newCost} onChange={(e) => setNewCost(e.target.value)} required className="h-9 text-xs" />
+                <Input type="number" min={0} step="any" value={newCost} onChange={(e) => setNewCost(e.target.value)} required className="h-9 text-xs" />
               </div>
               <div>
                 <label className="font-semibold text-slate-700 block mb-1">Garansi (Bulan)</label>
-                <Input type="number" min={0} value={newWarranty} onChange={(e) => setNewWarranty(e.target.value)} className="h-9 text-xs" />
+                <Input type="number" min={0} step="1" value={newWarranty} onChange={(e) => setNewWarranty(e.target.value)} className="h-9 text-xs" />
               </div>
               <div>
                 <label className="font-semibold text-slate-700 block mb-1">Lokasi</label>
@@ -1008,8 +1057,8 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
               </div>
             </div>
             <DialogFooter>
-              <Button type="button" variant="outline" size="sm" onClick={() => setIsAddOpen(false)}>Batal</Button>
-              <Button type="submit" size="sm" disabled={createMutation.isPending} className="bg-blue-600 hover:bg-blue-700 text-white">
+              <Button type="button" variant="outline" size="sm" onClick={addAssetCloseGuard.requestClose} className="min-h-[44px] sm:min-h-[36px]">Batal</Button>
+              <Button type="submit" size="sm" disabled={createMutation.isPending} className="min-h-[44px] sm:min-h-[36px] bg-blue-600 hover:bg-blue-700 text-white">
                 {createMutation.isPending ? "Menyimpan..." : "Simpan Aset"}
               </Button>
             </DialogFooter>
@@ -1031,6 +1080,13 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
         isOpen={printAssets !== null}
         onClose={() => setPrintAssets(null)}
         assets={printAssets || []}
+      />
+
+      <DirtyCloseConfirmDialog
+        open={addAssetCloseGuard.confirmOpen}
+        onOpenChange={addAssetCloseGuard.setConfirmOpen}
+        onConfirmDiscard={addAssetCloseGuard.confirmDiscard}
+        onCancel={addAssetCloseGuard.cancelDiscard}
       />
 
       <BulkRowImportDialog<BulkAssetRow>

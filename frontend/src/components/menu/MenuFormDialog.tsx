@@ -19,6 +19,10 @@ import {
 import { AdaptiveSelect } from "@/components/ui/searchable-select";
 import { formatRupiah } from "@/lib/formatters";
 import { getMenuConversionHint } from "@/lib/api";
+import {
+  DirtyCloseConfirmDialog,
+  useDirtyCloseConfirm,
+} from "@/components/common/DirtyCloseGuard";
 import { cn } from "@/lib/utils";
 import {
   BatchCostCategory,
@@ -417,6 +421,8 @@ export const MenuFormDialog: React.FC<MenuFormDialogProps> = ({
   const [sku, setSku] = useState("");
   const [category, setCategory] = useState("Cake Ready");
   const [productGroup, setProductGroup] = useState("");
+  const [baseFlavor, setBaseFlavor] = useState("");
+  const [cakeSize, setCakeSize] = useState("");
   const [unit, setUnit] = useState("Porsi");
 
   const [batchYieldQty, setBatchYieldQty] = useState("1");
@@ -442,6 +448,7 @@ export const MenuFormDialog: React.FC<MenuFormDialogProps> = ({
   const [ingredients, setIngredients] = useState<IngredientDraftRow[]>([]);
   const [showChannelPricing, setShowChannelPricing] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [initialMenuSnapshot, setInitialMenuSnapshot] = useState<string | null>(null);
   const [lastAddedNotice, setLastAddedNotice] = useState<{
     label: string;
     group: IngredientCostGroup;
@@ -594,6 +601,8 @@ export const MenuFormDialog: React.FC<MenuFormDialogProps> = ({
       setSku(editingMenu.sku || "");
       setCategory(editingMenu.category || "Lainnya");
       setProductGroup(editingMenu.product_group || "");
+      setBaseFlavor(editingMenu.base_flavor || "");
+      setCakeSize(editingMenu.cake_size || "");
       setUnit(editingMenu.unit || "Porsi");
       setBatchYieldQty(String(editingMenu.batch_yield_qty || 1));
       setBatchYieldUnit(editingMenu.batch_yield_unit || editingMenu.unit || "Porsi");
@@ -708,6 +717,8 @@ export const MenuFormDialog: React.FC<MenuFormDialogProps> = ({
       setSku("");
       setCategory(getDefaultCategoryForType(initType));
       setProductGroup("");
+      setBaseFlavor("");
+      setCakeSize("");
       setUnit(initUnit);
       setBatchYieldQty(initType === "prepared" ? "1000" : "1");
       setBatchYieldUnit(initUnit);
@@ -1473,6 +1484,8 @@ export const MenuFormDialog: React.FC<MenuFormDialogProps> = ({
       sku: sku.trim() || null,
       category: category.trim() || "Lainnya",
       product_group: productGroup.trim() || null,
+      base_flavor: baseFlavor.trim() || null,
+      cake_size: cakeSize.trim() || null,
       unit: unit.trim() || "Porsi",
       item_type: itemType,
       is_sellable: isSellable,
@@ -1534,8 +1547,109 @@ export const MenuFormDialog: React.FC<MenuFormDialogProps> = ({
       ? (grossMargin / compDenominator) * 100
       : 0;
 
+  const currentMenuSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        itemType,
+        isSellable,
+        name,
+        anonymousName,
+        sku,
+        category,
+        productGroup,
+        baseFlavor,
+        cakeSize,
+        unit,
+        batchYieldQty,
+        batchYieldUnit,
+        wasteLossPct,
+        shelfLifeDays,
+        storageMethod,
+        sellingPrice,
+        targetFoodCostPct,
+        hppManual,
+        hppMode,
+        notes,
+        isActive,
+        batchCostRows: batchCostRows.map((b) => ({
+          category: b.category,
+          name: b.name,
+          amount: b.amount,
+        })),
+        ingredients: ingredients.map((ing) => ({
+          cost_group: ing.cost_group,
+          master_item_id: ing.master_item_id,
+          sub_menu_id: ing.sub_menu_id,
+          include_sub_packaging: ing.include_sub_packaging,
+          ingredient_name: ing.ingredient_name,
+          qty: ing.qty,
+          unit: ing.unit,
+          waste_pct: ing.waste_pct,
+          unit_cost_override: ing.unit_cost_override,
+          yield_factor: ing.yield_factor,
+          notes: ing.notes,
+        })),
+      }),
+    [
+      itemType,
+      isSellable,
+      name,
+      anonymousName,
+      sku,
+      category,
+      productGroup,
+      baseFlavor,
+      cakeSize,
+      unit,
+      batchYieldQty,
+      batchYieldUnit,
+      wasteLossPct,
+      shelfLifeDays,
+      storageMethod,
+      sellingPrice,
+      targetFoodCostPct,
+      hppManual,
+      hppMode,
+      notes,
+      isActive,
+      batchCostRows,
+      ingredients,
+    ]
+  );
+
+  useEffect(() => {
+    if (!open) {
+      setInitialMenuSnapshot(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setInitialMenuSnapshot((prev) => prev ?? currentMenuSnapshot);
+    }, 50);
+    return () => window.clearTimeout(timer);
+    // Capture resting baseline once right after open initialization settles
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, editingMenu, defaultItemType]);
+
+  const isMenuDirty = Boolean(
+    open && initialMenuSnapshot !== null && currentMenuSnapshot !== initialMenuSnapshot
+  );
+
+  const {
+    confirmOpen: menuConfirmOpen,
+    setConfirmOpen: setMenuConfirmOpen,
+    requestClose: requestCloseMenu,
+    confirmDiscard: confirmMenuDiscard,
+    cancelDiscard: cancelMenuDiscard,
+  } = useDirtyCloseConfirm(isMenuDirty, () => onOpenChange(false));
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) requestCloseMenu();
+        }}
+      >
       <DialogContent className="w-[96vw] max-w-5xl xl:max-w-6xl max-h-[92vh] p-0 gap-0 overflow-hidden rounded-2xl">
         <MotionConfig reducedMotion="user">
           <div className="flex flex-col max-h-[92vh] w-full overflow-hidden">
@@ -1600,6 +1714,7 @@ export const MenuFormDialog: React.FC<MenuFormDialogProps> = ({
             </div>
 
             <form
+              noValidate
               onSubmit={handleSubmit}
               className="flex-1 min-h-0 flex flex-col overflow-hidden"
             >
@@ -1794,6 +1909,39 @@ export const MenuFormDialog: React.FC<MenuFormDialogProps> = ({
                             itemType === "prepared" ? "Gram / ml" : "Porsi / Box"
                           }
                           searchPlaceholder="Cari satuan..."
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="menu-base-flavor"
+                          className="block text-xs font-medium text-foreground"
+                        >
+                          Rasa Base Produksi (Opsional)
+                        </label>
+                        <Input
+                          id="menu-base-flavor"
+                          value={baseFlavor}
+                          onChange={(e) => setBaseFlavor(e.target.value)}
+                          placeholder="Contoh: Coklat, Vanilla, Red Velvet, Mocca"
+                          className="h-9 text-xs"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="menu-cake-size"
+                          className="block text-xs font-medium text-foreground"
+                        >
+                          Ukuran / Size Loyang (Opsional)
+                        </label>
+                        <Input
+                          id="menu-cake-size"
+                          value={cakeSize}
+                          onChange={(e) => setCakeSize(e.target.value)}
+                          placeholder="Contoh: 16 cm, Bogel (7 cm), Batch"
+                          className="h-9 text-xs"
                         />
                       </div>
                     </div>
@@ -2715,9 +2863,9 @@ export const MenuFormDialog: React.FC<MenuFormDialogProps> = ({
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={() => onOpenChange(false)}
+                      onClick={requestCloseMenu}
                       disabled={isSubmitting}
-                      className="h-9 text-xs"
+                      className="min-h-[44px] sm:min-h-[36px] text-xs"
                     >
                       Batal
                     </Button>
@@ -2740,5 +2888,13 @@ export const MenuFormDialog: React.FC<MenuFormDialogProps> = ({
         </MotionConfig>
       </DialogContent>
     </Dialog>
+
+      <DirtyCloseConfirmDialog
+        open={menuConfirmOpen}
+        onOpenChange={setMenuConfirmOpen}
+        onConfirmDiscard={confirmMenuDiscard}
+        onCancel={cancelMenuDiscard}
+      />
+    </>
   );
 };
