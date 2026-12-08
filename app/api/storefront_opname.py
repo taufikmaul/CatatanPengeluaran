@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,7 +17,9 @@ from app.services.google_sheet_fetch import fetch_google_sheet_as_xlsx
 from app.services.storefront_opname_import_service import import_storefront_opname_bytes
 from app.services.storefront_opname_service import (
     create_storefront_sku,
+    export_storefront_opname_dashboard_csv,
     get_daily_opname,
+    get_storefront_opname_dashboard,
     list_opname_history,
     list_storefront_skus,
     send_opname_closing_telegram_notification,
@@ -114,6 +116,68 @@ async def api_list_opname_history(
         limit=limit,
     )
     return {"ok": True, "items": items}
+
+
+@router.get("/dashboard", dependencies=[Depends(require_roles(*_READ_ROLES))])
+async def api_get_storefront_opname_dashboard(
+    request: Request,
+    year: Optional[int] = Query(None, ge=2000, le=2100),
+    month: Optional[int] = Query(None, ge=1, le=12),
+    month_end: Optional[int] = Query(None, ge=1, le=12),
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
+    category: Optional[str] = Query(None, max_length=100),
+    include_draft: bool = Query(False),
+    db: AsyncSession = Depends(get_db),
+):
+    role = get_current_role(request)
+    include_financials = role in ("admin", "admin_input", "purchasing")
+    data = await get_storefront_opname_dashboard(
+        db,
+        year=year,
+        month=month,
+        month_end=month_end,
+        start_date=start_date,
+        end_date=end_date,
+        category=category,
+        include_draft=include_draft,
+        include_financials=include_financials,
+    )
+    return {"ok": True, **data}
+
+
+@router.get("/dashboard/export", dependencies=[Depends(require_roles(*_READ_ROLES))])
+async def api_export_storefront_opname_dashboard(
+    request: Request,
+    year: Optional[int] = Query(None, ge=2000, le=2100),
+    month: Optional[int] = Query(None, ge=1, le=12),
+    month_end: Optional[int] = Query(None, ge=1, le=12),
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
+    category: Optional[str] = Query(None, max_length=100),
+    include_draft: bool = Query(False),
+    db: AsyncSession = Depends(get_db),
+):
+    role = get_current_role(request)
+    include_financials = role in ("admin", "admin_input", "purchasing")
+    report = await get_storefront_opname_dashboard(
+        db,
+        year=year,
+        month=month,
+        month_end=month_end,
+        start_date=start_date,
+        end_date=end_date,
+        category=category,
+        include_draft=include_draft,
+        include_financials=include_financials,
+    )
+    csv_text = export_storefront_opname_dashboard_csv(report)
+    filename = f"rekap-opname-etalase-{report['period']['start_date']}_{report['period']['end_date']}.csv"
+    return Response(
+        content=csv_text.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 class StorefrontOpnameGoogleSheetImportRequest(BaseModel):

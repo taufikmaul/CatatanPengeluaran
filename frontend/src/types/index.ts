@@ -3552,6 +3552,161 @@ export interface StorefrontOpnameImportResult {
   sample_dates: string[];
 }
 
+export interface StorefrontOpnameWeeklyBucket {
+  w1: number;
+  w2: number;
+  w3: number;
+  w4: number;
+  w5: number;
+  total: number;
+}
+
+export interface StorefrontOpnameDailyPoint {
+  opname_date: string;
+  status: string;
+  performed_by: string | null;
+  line_count: number;
+  in_qty: number;
+  return_qty: number;
+  out_qty: number;
+  closing_qty: number;
+  expected_qty: number;
+  net_variance_qty: number;
+  abs_variance_qty: number;
+  variance_count: number;
+  return_count: number;
+}
+
+export interface StorefrontOpnameAnomalyDay extends StorefrontOpnameDailyPoint {
+  severity_score: number;
+  top_issues: string[];
+}
+
+export interface StorefrontOpnameMonthlyPoint {
+  month: number;
+  label: string;
+  full_label: string;
+  session_days: number;
+  in_qty: number;
+  return_qty: number;
+  out_qty: number;
+  net_variance_qty: number;
+  abs_variance_qty: number;
+  closing_end_qty: number;
+}
+
+export interface StorefrontOpnameCategoryWeeklyRow {
+  category: string;
+  sku_count: number;
+  in_qty: number;
+  return_qty: number;
+  out_qty: number;
+  net_variance_qty: number;
+  abs_variance_qty: number;
+  closing_end_qty: number;
+  out_share_pct: number;
+  weekly_out: StorefrontOpnameWeeklyBucket;
+  weekly_in: StorefrontOpnameWeeklyBucket;
+  weekly_return: StorefrontOpnameWeeklyBucket;
+  weekly_variance: StorefrontOpnameWeeklyBucket;
+}
+
+export interface StorefrontOpnameSkuRecapRow {
+  sku_id: number;
+  name: string;
+  category: string;
+  unit: string;
+  is_active: boolean;
+  default_price: number | null;
+  days_active: number;
+  opening_start_qty: number;
+  in_qty: number;
+  return_qty: number;
+  out_qty: number;
+  closing_end_qty: number;
+  net_variance_qty: number;
+  abs_variance_qty: number;
+  variance_days: number;
+  return_days: number;
+  weeks_out: StorefrontOpnameWeeklyBucket;
+}
+
+export interface StorefrontOpnameDashboardResponse {
+  ok: boolean;
+  period: {
+    start_date: string;
+    end_date: string;
+    label: string;
+    target_year: number;
+  };
+  include_financials: boolean;
+  include_draft: boolean;
+  available_categories: string[];
+  summary: {
+    session_days: number;
+    submitted_days: number;
+    locked_days: number;
+    draft_days: number;
+    draft_dates: string[];
+    active_sku_count: number;
+    priced_sku_count: number | null;
+    total_in: number;
+    total_return: number;
+    total_out: number;
+    ending_closing_qty: number;
+    ending_closing_date: string | null;
+    total_net_variance: number;
+    total_abs_variance: number;
+    avg_daily_out: number;
+    avg_daily_in: number;
+    sell_through_pct: number;
+    return_rate_pct: number;
+    accuracy_rate_pct: number;
+    counted_line_count: number;
+    exact_match_line_count: number;
+    variance_line_count: number;
+    return_line_count: number;
+    estimated_out_value: number | null;
+    estimated_return_value: number | null;
+    estimated_variance_value: number | null;
+  };
+  prev_period: {
+    start_date: string;
+    end_date: string;
+    session_days: number;
+    total_in: number;
+    total_return: number;
+    total_out: number;
+    total_abs_variance: number;
+    out_change_pct: number | null;
+    in_change_pct: number | null;
+    return_change_pct: number | null;
+    abs_variance_change_pct: number | null;
+  };
+  daily_series: StorefrontOpnameDailyPoint[];
+  monthly_series: StorefrontOpnameMonthlyPoint[];
+  weekly_by_category: StorefrontOpnameCategoryWeeklyRow[];
+  by_sku: StorefrontOpnameSkuRecapRow[];
+  return_analytics: {
+    total_return: number;
+    return_line_count: number;
+    by_reason: Array<{
+      reason: string;
+      count: number;
+      qty_return: number;
+      value_est: number | null;
+    }>;
+    top_skus: StorefrontOpnameSkuRecapRow[];
+  };
+  variance_analytics: {
+    total_net_variance: number;
+    total_abs_variance: number;
+    variance_line_count: number;
+    top_skus: StorefrontOpnameSkuRecapRow[];
+    anomaly_days: StorefrontOpnameAnomalyDay[];
+  };
+}
+
 
 
 

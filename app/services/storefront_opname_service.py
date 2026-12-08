@@ -3,7 +3,10 @@ app/services/storefront_opname_service.py — Layanan katalog SKU etalase dan op
 """
 from __future__ import annotations
 
+import csv
+import io
 import re
+from collections import defaultdict
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any
@@ -19,6 +22,13 @@ from app.models.storefront_opname import (
     StorefrontSku,
 )
 from app.services.expense_service import record_expense_log
+from app.services.general_reports_service import (
+    MONTH_NAMES,
+    calc_pct_change,
+    get_previous_period,
+    resolve_period,
+    safe_pct,
+)
 
 STOREFRONT_CATEGORIES: tuple[str, ...] = (
     "Dessert Box Mini",
@@ -892,3 +902,750 @@ async def send_opname_closing_telegram_notification(
     except Exception as exc:
         print(f"[OPNAME TELEGRAM ERROR] Gagal kirim ringkasan opname {opname_date}: {exc}")
     return False
+
+
+def _opname_week_bucket(d: date) -> int:
+    """Kelompokkan tanggal dalam bulan ke W1..W5 (mengikuti kalender Senin-Minggu W5+)."""
+    first_day = date(d.year, d.month, 1)
+    wk = ((d.day + first_day.weekday() - 1) // 7) + 1
+    return 5 if wk >= 5 else wk
+
+
+def _blank_weekly_buckets() -> dict[int, float]:
+    return {1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0, 5: 0.0}
+
+
+def _fmt_weekly_buckets(src: dict[int, float]) -> dict[str, float]:
+    w1 = round(src.get(1, 0.0), 2)
+    w2 = round(src.get(2, 0.0), 2)
+    w3 = round(src.get(3, 0.0), 2)
+    w4 = round(src.get(4, 0.0), 2)
+    w5 = round(src.get(5, 0.0), 2)
+    return {
+        "w1": w1,
+        "w2": w2,
+        "w3": w3,
+        "w4": w4,
+        "w5": w5,
+        "total": round(w1 + w2 + w3 + w4 + w5, 2),
+    }
+
+
+def _is_draft_line_populated(
+    *,
+    is_counted: bool,
+    closing_physical_qty: Any,
+    in_qty: float,
+    return_qty: float,
+    out_qty: float,
+) -> bool:
+    return bool(
+        is_counted
+        or closing_physical_qty is not None
+        or in_qty != 0.0
+        or return_qty != 0.0
+        or out_qty != 0.0
+    )
+
+
+async def _fetch_period_totals(
+    db: AsyncSession,
+    *,
+    s_date: date,
+    e_date: date,
+    allowed_statuses: tuple[str, ...],
+    category_norm: str | None,
+) -> dict[str, Any]:
+    """Hitung ringkasan cepat untuk periode pembanding."""
+    stmt = (
+        select(
+            StorefrontOpnameSession.opname_date,
+            StorefrontOpnameSession.status,
+            StorefrontOpnameLine.category_snapshot,
+            StorefrontOpnameLine.in_qty,
+            StorefrontOpnameLine.return_qty,
+            StorefrontOpnameLine.out_qty,
+            StorefrontOpnameLine.variance_qty,
+            StorefrontOpnameLine.closing_physical_qty,
+            StorefrontOpnameLine.is_counted,
+        )
+        .join(
+            StorefrontOpnameSession,
+            StorefrontOpnameLine.session_id == StorefrontOpnameSession.id,
+        )
+        .where(
+            StorefrontOpnameSession.opname_date >= s_date,
+            StorefrontOpnameSession.opname_date <= e_date,
+            StorefrontOpnameSession.status.in_(allowed_statuses),
+        )
+    )
+    rows = (await db.execute(stmt)).all()
+    days: set[date] = set()
+    tot_in = 0.0
+    tot_ret = 0.0
+    tot_out = 0.0
+    tot_abs_var = 0.0
+    for op_d, st, cat, q_in, q_ret, q_out, q_var, q_close, counted in rows:
+        if category_norm and (cat or "").strip().lower() != category_norm:
+            continue
+        f_in = float(q_in or 0.0)
+        f_ret = float(q_ret or 0.0)
+        f_out = float(q_out or 0.0)
+        if st == "draft" and not _is_draft_line_populated(
+            is_counted=bool(counted),
+            closing_physical_qty=q_close,
+            in_qty=f_in,
+            return_qty=f_ret,
+            out_qty=f_out,
+        ):
+            continue
+        days.add(op_d)
+        tot_in += f_in
+        tot_ret += f_ret
+        tot_out += f_out
+        tot_abs_var += abs(float(q_var or 0.0))
+
+    return {
+        "session_days": len(days),
+        "total_in": round(tot_in, 2),
+        "total_return": round(tot_ret, 2),
+        "total_out": round(tot_out, 2),
+        "total_abs_variance": round(tot_abs_var, 2),
+    }
+
+
+async def get_storefront_opname_dashboard(
+    db: AsyncSession,
+    *,
+    year: int | None = None,
+    month: int | None = None,
+    month_end: int | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    category: str | None = None,
+    include_draft: bool = False,
+    include_financials: bool = True,
+) -> dict[str, Any]:
+    """
+    Bangun Rekap & Dashboard Opname Etalase Harian:
+    - KPI ringkas periode (keluar/terjual, masuk, retur, selisih, akurasi hitung, closing akhir)
+    - Pembanding periode sebelumnya (MoM / rentang setara)
+    - Seri harian & ringkasan bulanan Jan..Des tahun berjalan
+    - Rekap mingguan (W1..W5+) per kategori dan matriks performa per SKU
+    - Analitik retur per alasan & daftar hari/SKU berselisih tertinggi
+    """
+    s_date, e_date, period_label = await resolve_period(
+        year=year,
+        month=month,
+        month_end=month_end,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    target_year = year or s_date.year
+    category_clean = category.strip() if category and category.strip() != "all" else None
+    category_norm = category_clean.lower() if category_clean else None
+    allowed_statuses: tuple[str, ...] = (
+        ("submitted", "locked", "draft") if include_draft else ("submitted", "locked")
+    )
+
+    sku_rows = (await db.execute(select(StorefrontSku))).scalars().all()
+    sku_by_id: dict[int, StorefrontSku] = {sku.id: sku for sku in sku_rows}
+
+    sessions_in_period = (
+        await db.execute(
+            select(StorefrontOpnameSession)
+            .where(
+                StorefrontOpnameSession.opname_date >= s_date,
+                StorefrontOpnameSession.opname_date <= e_date,
+            )
+            .order_by(StorefrontOpnameSession.opname_date.asc())
+        )
+    ).scalars().all()
+
+    submitted_days = 0
+    locked_days = 0
+    draft_dates: list[str] = []
+    session_meta: dict[int, StorefrontOpnameSession] = {}
+    for sess in sessions_in_period:
+        if sess.status == "submitted":
+            submitted_days += 1
+        elif sess.status == "locked":
+            locked_days += 1
+        elif sess.status == "draft":
+            draft_dates.append(sess.opname_date.isoformat())
+        if sess.status in allowed_statuses:
+            session_meta[sess.id] = sess
+
+    raw_lines = []
+    if session_meta:
+        line_stmt = (
+            select(
+                StorefrontOpnameLine.session_id,
+                StorefrontOpnameLine.opname_date,
+                StorefrontOpnameLine.sku_id,
+                StorefrontOpnameLine.sku_name_snapshot,
+                StorefrontOpnameLine.category_snapshot,
+                StorefrontOpnameLine.unit_snapshot,
+                StorefrontOpnameLine.opening_qty,
+                StorefrontOpnameLine.in_qty,
+                StorefrontOpnameLine.return_qty,
+                StorefrontOpnameLine.return_reason,
+                StorefrontOpnameLine.out_qty,
+                StorefrontOpnameLine.expected_qty,
+                StorefrontOpnameLine.closing_physical_qty,
+                StorefrontOpnameLine.variance_qty,
+                StorefrontOpnameLine.is_counted,
+            )
+            .where(StorefrontOpnameLine.session_id.in_(list(session_meta.keys())))
+            .order_by(StorefrontOpnameLine.opname_date.asc(), StorefrontOpnameLine.id.asc())
+        )
+        raw_lines = (await db.execute(line_stmt)).all()
+
+    # Kumpulkan daftar kategori tersedia dari katalog + histori tahun target
+    cat_set: set[str] = {sku.category for sku in sku_rows if sku.category}
+    for row in raw_lines:
+        if row.category_snapshot:
+            cat_set.add(row.category_snapshot)
+    ordered_cats = [c for c in STOREFRONT_CATEGORIES if c in cat_set]
+    extra_cats = sorted(c for c in cat_set if c not in STOREFRONT_CATEGORIES)
+    available_categories = ordered_cats + extra_cats
+
+    total_in = 0.0
+    total_return = 0.0
+    total_out = 0.0
+    total_net_variance = 0.0
+    total_abs_variance = 0.0
+    total_expected = 0.0
+    out_value_est = 0.0
+    return_value_est = 0.0
+    variance_value_est = 0.0
+
+    counted_line_count = 0
+    exact_match_line_count = 0
+    variance_line_count = 0
+    return_line_count = 0
+
+    daily_map: dict[date, dict[str, Any]] = {}
+    cat_agg: dict[str, dict[str, Any]] = {}
+    sku_agg: dict[int, dict[str, Any]] = {}
+    return_reasons_map: dict[str, dict[str, Any]] = {}
+
+    included_session_dates: set[date] = set()
+    latest_date_in_data: date | None = None
+
+    for ln in raw_lines:
+        cat_label = (ln.category_snapshot or "Lainnya").strip() or "Lainnya"
+        if category_norm and cat_label.lower() != category_norm:
+            continue
+
+        sess = session_meta[ln.session_id]
+        q_open = float(ln.opening_qty or 0.0)
+        q_in = float(ln.in_qty or 0.0)
+        q_ret = float(ln.return_qty or 0.0)
+        q_out = float(ln.out_qty or 0.0)
+        q_exp = float(ln.expected_qty or 0.0)
+        has_closing = ln.closing_physical_qty is not None
+        q_close = float(ln.closing_physical_qty) if has_closing else q_exp
+        q_var = float(ln.variance_qty or 0.0)
+        is_counted = bool(ln.is_counted or has_closing)
+
+        if sess.status == "draft" and not _is_draft_line_populated(
+            is_counted=is_counted,
+            closing_physical_qty=ln.closing_physical_qty,
+            in_qty=q_in,
+            return_qty=q_ret,
+            out_qty=q_out,
+        ):
+            continue
+
+        op_d = ln.opname_date
+        included_session_dates.add(op_d)
+        if latest_date_in_data is None or op_d > latest_date_in_data:
+            latest_date_in_data = op_d
+
+        sku_obj = sku_by_id.get(ln.sku_id)
+        unit_price = float(sku_obj.default_price or 0.0) if (sku_obj and include_financials) else 0.0
+
+        total_in += q_in
+        total_return += q_ret
+        total_out += q_out
+        total_net_variance += q_var
+        total_abs_variance += abs(q_var)
+        total_expected += q_exp
+        if include_financials and unit_price > 0:
+            out_value_est += q_out * unit_price
+            return_value_est += q_ret * unit_price
+            variance_value_est += q_var * unit_price
+
+        if is_counted:
+            counted_line_count += 1
+            if q_var == 0:
+                exact_match_line_count += 1
+        if q_var != 0:
+            variance_line_count += 1
+        if q_ret > 0:
+            return_line_count += 1
+            r_label = (ln.return_reason or "").strip() or "Tanpa keterangan"
+            if r_label not in return_reasons_map:
+                return_reasons_map[r_label] = {
+                    "reason": r_label,
+                    "count": 0,
+                    "qty_return": 0.0,
+                    "value_est": 0.0 if include_financials else None,
+                }
+            return_reasons_map[r_label]["count"] += 1
+            return_reasons_map[r_label]["qty_return"] += q_ret
+            if include_financials and unit_price > 0:
+                return_reasons_map[r_label]["value_est"] += q_ret * unit_price
+
+        # Harian
+        if op_d not in daily_map:
+            daily_map[op_d] = {
+                "opname_date": op_d.isoformat(),
+                "status": sess.status,
+                "performed_by": sess.performed_by or sess.actor,
+                "line_count": 0,
+                "in_qty": 0.0,
+                "return_qty": 0.0,
+                "out_qty": 0.0,
+                "closing_qty": 0.0,
+                "expected_qty": 0.0,
+                "net_variance_qty": 0.0,
+                "abs_variance_qty": 0.0,
+                "variance_count": 0,
+                "return_count": 0,
+                "_issues": [],
+            }
+        d_bucket = daily_map[op_d]
+        d_bucket["line_count"] += 1
+        d_bucket["in_qty"] += q_in
+        d_bucket["return_qty"] += q_ret
+        d_bucket["out_qty"] += q_out
+        d_bucket["closing_qty"] += q_close
+        d_bucket["expected_qty"] += q_exp
+        d_bucket["net_variance_qty"] += q_var
+        d_bucket["abs_variance_qty"] += abs(q_var)
+        if q_var != 0:
+            d_bucket["variance_count"] += 1
+            d_bucket["_issues"].append((abs(q_var), f"{ln.sku_name_snapshot} ({'+' if q_var > 0 else ''}{_fmt_qty(q_var)})"))
+        if q_ret > 0:
+            d_bucket["return_count"] += 1
+            d_bucket["_issues"].append((q_ret * 2.0, f"{ln.sku_name_snapshot} (retur {_fmt_qty(q_ret)})"))
+
+        # Kategori & Mingguan
+        wk = _opname_week_bucket(op_d)
+        if cat_label not in cat_agg:
+            cat_agg[cat_label] = {
+                "category": cat_label,
+                "sku_ids": set(),
+                "in_qty": 0.0,
+                "return_qty": 0.0,
+                "out_qty": 0.0,
+                "net_variance_qty": 0.0,
+                "abs_variance_qty": 0.0,
+                "closing_by_date": defaultdict(float),
+                "weekly_out": _blank_weekly_buckets(),
+                "weekly_in": _blank_weekly_buckets(),
+                "weekly_return": _blank_weekly_buckets(),
+                "weekly_variance": _blank_weekly_buckets(),
+            }
+        cb = cat_agg[cat_label]
+        cb["sku_ids"].add(ln.sku_id)
+        cb["in_qty"] += q_in
+        cb["return_qty"] += q_ret
+        cb["out_qty"] += q_out
+        cb["net_variance_qty"] += q_var
+        cb["abs_variance_qty"] += abs(q_var)
+        cb["closing_by_date"][op_d] += q_close
+        cb["weekly_out"][wk] += q_out
+        cb["weekly_in"][wk] += q_in
+        cb["weekly_return"][wk] += q_ret
+        cb["weekly_variance"][wk] += q_var
+
+        # Per SKU
+        if ln.sku_id not in sku_agg:
+            sku_agg[ln.sku_id] = {
+                "sku_id": ln.sku_id,
+                "name": sku_obj.name if sku_obj else ln.sku_name_snapshot,
+                "category": cat_label,
+                "unit": ln.unit_snapshot or (sku_obj.unit if sku_obj else "pcs"),
+                "is_active": bool(sku_obj.is_active) if sku_obj else True,
+                "default_price": round(unit_price, 2) if include_financials else None,
+                "days_active": 0,
+                "first_date": op_d,
+                "opening_start_qty": q_open,
+                "last_date": op_d,
+                "closing_end_qty": q_close,
+                "in_qty": 0.0,
+                "return_qty": 0.0,
+                "out_qty": 0.0,
+                "net_variance_qty": 0.0,
+                "abs_variance_qty": 0.0,
+                "variance_days": 0,
+                "return_days": 0,
+                "weeks_out": _blank_weekly_buckets(),
+            }
+        sb = sku_agg[ln.sku_id]
+        sb["days_active"] += 1
+        if op_d < sb["first_date"]:
+            sb["first_date"] = op_d
+            sb["opening_start_qty"] = q_open
+        if op_d >= sb["last_date"]:
+            sb["last_date"] = op_d
+            sb["closing_end_qty"] = q_close
+        sb["in_qty"] += q_in
+        sb["return_qty"] += q_ret
+        sb["out_qty"] += q_out
+        sb["net_variance_qty"] += q_var
+        sb["abs_variance_qty"] += abs(q_var)
+        if q_var != 0:
+            sb["variance_days"] += 1
+        if q_ret > 0:
+            sb["return_days"] += 1
+        sb["weeks_out"][wk] += q_out
+
+    # Seri bulanan Jan..Des pada target_year
+    year_start = date(target_year, 1, 1)
+    year_end = date(target_year, 12, 31)
+    year_stmt = (
+        select(
+            StorefrontOpnameLine.opname_date,
+            StorefrontOpnameSession.status,
+            StorefrontOpnameLine.category_snapshot,
+            StorefrontOpnameLine.in_qty,
+            StorefrontOpnameLine.return_qty,
+            StorefrontOpnameLine.out_qty,
+            StorefrontOpnameLine.closing_physical_qty,
+            StorefrontOpnameLine.expected_qty,
+            StorefrontOpnameLine.variance_qty,
+            StorefrontOpnameLine.is_counted,
+        )
+        .join(
+            StorefrontOpnameSession,
+            StorefrontOpnameLine.session_id == StorefrontOpnameSession.id,
+        )
+        .where(
+            StorefrontOpnameSession.opname_date >= year_start,
+            StorefrontOpnameSession.opname_date <= year_end,
+            StorefrontOpnameSession.status.in_(allowed_statuses),
+        )
+    )
+    year_lines = (await db.execute(year_stmt)).all()
+    monthly_buckets: dict[int, dict[str, Any]] = {
+        m: {
+            "month": m,
+            "label": MONTH_NAMES[m - 1][:3],
+            "full_label": MONTH_NAMES[m - 1],
+            "days": set(),
+            "in_qty": 0.0,
+            "return_qty": 0.0,
+            "out_qty": 0.0,
+            "net_variance_qty": 0.0,
+            "abs_variance_qty": 0.0,
+            "latest_date": None,
+            "closing_by_date": defaultdict(float),
+        }
+        for m in range(1, 13)
+    }
+    for op_d, st, cat, q_in, q_ret, q_out, q_close, q_exp, q_var, counted in year_lines:
+        if category_norm and (cat or "").strip().lower() != category_norm:
+            continue
+        f_in = float(q_in or 0.0)
+        f_ret = float(q_ret or 0.0)
+        f_out = float(q_out or 0.0)
+        if st == "draft" and not _is_draft_line_populated(
+            is_counted=bool(counted),
+            closing_physical_qty=q_close,
+            in_qty=f_in,
+            return_qty=f_ret,
+            out_qty=f_out,
+        ):
+            continue
+        mb = monthly_buckets[op_d.month]
+        mb["days"].add(op_d)
+        mb["in_qty"] += f_in
+        mb["return_qty"] += f_ret
+        mb["out_qty"] += f_out
+        mb["net_variance_qty"] += float(q_var or 0.0)
+        mb["abs_variance_qty"] += abs(float(q_var or 0.0))
+        close_val = float(q_close) if q_close is not None else float(q_exp or 0.0)
+        mb["closing_by_date"][op_d] += close_val
+        if mb["latest_date"] is None or op_d > mb["latest_date"]:
+            mb["latest_date"] = op_d
+
+    monthly_series = [
+        {
+            "month": mb["month"],
+            "label": mb["label"],
+            "full_label": mb["full_label"],
+            "session_days": len(mb["days"]),
+            "in_qty": round(mb["in_qty"], 2),
+            "return_qty": round(mb["return_qty"], 2),
+            "out_qty": round(mb["out_qty"], 2),
+            "net_variance_qty": round(mb["net_variance_qty"], 2),
+            "abs_variance_qty": round(mb["abs_variance_qty"], 2),
+            "closing_end_qty": round(
+                mb["closing_by_date"].get(mb["latest_date"], 0.0), 2
+            )
+            if mb["latest_date"]
+            else 0.0,
+        }
+        for mb in monthly_buckets.values()
+    ]
+
+    # Prev period comparison
+    prev_s, prev_e = get_previous_period(s_date, e_date)
+    prev_totals = await _fetch_period_totals(
+        db,
+        s_date=prev_s,
+        e_date=prev_e,
+        allowed_statuses=allowed_statuses,
+        category_norm=category_norm,
+    )
+
+    session_days = len(included_session_dates)
+    daily_series = []
+    anomaly_days = []
+    for op_d in sorted(daily_map.keys()):
+        item = daily_map[op_d]
+        row = {
+            "opname_date": item["opname_date"],
+            "status": item["status"],
+            "performed_by": item["performed_by"],
+            "line_count": item["line_count"],
+            "in_qty": round(item["in_qty"], 2),
+            "return_qty": round(item["return_qty"], 2),
+            "out_qty": round(item["out_qty"], 2),
+            "closing_qty": round(item["closing_qty"], 2),
+            "expected_qty": round(item["expected_qty"], 2),
+            "net_variance_qty": round(item["net_variance_qty"], 2),
+            "abs_variance_qty": round(item["abs_variance_qty"], 2),
+            "variance_count": item["variance_count"],
+            "return_count": item["return_count"],
+        }
+        daily_series.append(row)
+        if item["variance_count"] > 0 or item["return_count"] > 0:
+            ranked_issues = sorted(item["_issues"], key=lambda x: x[0], reverse=True)
+            anomaly_days.append(
+                {
+                    **row,
+                    "severity_score": round(item["abs_variance_qty"] + item["return_qty"] * 2.0, 2),
+                    "top_issues": [txt for _, txt in ranked_issues[:3]],
+                }
+            )
+    anomaly_days.sort(key=lambda r: r["severity_score"], reverse=True)
+    anomaly_days = anomaly_days[:15]
+
+    ending_closing_qty = (
+        daily_map[latest_date_in_data]["closing_qty"] if latest_date_in_data and latest_date_in_data in daily_map else 0.0
+    )
+
+    weekly_by_category = sorted(
+        [
+            {
+                "category": cb["category"],
+                "sku_count": len(cb["sku_ids"]),
+                "in_qty": round(cb["in_qty"], 2),
+                "return_qty": round(cb["return_qty"], 2),
+                "out_qty": round(cb["out_qty"], 2),
+                "net_variance_qty": round(cb["net_variance_qty"], 2),
+                "abs_variance_qty": round(cb["abs_variance_qty"], 2),
+                "closing_end_qty": round(cb["closing_by_date"].get(latest_date_in_data, 0.0), 2)
+                if latest_date_in_data
+                else 0.0,
+                "out_share_pct": safe_pct(cb["out_qty"], total_out) or 0.0,
+                "weekly_out": _fmt_weekly_buckets(cb["weekly_out"]),
+                "weekly_in": _fmt_weekly_buckets(cb["weekly_in"]),
+                "weekly_return": _fmt_weekly_buckets(cb["weekly_return"]),
+                "weekly_variance": _fmt_weekly_buckets(cb["weekly_variance"]),
+            }
+            for cb in cat_agg.values()
+        ],
+        key=lambda r: (r["out_qty"], r["in_qty"]),
+        reverse=True,
+    )
+
+    by_sku = sorted(
+        [
+            {
+                "sku_id": sb["sku_id"],
+                "name": sb["name"],
+                "category": sb["category"],
+                "unit": sb["unit"],
+                "is_active": sb["is_active"],
+                "default_price": sb["default_price"],
+                "days_active": sb["days_active"],
+                "opening_start_qty": round(sb["opening_start_qty"], 2),
+                "in_qty": round(sb["in_qty"], 2),
+                "return_qty": round(sb["return_qty"], 2),
+                "out_qty": round(sb["out_qty"], 2),
+                "closing_end_qty": round(sb["closing_end_qty"], 2),
+                "net_variance_qty": round(sb["net_variance_qty"], 2),
+                "abs_variance_qty": round(sb["abs_variance_qty"], 2),
+                "variance_days": sb["variance_days"],
+                "return_days": sb["return_days"],
+                "weeks_out": _fmt_weekly_buckets(sb["weeks_out"]),
+            }
+            for sb in sku_agg.values()
+        ],
+        key=lambda r: (r["out_qty"], r["in_qty"], r["closing_end_qty"]),
+        reverse=True,
+    )
+
+    top_variance_skus = sorted(
+        [r for r in by_sku if r["abs_variance_qty"] > 0],
+        key=lambda r: (r["abs_variance_qty"], abs(r["net_variance_qty"])),
+        reverse=True,
+    )[:12]
+
+    top_return_skus = sorted(
+        [r for r in by_sku if r["return_qty"] > 0],
+        key=lambda r: r["return_qty"],
+        reverse=True,
+    )[:12]
+
+    return_by_reason = sorted(
+        [
+            {
+                "reason": rv["reason"],
+                "count": rv["count"],
+                "qty_return": round(rv["qty_return"], 2),
+                "value_est": round(rv["value_est"], 2) if include_financials and rv["value_est"] is not None else None,
+            }
+            for rv in return_reasons_map.values()
+        ],
+        key=lambda r: r["qty_return"],
+        reverse=True,
+    )
+
+    priced_sku_count = sum(1 for s in sku_agg.values() if s["default_price"] and s["default_price"] > 0)
+    accuracy_rate_pct = safe_pct(exact_match_line_count, counted_line_count)
+    return_denom = total_in if total_in > 0 else (total_out + total_return)
+    return_rate_pct = safe_pct(total_return, return_denom) or 0.0
+    total_available = total_out + total_return + ending_closing_qty
+    sell_through_pct = safe_pct(total_out, total_available) or 0.0
+
+    return {
+        "period": {
+            "start_date": s_date.isoformat(),
+            "end_date": e_date.isoformat(),
+            "label": period_label,
+            "target_year": target_year,
+        },
+        "include_financials": include_financials,
+        "include_draft": include_draft,
+        "available_categories": available_categories,
+        "summary": {
+            "session_days": session_days,
+            "submitted_days": submitted_days,
+            "locked_days": locked_days,
+            "draft_days": len(draft_dates),
+            "draft_dates": draft_dates,
+            "active_sku_count": len(sku_agg),
+            "priced_sku_count": priced_sku_count if include_financials else None,
+            "total_in": round(total_in, 2),
+            "total_return": round(total_return, 2),
+            "total_out": round(total_out, 2),
+            "ending_closing_qty": round(ending_closing_qty, 2),
+            "ending_closing_date": latest_date_in_data.isoformat() if latest_date_in_data else None,
+            "total_net_variance": round(total_net_variance, 2),
+            "total_abs_variance": round(total_abs_variance, 2),
+            "avg_daily_out": round(total_out / session_days, 1) if session_days > 0 else 0.0,
+            "avg_daily_in": round(total_in / session_days, 1) if session_days > 0 else 0.0,
+            "sell_through_pct": sell_through_pct,
+            "return_rate_pct": return_rate_pct,
+            "accuracy_rate_pct": accuracy_rate_pct if accuracy_rate_pct is not None else 100.0,
+            "counted_line_count": counted_line_count,
+            "exact_match_line_count": exact_match_line_count,
+            "variance_line_count": variance_line_count,
+            "return_line_count": return_line_count,
+            "estimated_out_value": round(out_value_est, 2) if include_financials else None,
+            "estimated_return_value": round(return_value_est, 2) if include_financials else None,
+            "estimated_variance_value": round(variance_value_est, 2) if include_financials else None,
+        },
+        "prev_period": {
+            "start_date": prev_s.isoformat(),
+            "end_date": prev_e.isoformat(),
+            **prev_totals,
+            "out_change_pct": calc_pct_change(total_out, prev_totals["total_out"]),
+            "in_change_pct": calc_pct_change(total_in, prev_totals["total_in"]),
+            "return_change_pct": calc_pct_change(total_return, prev_totals["total_return"]),
+            "abs_variance_change_pct": calc_pct_change(
+                total_abs_variance, prev_totals["total_abs_variance"]
+            ),
+        },
+        "daily_series": daily_series,
+        "monthly_series": monthly_series,
+        "weekly_by_category": weekly_by_category,
+        "by_sku": by_sku,
+        "return_analytics": {
+            "total_return": round(total_return, 2),
+            "return_line_count": return_line_count,
+            "by_reason": return_by_reason,
+            "top_skus": top_return_skus,
+        },
+        "variance_analytics": {
+            "total_net_variance": round(total_net_variance, 2),
+            "total_abs_variance": round(total_abs_variance, 2),
+            "variance_line_count": variance_line_count,
+            "top_skus": top_variance_skus,
+            "anomaly_days": anomaly_days,
+        },
+    }
+
+
+def export_storefront_opname_dashboard_csv(report: dict[str, Any]) -> str:
+    """Bangun file CSV UTF-8 untuk rekap per SKU Opname Etalase pada periode aktif."""
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "Periode",
+            "Kategori",
+            "Nama SKU",
+            "Status SKU",
+            "Satuan",
+            "Hari Aktif",
+            "Saldo Awal Periode",
+            "Total Masuk",
+            "Total Retur",
+            "Total Keluar",
+            "Closing Akhir",
+            "Selisih Net",
+            "Selisih Absolut",
+            "Hari Berselisih",
+            "W1 Keluar",
+            "W2 Keluar",
+            "W3 Keluar",
+            "W4 Keluar",
+            "W5+ Keluar",
+        ]
+    )
+    period_label = report.get("period", {}).get("label", "")
+    for row in report.get("by_sku", []):
+        wk = row.get("weeks_out", {})
+        writer.writerow(
+            [
+                period_label,
+                row.get("category"),
+                row.get("name"),
+                "Aktif" if row.get("is_active") else "Arsip",
+                row.get("unit"),
+                row.get("days_active"),
+                row.get("opening_start_qty"),
+                row.get("in_qty"),
+                row.get("return_qty"),
+                row.get("out_qty"),
+                row.get("closing_end_qty"),
+                row.get("net_variance_qty"),
+                row.get("abs_variance_qty"),
+                row.get("variance_days"),
+                wk.get("w1", 0),
+                wk.get("w2", 0),
+                wk.get("w3", 0),
+                wk.get("w4", 0),
+                wk.get("w5", 0),
+            ]
+        )
+    return buf.getvalue()

@@ -2266,6 +2266,8 @@ function MainDashboardApp() {
               <React.Suspense fallback={<TabLoadingFallback />}>
                 <StorefrontOpnameTab
                   userRole={userRole}
+                  defaultMonth={monthStart}
+                  defaultYear={year}
                   defaultActorName={authData?.user || authData?.username || "Staf Etalase"}
                 />
               </React.Suspense>

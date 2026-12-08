@@ -2491,12 +2491,53 @@ export async function importStorefrontOpnameGoogleSheet(payload: {
   return res.data;
 }
 
+export interface StorefrontOpnameDashboardQueryParams {
+  year?: number;
+  month?: number;
+  month_end?: number;
+  start_date?: string;
+  end_date?: string;
+  category?: string;
+  include_draft?: boolean;
+}
 
+function buildStorefrontOpnameDashboardQuery(
+  params?: StorefrontOpnameDashboardQueryParams
+): string {
+  const q = new URLSearchParams();
+  if (params?.year !== undefined) q.set("year", String(params.year));
+  if (params?.month !== undefined) q.set("month", String(params.month));
+  if (params?.month_end !== undefined) q.set("month_end", String(params.month_end));
+  if (params?.start_date) q.set("start_date", params.start_date);
+  if (params?.end_date) q.set("end_date", params.end_date);
+  if (params?.category && params.category !== "all") q.set("category", params.category);
+  if (params?.include_draft) q.set("include_draft", "true");
+  return q.toString();
+}
 
+export async function getStorefrontOpnameDashboard(
+  params?: StorefrontOpnameDashboardQueryParams
+): Promise<import("@/types").StorefrontOpnameDashboardResponse> {
+  const qs = buildStorefrontOpnameDashboardQuery(params);
+  const res = await api.get<import("@/types").StorefrontOpnameDashboardResponse>(
+    `/opname-etalase/dashboard${qs ? `?${qs}` : ""}`
+  );
+  return res.data;
+}
 
-
-
-
-
-
+export async function exportStorefrontOpnameDashboardCsv(
+  params?: StorefrontOpnameDashboardQueryParams
+): Promise<void> {
+  const qs = buildStorefrontOpnameDashboardQuery(params);
+  const suffix =
+    params?.start_date && params?.end_date
+      ? `${params.start_date}_${params.end_date}`
+      : `${params?.year || new Date().getFullYear()}-${String(
+          params?.month || new Date().getMonth() + 1
+        ).padStart(2, "0")}`;
+  return triggerCsvDownload(
+    `/opname-etalase/dashboard/export${qs ? `?${qs}` : ""}`,
+    `rekap_opname_etalase_${suffix}.csv`
+  );
+}
 

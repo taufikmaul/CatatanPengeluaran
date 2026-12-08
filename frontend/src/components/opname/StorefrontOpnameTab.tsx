@@ -1,10 +1,11 @@
 import React, { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ClipboardCheck, FileSpreadsheet, History, Tags } from "lucide-react";
+import { BarChart3, ClipboardCheck, FileSpreadsheet, History, Tags } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { SpreadsheetImportDialog } from "@/components/common/SpreadsheetImportDialog";
 import { StorefrontOpnameDailyView } from "./StorefrontOpnameDailyView";
+import { StorefrontOpnameDashboardView } from "./StorefrontOpnameDashboardView";
 import { StorefrontOpnameHistoryView } from "./StorefrontOpnameHistoryView";
 import { StorefrontSkuCatalogView } from "./StorefrontSkuCatalogView";
 import { getTodayIsoLocal } from "./opnameUtils";
@@ -12,16 +13,24 @@ import { getTodayIsoLocal } from "./opnameUtils";
 export interface StorefrontOpnameTabProps {
   userRole: string;
   defaultActorName: string;
+  defaultMonth?: number;
+  defaultYear?: number;
 }
 
-type OpnameSubTab = "daily" | "history" | "skus";
+type OpnameSubTab = "daily" | "dashboard" | "history" | "skus";
 
 export const StorefrontOpnameTab: React.FC<StorefrontOpnameTabProps> = ({
   userRole,
   defaultActorName,
+  defaultMonth,
+  defaultYear,
 }) => {
   const queryClient = useQueryClient();
   const canManageCatalog = userRole === "admin" || userRole === "admin_input" || !userRole;
+  const now = new Date();
+  const resolvedMonth = defaultMonth || now.getMonth() + 1;
+  const resolvedYear = defaultYear || now.getFullYear();
+
   const [subTab, setSubTab] = useState<OpnameSubTab>("daily");
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIsoLocal());
   const [importOpen, setImportOpen] = useState(false);
@@ -31,7 +40,7 @@ export const StorefrontOpnameTab: React.FC<StorefrontOpnameTabProps> = ({
     setSubTab("daily");
   };
 
-  const tabCols = canManageCatalog ? "grid-cols-3" : "grid-cols-2";
+  const tabCols = canManageCatalog ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3";
 
   return (
     <div className="space-y-2.5 sm:space-y-4 min-w-0">
@@ -100,6 +109,23 @@ export const StorefrontOpnameTab: React.FC<StorefrontOpnameTabProps> = ({
             <span>Riwayat</span>
           </button>
 
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "dashboard"}
+            onClick={() => setSubTab("dashboard")}
+            className={cn(
+              "ledger-press min-h-[44px] lg:min-h-[40px] px-2.5 sm:px-3.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)]",
+              subTab === "dashboard"
+                ? "bg-[var(--brand-accent)] text-white shadow-xs"
+                : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)] hover:bg-[var(--ledger-surface)]/70"
+            )}
+          >
+            <BarChart3 className="w-4 h-4 shrink-0" />
+            <span>Rekap</span>
+            <span className="hidden sm:inline">&amp; Dashboard</span>
+          </button>
+
           {canManageCatalog && (
             <button
               type="button"
@@ -136,6 +162,15 @@ export const StorefrontOpnameTab: React.FC<StorefrontOpnameTabProps> = ({
         <StorefrontOpnameHistoryView onOpenDate={handleOpenHistoryDate} />
       )}
 
+      {subTab === "dashboard" && (
+        <StorefrontOpnameDashboardView
+          defaultMonth={resolvedMonth}
+          defaultYear={resolvedYear}
+          onOpenDate={handleOpenHistoryDate}
+          onOpenImport={canManageCatalog ? () => setImportOpen(true) : undefined}
+        />
+      )}
+
       {subTab === "skus" && canManageCatalog && (
         <StorefrontSkuCatalogView canManageSkus={canManageCatalog} />
       )}
@@ -147,6 +182,7 @@ export const StorefrontOpnameTab: React.FC<StorefrontOpnameTabProps> = ({
           onOpenChange={setImportOpen}
           onSuccess={() => {
             queryClient.invalidateQueries({ queryKey: ["storefront-opname-daily"] });
+            queryClient.invalidateQueries({ queryKey: ["storefront-opname-dashboard"] });
             queryClient.invalidateQueries({ queryKey: ["storefront-opname-history"] });
             queryClient.invalidateQueries({ queryKey: ["storefront-skus"] });
           }}
