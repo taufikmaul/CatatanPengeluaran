@@ -14,6 +14,7 @@ import {
   MessageSquareText,
   ListChecks,
   ChefHat,
+  ClipboardCheck,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -73,6 +74,7 @@ export type DashboardTab =
   | "purchasing"
   | "gudang"
   | "produksi"
+  | "opname-etalase"
   | "config"
   | "ai-chat";
 
@@ -390,6 +392,18 @@ export function DashboardSidebar({
       isActive: activeTab === "produksi",
       onClick: () => handleSelectTab("produksi"),
     },
+    ...(!isPurchasing
+      ? [
+          {
+            id: "opname-etalase",
+            label: "Opname Etalase",
+            subtitle: "Closing Fisik Harian, Retur, & Selisih",
+            icon: ClipboardCheck,
+            isActive: activeTab === "opname-etalase",
+            onClick: () => handleSelectTab("opname-etalase"),
+          },
+        ]
+      : []),
   ];
 
   const businessItems: SidebarNavItemConfig[] = [];

@@ -88,6 +88,11 @@ export interface Expense {
   is_reimbursement?: boolean;
   invoice_number?: string;
   invoice_group_id?: string | null;
+  invoice_proof_url?: string | null;
+  invoice_proof_name?: string | null;
+  purchase_request_id?: number | null;
+  purchase_request_item_id?: number | null;
+  purchase_request_number?: string | null;
   reimbursed_at?: string | null;
   reimbursed_bank_account_id?: number | null;
   reimbursed_bank_account_name?: string | null;
@@ -148,6 +153,9 @@ export interface ExpenseInvoiceGroup {
   group_key: string;
   invoice_number: string;
   invoice_group_id?: string | null;
+  invoice_proof_url?: string | null;
+  invoice_proof_name?: string | null;
+  purchase_request_numbers?: string[];
   is_grouped: boolean;
   expense_date: string;
   supplier: string;
@@ -870,6 +878,10 @@ export interface SystemConfig {
   produksi_thread_ids?: string;
   produksi_reminder_enabled?: boolean;
   produksi_reminder_hour?: number;
+  opname_chat_id?: string;
+  opname_thread_ids?: string;
+  opname_reminder_enabled?: boolean;
+  opname_reminder_hour?: number;
   report_chat_id: string;
   report_thread_id: number;
   bot_password_configured?: boolean;
@@ -1277,6 +1289,15 @@ export interface PurchaseRequestItem {
   received_by?: string | null;
   received_at?: string | null;
   receiving_notes?: string | null;
+  invoice_status?: "PENDING" | "WAITING_INVOICE" | "INVOICED" | string;
+  invoiced_qty?: number | null;
+  actual_unit_price?: number | null;
+  invoice_proof_url?: string | null;
+  invoice_proof_name?: string | null;
+  invoice_number?: string | null;
+  expense_pay_status?: string | null;
+  expense_due_date?: string | null;
+  invoice_qty_variance?: number | null;
   expense_id?: number | null;
   topic_tg_chat_id?: number | null;
   topic_tg_thread_id?: number | null;
@@ -1395,6 +1416,168 @@ export interface PurchasingBatchItemCreateInput {
   supplier_id?: number | null;
   supplier_name?: string | null;
   items: PurchasingItemCreateInput[];
+}
+
+export interface InvoiceProofInfo {
+  id: number;
+  filename: string;
+  content_type: string;
+  file_size: number;
+  url: string;
+  is_pdf: boolean;
+  uploaded_by?: string | null;
+  created_at?: string | null;
+}
+
+export interface PurchasingPoItemSnapshot {
+  po_item_id: number;
+  request_id: number;
+  request_number: string;
+  item_name: string;
+  master_item_id?: number | null;
+  qty: number;
+  unit: string;
+  category: string;
+  estimated_price?: number | null;
+  supplier_id?: number | null;
+  supplier_name: string;
+  order_status: string;
+  invoice_status: string;
+  receiving_status: string;
+  qty_received?: number | null;
+  notes: string;
+}
+
+export interface PurchasingInvoiceLineParsed {
+  item_name: string;
+  qty: number;
+  unit: string;
+  category: string;
+  unit_price: number;
+  shipping_fee: number;
+  tax: number;
+  other_fee: number;
+  discount: number;
+  total_price: number;
+  notes: string;
+  master_item_id?: number | null;
+  packaging_id?: number | null;
+  retail_qty?: number | null;
+  retail_unit?: string | null;
+  base_qty?: number | null;
+  base_unit?: string | null;
+  base_unit_price?: number | null;
+  review_status?: string;
+  review_warning?: string | null;
+}
+
+export interface PurchasingInvoiceMatchedRow {
+  po_item: PurchasingPoItemSnapshot;
+  sync_status: "EXACT" | "QTY_DIFF" | "PRICE_DIFF" | "MANUAL_PDF" | string;
+  match_note?: string | null;
+  qty_diff: number;
+  price_diff_pct?: number | null;
+  warehouse_qty_diff?: number | null;
+  invoice_line: PurchasingInvoiceLineParsed;
+}
+
+export interface PurchasingInvoiceScanResponse {
+  ok: boolean;
+  ocr_ok: boolean;
+  ocr_skipped: boolean;
+  ocr_error?: string | null;
+  proof: InvoiceProofInfo;
+  invoice_meta: {
+    expense_date: string;
+    invoice_number: string;
+    supplier_name: string;
+    pay_method: string;
+    pay_status: string;
+    due_date: string;
+    shipping_fee: number;
+    tax: number;
+    other_fee: number;
+    discount: number;
+    grand_total: number;
+    po_estimated_total: number;
+  };
+  matched_items: PurchasingInvoiceMatchedRow[];
+  missing_po_items: PurchasingPoItemSnapshot[];
+  extra_invoice_items: PurchasingInvoiceLineParsed[];
+}
+
+export interface PurchasingConfirmInvoiceItemInput {
+  po_item_id: number;
+  include: boolean;
+  item_name: string;
+  qty: number;
+  unit: string;
+  category: string;
+  unit_price: number;
+  shipping_fee: number;
+  tax: number;
+  other_fee: number;
+  discount: number;
+  total_price: number;
+  master_item_id?: number | null;
+  packaging_id?: number | null;
+  retail_qty?: number | null;
+  retail_unit?: string | null;
+  base_qty?: number | null;
+  base_unit?: string | null;
+  base_unit_price?: number | null;
+  notes: string;
+}
+
+export interface PurchasingConfirmExtraItemInput {
+  action: "add_to_po" | "expense_only" | "ignore";
+  request_id?: number | null;
+  item_name: string;
+  qty: number;
+  unit: string;
+  category: string;
+  unit_price: number;
+  shipping_fee: number;
+  tax: number;
+  other_fee: number;
+  discount: number;
+  total_price: number;
+  master_item_id?: number | null;
+  packaging_id?: number | null;
+  retail_qty?: number | null;
+  retail_unit?: string | null;
+  base_qty?: number | null;
+  base_unit?: string | null;
+  base_unit_price?: number | null;
+  notes: string;
+}
+
+export interface PurchasingConfirmOrderInvoiceInput {
+  invoice_proof_id: number;
+  expense_date: string;
+  invoice_number: string;
+  supplier_id?: number | null;
+  supplier_name: string;
+  pay_method: string;
+  pay_status: string;
+  due_date: string;
+  paid_amount: number;
+  dp_type?: string | null;
+  dp_percent?: number | null;
+  bank_account_id?: number | null;
+  notes: string;
+  matched_items: PurchasingConfirmInvoiceItemInput[];
+  extra_items: PurchasingConfirmExtraItemInput[];
+}
+
+export interface PurchasingConfirmOrderInvoiceResponse {
+  ok: boolean;
+  updated_items_count: number;
+  created_expenses_count: number;
+  created_expense_ids: number[];
+  affected_request_ids: number[];
+  invoice_proof_url: string;
+  invoice_proof_name: string;
 }
 
 export interface WarehouseReceiveItemInput {
@@ -3190,6 +3373,153 @@ export interface ProductionDashboardResponse {
     net_sales_pos: number | null;
   }>;
   theoretical_materials: ProductionTheoreticalMaterialRow[];
+}
+
+export interface StorefrontSkuItem {
+  id: number;
+  code: string | null;
+  name: string;
+  category: string;
+  parent_group: string | null;
+  unit: "pcs" | "slice" | "box" | string;
+  is_seasonal_variant: boolean;
+  default_price: number;
+  is_active: boolean;
+  sort_order: number;
+  notes: string | null;
+}
+
+export interface StorefrontSkuListResponse {
+  ok: boolean;
+  categories: string[];
+  items: StorefrontSkuItem[];
+}
+
+export interface StorefrontSkuCreatePayload {
+  code?: string | null;
+  name: string;
+  category: string;
+  parent_group?: string | null;
+  unit: "pcs" | "slice" | "box";
+  is_seasonal_variant?: boolean;
+  default_price?: number;
+  notes?: string | null;
+}
+
+export interface StorefrontOpnameSessionMeta {
+  id: number;
+  status: "draft" | "submitted" | "locked" | string;
+  performed_by: string | null;
+  actor: string | null;
+  submitted_at: string | null;
+  locked_at: string | null;
+  telegram_sent_at: string | null;
+  notes: string | null;
+}
+
+export interface StorefrontOpnameLineItem {
+  sku_id: number;
+  code: string | null;
+  name: string;
+  category: string;
+  parent_group: string | null;
+  unit: string;
+  default_price: number;
+  sort_order: number;
+  opening_qty: number;
+  has_prior_closing: boolean;
+  prior_closing_date: string | null;
+  in_qty: number;
+  return_qty: number;
+  return_reason: string | null;
+  out_qty: number;
+  expected_qty: number;
+  closing_physical_qty: number | null;
+  variance_qty: number;
+  is_counted: boolean;
+  is_anomaly: boolean;
+  is_anomaly_confirmed: boolean;
+  notes: string | null;
+}
+
+export interface StorefrontOpnameSummary {
+  total_items: number;
+  counted_items: number;
+  total_in: number;
+  total_return: number;
+  total_out: number;
+  total_closing: number;
+  total_variance: number;
+}
+
+export interface StorefrontOpnameDailyResponse {
+  ok: boolean;
+  opname_date: string;
+  session: StorefrontOpnameSessionMeta | null;
+  blocked_by_newer_date: string | null;
+  categories: string[];
+  summary: StorefrontOpnameSummary;
+  lines: StorefrontOpnameLineItem[];
+}
+
+export interface StorefrontOpnameSubmitLineInput {
+  sku_id: number;
+  opening_qty?: number;
+  in_qty: number;
+  return_qty: number;
+  return_reason?: string | null;
+  out_qty: number;
+  closing_physical_qty: number;
+  is_anomaly_confirmed: boolean;
+  notes?: string | null;
+}
+
+export interface StorefrontOpnameSubmitPayload {
+  opname_date: string;
+  performed_by?: string | null;
+  notes?: string | null;
+  lines: StorefrontOpnameSubmitLineInput[];
+}
+
+export interface StorefrontOpnameSubmitResponse extends StorefrontOpnameDailyResponse {
+  telegram_sent: boolean;
+}
+
+export interface StorefrontOpnameHistoryDetailItem {
+  sku_id: number;
+  name: string;
+  category: string;
+  unit: string;
+  expected_qty?: number;
+  closing_physical_qty?: number;
+  variance_qty?: number;
+  return_qty?: number;
+  return_reason?: string | null;
+}
+
+export interface StorefrontOpnameHistoryItem {
+  id: number;
+  opname_date: string;
+  status: string;
+  performed_by: string | null;
+  actor: string | null;
+  submitted_at: string | null;
+  notes: string | null;
+  total_items: number;
+  total_in: number;
+  total_return: number;
+  total_out: number;
+  total_closing: number;
+  total_variance: number;
+  variance_count: number;
+  return_count: number;
+  variance_items: StorefrontOpnameHistoryDetailItem[];
+  return_items: StorefrontOpnameHistoryDetailItem[];
+}
+
+export interface StorefrontOpnameHistoryResponse {
+  ok: boolean;
+  items: StorefrontOpnameHistoryItem[];
 }
 
 

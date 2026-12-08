@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from app.models.supplier import Supplier
     from app.models.expense_payment import ExpensePayment
     from app.models.bank_account import BankAccount
+    from app.models.purchase_request import PurchaseRequest, PurchaseRequestItem
 
 
 class Expense(Base):
@@ -54,6 +55,34 @@ class Expense(Base):
     is_reimbursement: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), index=True)
     invoice_number: Mapped[str] = mapped_column(String(100), default="-", server_default="-", nullable=True)
     invoice_group_id: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None, index=True)
+    invoice_proof_url: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    invoice_proof_name: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    # Tautan balik ke Pengajuan / Request Belanja
+    purchase_request_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "purchase_requests.id",
+            name="fk_expenses_purchase_request_id",
+            ondelete="SET NULL",
+            use_alter=True,
+        ),
+        nullable=True,
+        index=True,
+    )
+    purchase_request_item_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "purchase_request_items.id",
+            name="fk_expenses_purchase_request_item_id",
+            ondelete="SET NULL",
+            use_alter=True,
+        ),
+        nullable=True,
+        index=True,
+    )
+    purchase_request: Mapped["PurchaseRequest | None"] = relationship(
+        "PurchaseRequest", foreign_keys=[purchase_request_id], lazy="selectin"
+    )
     # Waktu & detail transfer penggantian talangan (NULL = belum diganti)
     reimbursed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     reimbursed_bank_account_id: Mapped[int | None] = mapped_column(

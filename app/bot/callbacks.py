@@ -705,9 +705,12 @@ async def _handle_req_fulfill(
     req_id_str = data.split(":", 1)[1].strip()
     if not req_id_str.isdigit():
         return
-    await fulfill_purchase_request(
-        db, int(req_id_str), actor=f"{sender_name} (Telegram)"
-    )
+    try:
+        await fulfill_purchase_request(
+            db, int(req_id_str), actor=f"{sender_name} (Telegram)"
+        )
+    except ValueError as exc:
+        await tg.send_message(chat_id, f"⚠️ *{exc}*", thread_id)
 
 
 async def _handle_req_view(

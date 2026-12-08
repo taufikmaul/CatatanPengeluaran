@@ -184,6 +184,7 @@
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
     overscroll-behavior: none;
+    scrollbar-gutter: stable;
   }
   * {
     @apply border-border;
@@ -208,11 +209,20 @@
     -webkit-touch-callout: none;
   }
   @media (pointer: coarse) {
-    input,
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
     textarea,
     select {
       font-size: 16px;
     }
+  }
+}
+
+/* Cegah iOS Safari auto-zoom walau komponen memakai utilitas Tailwind text-xs/text-sm */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: 16px;
   }
 }
 

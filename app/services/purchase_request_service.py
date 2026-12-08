@@ -206,6 +206,7 @@ async def get_purchase_requests(
     query = select(PurchaseRequest).options(
         selectinload(PurchaseRequest.items).selectinload(PurchaseRequestItem.supplier),
         selectinload(PurchaseRequest.items).selectinload(PurchaseRequestItem.master_item),
+        selectinload(PurchaseRequest.items).selectinload(PurchaseRequestItem.expense),
     )
     count_query = select(func.count(PurchaseRequest.id))
 
@@ -266,6 +267,7 @@ async def get_purchase_request_by_id(
         .options(
             selectinload(PurchaseRequest.items).selectinload(PurchaseRequestItem.supplier),
             selectinload(PurchaseRequest.items).selectinload(PurchaseRequestItem.master_item),
+            selectinload(PurchaseRequest.items).selectinload(PurchaseRequestItem.expense),
         )
         .where(PurchaseRequest.id == request_id)
         .execution_options(populate_existing=True)
@@ -373,26 +375,65 @@ async def reject_purchase_request(
 # Modul Purchasing: Kelompokkan per Supplier & Order
 # ──────────────────────────────────────────────
 
-async def _sync_parent_request_order_status(db: AsyncSession, req_id: int) -> None:
-    """Sinkronkan status header PurchaseRequest berdasarkan order_status seluruh item."""
+async def sync_purchase_request_lifecycle_status(
+    db: AsyncSession,
+    req_id: int,
+    *,
+    fallback_expense_id: int | None = None,
+) -> PurchaseRequest | None:
+    """
+    Sinkronkan status header PurchaseRequest secara deterministik berdasarkan:
+    - order_status item (PENDING / ORDERED / CANCELLED)
+    - receiving_status item (PENDING / SESUAI / KURANG / LEBIH / RUSAK)
+    - invoice_status item (PENDING / WAITING_INVOICE / INVOICED) + expense_id
+    Request hanya menjadi FULFILLED jika semua item aktif sudah diterima Gudang DAN tertaut invoice.
+    """
     req = await get_purchase_request_by_id(db, req_id)
     if not req or not req.items:
-        return
-    if req.status in ("FULFILLED", "REJECTED"):
-        return
+        return req
+    if req.status in ("REJECTED", "DRAFT"):
+        return req
 
-    statuses = [i.order_status or "PENDING" for i in req.items]
-    if all(s == "CANCELLED" for s in statuses):
+    active = [i for i in req.items if (i.order_status or "PENDING") != "CANCELLED"]
+    if not active:
         req.status = "CANCELLED"
-    elif req.status == "RECEIVED":
-        if any(s == "PENDING" for s in statuses):
-            req.status = "PARTIAL_ORDERED"
-    elif all(s in ("ORDERED", "CANCELLED") for s in statuses) and any(s == "ORDERED" for s in statuses):
+        return req
+
+    if not req.expense_id:
+        first_exp_id = next((i.expense_id for i in active if i.expense_id is not None), None)
+        if first_exp_id is not None:
+            req.expense_id = first_exp_id
+        elif fallback_expense_id is not None and any(
+            getattr(i, "invoice_status", "PENDING") == "INVOICED" for i in active
+        ):
+            req.expense_id = fallback_expense_id
+
+    all_received = all((i.receiving_status or "PENDING") != "PENDING" for i in active)
+    all_invoiced = all(
+        getattr(i, "invoice_status", "PENDING") == "INVOICED" and i.expense_id is not None
+        for i in active
+    )
+    all_ordered = all((i.order_status or "PENDING") == "ORDERED" for i in active)
+    any_ordered = any((i.order_status or "PENDING") == "ORDERED" for i in active)
+
+    if all_received and all_invoiced:
+        req.status = "FULFILLED"
+        if not req.fulfilled_at:
+            req.fulfilled_at = datetime.utcnow()
+    elif all_received:
+        req.status = "RECEIVED"
+    elif all_ordered:
         req.status = "ORDERED"
-    elif any(s == "ORDERED" for s in statuses):
+    elif any_ordered:
         req.status = "PARTIAL_ORDERED"
     else:
         req.status = "APPROVED"
+    return req
+
+
+async def _sync_parent_request_order_status(db: AsyncSession, req_id: int) -> None:
+    """Sinkronkan status header PurchaseRequest berdasarkan order, invoice, & penerimaan item."""
+    await sync_purchase_request_lifecycle_status(db, req_id)
 
 
 async def get_supplier_options_for_item(
@@ -957,10 +998,12 @@ async def add_purchasing_items_batch(
 async def get_purchasing_grouped_orders(
     db: AsyncSession,
     status: str = "APPROVED",
+    include_invoiced: bool = True,
 ) -> list[dict]:
     """
-    Kelompokkan item-item belanjaan yang siap dibeli berdasarkan Supplier.
-    Sangat memudahkan bagian purchasing untuk memesan ke masing-masing toko/vendor.
+    Kelompokkan item-item belanjaan berdasarkan Supplier untuk halaman Purchasing.
+    Mencakup item siap pesan (PENDING), item yang sudah dipesan namun menunggu invoice
+    (WAITING_INVOICE), dan (opsional) item yang sudah ada invoice dari request aktif.
     """
     stmt = (
         select(PurchaseRequestItem)
@@ -968,13 +1011,21 @@ async def get_purchasing_grouped_orders(
         .options(
             selectinload(PurchaseRequestItem.request),
             selectinload(PurchaseRequestItem.supplier),
+            selectinload(PurchaseRequestItem.expense),
         )
         .where(
-            PurchaseRequest.status.in_(["APPROVED", "PARTIAL_ORDERED"]),
+            PurchaseRequest.status.in_(["APPROVED", "PARTIAL_ORDERED", "ORDERED", "RECEIVED"]),
             PurchaseRequestItem.order_status != "CANCELLED",
         )
         .order_by(PurchaseRequestItem.supplier_name.asc(), PurchaseRequestItem.id.asc())
     )
+    if not include_invoiced:
+        stmt = stmt.where(
+            or_(
+                PurchaseRequestItem.order_status == "PENDING",
+                PurchaseRequestItem.invoice_status != "INVOICED",
+            )
+        )
     res = await db.execute(stmt)
     all_items = res.scalars().all()
 
@@ -1037,16 +1088,18 @@ async def mark_items_as_ordered(
     db: AsyncSession,
     item_ids: list[int],
     actor: str = "Purchasing",
+    invoice_status: str = "WAITING_INVOICE",
 ) -> list[PurchaseRequestItem]:
     """
-    Tandai item-item belanjaan telah dipesan ke supplier (ORDERED).
-    Otomatis mengupdate status PurchaseRequest terkait jika semua itemnya sudah dipesan.
+    Tandai item-item belanjaan telah dipesan ke supplier (ORDERED) dengan status invoice menyusul.
+    Otomatis mengupdate status PurchaseRequest terkait.
     """
     stmt = (
         select(PurchaseRequestItem)
         .options(
             selectinload(PurchaseRequestItem.request),
             selectinload(PurchaseRequestItem.supplier),
+            selectinload(PurchaseRequestItem.expense),
         )
         .where(
             PurchaseRequestItem.id.in_(item_ids),
@@ -1061,7 +1114,10 @@ async def mark_items_as_ordered(
 
     for it in items:
         it.order_status = "ORDERED"
-        it.ordered_at = now
+        if it.ordered_at is None:
+            it.ordered_at = now
+        if getattr(it, "invoice_status", "PENDING") != "INVOICED":
+            it.invoice_status = invoice_status
         affected_request_ids.add(it.request_id)
 
     # Cek & update status header PurchaseRequest
@@ -1109,6 +1165,7 @@ async def get_warehouse_incoming_items(
         .options(
             selectinload(PurchaseRequestItem.request),
             selectinload(PurchaseRequestItem.supplier),
+            selectinload(PurchaseRequestItem.expense),
         )
         .where(
             or_(
@@ -1153,6 +1210,7 @@ async def receive_warehouse_item(
         .options(
             selectinload(PurchaseRequestItem.request),
             selectinload(PurchaseRequestItem.supplier),
+            selectinload(PurchaseRequestItem.expense),
         )
         .where(PurchaseRequestItem.id == item_id)
     )
@@ -1167,62 +1225,19 @@ async def receive_warehouse_item(
     item.received_at = datetime.utcnow()
     item.receiving_notes = receiving_notes.strip() if receiving_notes else "-"
 
-    # Evaluasi status kesesuaian fisik
-    if clean_qty == item.qty:
+    # Evaluasi status kesesuaian fisik (bandingkan terhadap qty invoice jika sudah ada, atau qty PO)
+    baseline_qty = item.invoiced_qty if (item.invoiced_qty is not None and item.invoiced_qty > 0) else item.qty
+    if clean_qty == baseline_qty:
         item.receiving_status = "SESUAI"
-    elif clean_qty < item.qty:
+    elif clean_qty < baseline_qty:
         item.receiving_status = "KURANG"
     else:
         item.receiving_status = "LEBIH"
 
-    # Periksa apakah seluruh item dalam PurchaseRequest sudah diterima (abaikan item CANCELLED)
-    req = await get_purchase_request_by_id(db, item.request_id)
-    all_received = False
-    if req and req.items:
-        all_received = all(
-            i.receiving_status != "PENDING" or i.order_status == "CANCELLED"
-            for i in req.items
-        )
-        if all_received:
-            req.status = "RECEIVED"
-
-    # Otomatis catat pengeluaran (Expense) jika barang diterima fisik dan belum punya expense
-    if clean_qty > 0 and item.estimated_price and item.estimated_price > 0 and not item.expense_id:
-        try:
-            from app.models.expense import Expense
-            req_no = req.request_number if req else f"REQ-{item.request_id}"
-            supplier_name = item.supplier.name if item.supplier else (item.supplier_name or "-")
-            unit_price = item.estimated_price
-            total_price = clean_qty * unit_price
-            has_top = bool(item.supplier and getattr(item.supplier, "top_days", 0) and item.supplier.top_days > 0)
-            top_days = item.supplier.top_days if has_top else 0
-
-            auto_expense = Expense(
-                expense_date=date.today(),
-                supplier=supplier_name,
-                item_name=item.item_name,
-                qty=clean_qty,
-                unit=item.unit or "Pcs",
-                category=item.category or "Bahan Kue",
-                unit_price=unit_price,
-                total_price=total_price,
-                pay_method="Transfer",
-                pay_status="Belum Lunas" if has_top else "Lunas",
-                due_date=date.today() + timedelta(days=top_days) if has_top else None,
-                paid_amount=0 if has_top else total_price,
-                notes=f"Otomatis dari PO #{req_no} (Diterima oleh {received_by})",
-                msg_link="Warehouse Receiving",
-                supplier_id=item.supplier_id,
-                master_item_id=getattr(item, "master_item_id", None),
-                sheets_synced=False,
-            )
-            db.add(auto_expense)
-            await db.flush()
-            item.expense_id = auto_expense.id
-            if req and not req.expense_id:
-                req.expense_id = auto_expense.id
-        except Exception as exp_err:
-            logger.warning("Gagal auto-create expense saat penerimaan gudang: %s", exp_err)
+    # Sinkronkan status header PurchaseRequest (FULFILLED hanya jika seluruh item aktif
+    # sudah diterima Gudang DAN memiliki invoice Purchasing)
+    req = await sync_purchase_request_lifecycle_status(db, item.request_id)
+    all_received = bool(req and req.status in ("RECEIVED", "FULFILLED"))
 
     await db.commit()
     item = await _get_item_with_request(db, item.id) or item
@@ -1290,15 +1305,49 @@ async def fulfill_purchase_request(
     expense_id: int | None = None,
     actor: str = "Purchasing / Admin",
 ) -> PurchaseRequest | None:
-    """Tandai pengajuan belanja telah terpenuhi/selesai (FULFILLED)."""
+    """
+    Tandai pengajuan belanja telah terpenuhi/selesai (FULFILLED).
+    Wajib memiliki invoice/expense tertaut untuk seluruh item aktif.
+    """
     req = await get_purchase_request_by_id(db, request_id)
     if not req:
         return None
     if req.status == "DRAFT":
         raise ValueError("Pengajuan masih berstatus Draft dan belum diproses.")
 
+    active_items = [i for i in (req.items or []) if (i.order_status or "PENDING") != "CANCELLED"]
+    if expense_id is not None:
+        exp_obj = await db.get(Expense, expense_id)
+        if not exp_obj:
+            raise ValueError(f"Pengeluaran #{expense_id} tidak ditemukan.")
+        for it in active_items:
+            if it.expense_id is None:
+                it.expense_id = exp_obj.id
+            if getattr(it, "invoice_status", "PENDING") != "INVOICED":
+                it.invoice_status = "INVOICED"
+            if it.order_status != "ORDERED":
+                it.order_status = "ORDERED"
+                it.ordered_at = it.ordered_at or datetime.utcnow()
+        req.expense_id = req.expense_id or exp_obj.id
+        if exp_obj.purchase_request_id is None:
+            exp_obj.purchase_request_id = req.id
+    elif active_items:
+        missing_inv = [
+            i.item_name
+            for i in active_items
+            if i.expense_id is None or getattr(i, "invoice_status", "PENDING") != "INVOICED"
+        ]
+        if missing_inv:
+            preview = ", ".join(missing_inv[:3])
+            suffix = f" (+{len(missing_inv) - 3} lainnya)" if len(missing_inv) > 3 else ""
+            raise ValueError(
+                f"Request belum dapat ditandai selesai karena masih ada item tanpa invoice: {preview}{suffix}."
+            )
+    elif req.expense_id is None:
+        raise ValueError("Request belanja wajib tertaut invoice/pengeluaran sebelum ditandai selesai.")
+
     req.status = "FULFILLED"
-    req.expense_id = expense_id
+    req.expense_id = req.expense_id or expense_id
     req.fulfilled_at = datetime.utcnow()
     await db.commit()
 
@@ -1373,56 +1422,113 @@ async def auto_match_and_fulfill(
     db: AsyncSession, expense: Expense
 ) -> list[PurchaseRequest]:
     """
-    Otomatis cari pengajuan belanja yang nama barangnya cocok
-    dengan pengeluaran baru, lalu tandai sebagai FULFILLED.
+    Otomatis cari item pengajuan belanja yang cocok (prioritas kode REQ-..., lalu nama barang)
+    dan tautkan dengan pengeluaran baru. Header request hanya ditandai FULFILLED jika
+    seluruh item aktif pada request tersebut sudah memiliki invoice/expense.
     """
+    import re
+
     if not expense.item_name:
         return []
 
-    item_name_clean = expense.item_name.strip().lower()
+    explicit_req_nums: set[str] = set()
+    for text_src in (getattr(expense, "notes", None), getattr(expense, "invoice_number", None)):
+        if text_src:
+            for m in re.findall(r"\bREQ-(?:\d{8}-)?\d+\b", str(text_src), flags=re.IGNORECASE):
+                explicit_req_nums.add(m.upper())
+
     stmt = (
         select(PurchaseRequest)
         .options(selectinload(PurchaseRequest.items))
         .where(
-            PurchaseRequest.status.in_(["APPROVED", "ORDERED", "RECEIVED"]),
-            PurchaseRequest.expense_id.is_(None),
+            PurchaseRequest.status.in_(["APPROVED", "PARTIAL_ORDERED", "ORDERED", "RECEIVED"]),
         )
         .order_by(PurchaseRequest.request_date.asc())
     )
+    if getattr(expense, "purchase_request_id", None):
+        stmt = stmt.where(PurchaseRequest.id == expense.purchase_request_id)
+    elif explicit_req_nums:
+        stmt = stmt.where(func.upper(PurchaseRequest.request_number).in_(list(explicit_req_nums)))
+
     res = await db.execute(stmt)
     active_requests = res.scalars().all()
 
-    matched = []
+    item_name_clean = expense.item_name.strip().lower()
+    matched: list[PurchaseRequest] = []
+    fulfilled_reqs: list[PurchaseRequest] = []
+
     for req in active_requests:
-        # Cek di list items
-        matched_item = None
+        matched_item: PurchaseRequestItem | None = None
+        target_po_item_id = getattr(expense, "purchase_request_item_id", None)
         for it in req.items:
+            if (it.order_status or "PENDING") == "CANCELLED":
+                continue
+            if it.expense_id is not None:
+                continue
+            if target_po_item_id and it.id == target_po_item_id:
+                matched_item = it
+                break
             it_name = it.item_name.strip().lower()
             if it_name == item_name_clean or (len(it_name) > 3 and it_name in item_name_clean):
                 matched_item = it
                 break
 
-        # Cek fallback single-item
         req_name = (req.item_name or "").strip().lower()
-        if matched_item or req_name == item_name_clean:
+        if matched_item is not None:
+            matched_item.expense_id = expense.id
+            matched_item.invoice_status = "INVOICED"
+            matched_item.invoiced_qty = expense.qty
+            matched_item.actual_unit_price = expense.unit_price
+            if getattr(expense, "invoice_proof_url", None):
+                matched_item.invoice_proof_url = expense.invoice_proof_url
+                matched_item.invoice_proof_name = expense.invoice_proof_name
+            if getattr(expense, "purchase_request_id", None) is None:
+                expense.purchase_request_id = req.id
+            if getattr(expense, "purchase_request_item_id", None) is None:
+                expense.purchase_request_item_id = matched_item.id
+            if req.expense_id is None:
+                req.expense_id = expense.id
+
+            active_items = [i for i in req.items if (i.order_status or "PENDING") != "CANCELLED"]
+            all_invoiced = all(i.expense_id is not None for i in active_items)
+            all_received = all((i.receiving_status or "PENDING") != "PENDING" for i in active_items)
+            # Pertahankan kompatibilitas single-item auto-fulfill atau saat semua item telah beres
+            if all_invoiced and (len(active_items) == 1 or all_received):
+                req.status = "FULFILLED"
+                req.fulfilled_at = datetime.utcnow()
+                fulfilled_reqs.append(req)
+            matched.append(req)
+        elif not req.items and req.expense_id is None and req_name == item_name_clean:
             req.status = "FULFILLED"
             req.expense_id = expense.id
             req.fulfilled_at = datetime.utcnow()
-            if matched_item:
-                matched_item.expense_id = expense.id
+            if getattr(expense, "purchase_request_id", None) is None:
+                expense.purchase_request_id = req.id
             matched.append(req)
+            fulfilled_reqs.append(req)
 
     if matched:
         await db.commit()
         try:
-            from app.services.purchase_request_alert_service import notify_purchase_request_fulfilled
+            from app.services.purchase_request_alert_service import (
+                notify_purchase_request_fulfilled,
+                sync_purchase_request_topic_message,
+            )
             for req in matched:
-                await notify_purchase_request_fulfilled(
-                    req,
-                    actor="Sistem (Otomatis dari Pengeluaran)",
-                    source_note=f"Cocok dengan pencatatan: {expense.item_name}",
-                    db=db,
-                )
+                if req in fulfilled_reqs:
+                    await notify_purchase_request_fulfilled(
+                        req,
+                        actor="Sistem (Otomatis dari Pengeluaran)",
+                        source_note=f"Cocok dengan pencatatan: {expense.item_name}",
+                        db=db,
+                    )
+                else:
+                    await sync_purchase_request_topic_message(
+                        req,
+                        event_note=f"Invoice tertaut untuk item: {expense.item_name}",
+                        actor="Sistem (Otomatis dari Pengeluaran)",
+                        db=db,
+                    )
                 await _persist_tg_tracking(db, req)
         except Exception as alert_err:
             logger.warning("Gagal mengirim notifikasi auto-fulfill request belanja: %s", alert_err)

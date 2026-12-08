@@ -564,7 +564,25 @@ async def test_full_purchase_request_lifecycle_alerts_via_api(client, auth_cooki
         assert edited_messages[-1]["message_id"] == topic_msg_id
         assert "Kurang (2/3 Pcs)" in edited_messages[-1]["text"]
 
-        fulfill_res = await client.post(f"/api/v1/requests/{req_id}/fulfill")
+        from app.models.expense import Expense
+        inv_exp = Expense(
+            expense_date=date.today(),
+            supplier="Toko Supplier Resmi",
+            item_name="Tepung Terigu",
+            qty=Decimal("6"),
+            unit="Kg",
+            category="Bahan Kue",
+            unit_price=Decimal("15000"),
+            total_price=Decimal("90000"),
+            pay_method="Transfer",
+            pay_status="Lunas",
+            invoice_number="INV-LIFE-01",
+        )
+        db.add(inv_exp)
+        await db.commit()
+        await db.refresh(inv_exp)
+
+        fulfill_res = await client.post(f"/api/v1/requests/{req_id}/fulfill?expense_id={inv_exp.id}")
         assert fulfill_res.status_code == 200
         assert edited_messages[-1]["message_id"] == topic_msg_id
         assert "SELESAI / TERPENUHI" in edited_messages[-1]["text"]
@@ -641,7 +659,42 @@ async def test_telegram_callbacks_refresh_reject_and_fulfill(client, auth_cookie
         )
         assert edited_messages[-1]["message_id"] == topic_msg_a_id
 
-        # Fulfill callback marks request FULFILLED & updates Topic message
+        # Fulfill callback tanpa invoice ditolak dengan peringatan, lalu setelah tertaut expense berhasil
+        await cb_mod.handle_callback_query(
+            {
+                "id": "cb-ful-a-blocked",
+                "from": {"id": 111222, "first_name": "Purchasing"},
+                "message": {"message_id": topic_msg_a_id, "message_thread_id": 4947, "chat": {"id": -100123456}},
+                "data": f"req_ful:{req_a_id}",
+            },
+            db,
+        )
+        assert "masih ada item tanpa invoice" in sent_messages[-1]["text"]
+
+        from app.models.expense import Expense
+        from app.services.purchase_request_service import get_purchase_request_by_id
+        req_a_obj = await get_purchase_request_by_id(db, req_a_id)
+        exp_a = Expense(
+            expense_date=date.today(),
+            supplier="Toko Krim",
+            item_name="Whipping Cream",
+            qty=Decimal("2"),
+            unit="Liter",
+            category="Bahan Kue",
+            unit_price=Decimal("60000"),
+            total_price=Decimal("120000"),
+            pay_method="Transfer",
+            pay_status="Lunas",
+            invoice_number="INV-CB-01",
+            purchase_request_id=req_a_id,
+            purchase_request_item_id=req_a_obj.items[0].id,
+        )
+        db.add(exp_a)
+        await db.flush()
+        req_a_obj.items[0].expense_id = exp_a.id
+        req_a_obj.items[0].invoice_status = "INVOICED"
+        await db.commit()
+
         await cb_mod.handle_callback_query(
             {
                 "id": "cb-ful-a",

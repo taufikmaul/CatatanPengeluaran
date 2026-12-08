@@ -48,6 +48,10 @@ ENV_MAP: dict[str, str] = {
     "produksi_thread_ids": "PRODUKSI_THREAD_IDS",
     "produksi_reminder_enabled": "PRODUKSI_REMINDER_ENABLED",
     "produksi_reminder_hour": "PRODUKSI_REMINDER_HOUR",
+    "opname_chat_id": "OPNAME_CHAT_ID",
+    "opname_thread_ids": "OPNAME_THREAD_IDS",
+    "opname_reminder_enabled": "OPNAME_REMINDER_ENABLED",
+    "opname_reminder_hour": "OPNAME_REMINDER_HOUR",
     "webhook_url": "WEBHOOK_URL",
     "monthly_budget_limit": "MONTHLY_BUDGET_LIMIT",
     "category_budgets_json": "CATEGORY_BUDGETS_JSON",
@@ -61,6 +65,7 @@ INT_FIELDS = {
     "dashboard_pin_thread_id",
     "request_belanja_thread_id",
     "produksi_reminder_hour",
+    "opname_reminder_hour",
     "monthly_budget_limit",
     "asset_capitalization_threshold",
     "asset_default_useful_life_months",
@@ -68,6 +73,7 @@ INT_FIELDS = {
 
 BOOL_FIELDS = {
     "produksi_reminder_enabled",
+    "opname_reminder_enabled",
 }
 
 
@@ -164,6 +170,8 @@ def apply_settings_to_runtime(settings_map: dict[str, Any]) -> None:
                         setattr(settings, key, 7)
                     elif key == "produksi_reminder_hour":
                         setattr(settings, key, 19)
+                    elif key == "opname_reminder_hour":
+                        setattr(settings, key, 21)
                     elif key == "monthly_budget_limit":
                         setattr(settings, key, 0)
                     elif key == "asset_capitalization_threshold":

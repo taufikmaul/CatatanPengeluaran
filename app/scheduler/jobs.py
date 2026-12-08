@@ -325,6 +325,74 @@ def refresh_production_reminder_job() -> None:
 
 
 # ──────────────────────────────────────────────
+# Job 7: Pengingat Harian Opname Etalase
+# ──────────────────────────────────────────────
+
+async def job_send_daily_opname_reminder() -> None:
+    """Kirim pengingat ke Telegram jika sampai jam cutoff belum ada sesi opname etalase tersubmit."""
+    if not getattr(settings, "opname_reminder_enabled", False):
+        return
+
+    chat_id, thread_id = settings.get_opname_target_chat_and_thread()
+    if not chat_id:
+        return
+
+    try:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from sqlalchemy import func, select
+        from app.bot import telegram_client as tg
+        from app.models.storefront_opname import StorefrontOpnameSession
+
+        today_jkt = datetime.now(ZoneInfo("Asia/Jakarta")).date()
+        async with AsyncSessionLocal() as db:
+            cnt_res = await db.execute(
+                select(func.count(StorefrontOpnameSession.id)).where(
+                    StorefrontOpnameSession.opname_date == today_jkt,
+                    StorefrontOpnameSession.status.in_(("submitted", "locked")),
+                )
+            )
+            submitted_count = int(cnt_res.scalar() or 0)
+
+        if submitted_count > 0:
+            return
+
+        msg = (
+            "Pengingat Opname Etalase Harian\n\n"
+            f"Belum ada submit opname closing untuk tanggal {today_jkt.isoformat()}.\n"
+            "Silakan lengkapi hitungan fisik melalui halaman Opname Etalase."
+        )
+        base_url = (getattr(settings, "public_dashboard_url", "") or "").rstrip("/")
+        keyboard = (
+            {
+                "inline_keyboard": [
+                    [{"text": "Isi Opname Etalase", "url": f"{base_url}/opname-etalase"}]
+                ]
+            }
+            if base_url
+            else None
+        )
+        await tg.send_message(chat_id, msg, thread_id, reply_markup=keyboard, parse_mode=None)
+    except Exception as e:
+        print(f"[SCHEDULER ERROR] job_send_daily_opname_reminder: {e}")
+
+
+def refresh_opname_reminder_job() -> None:
+    """Perbarui jadwal reminder opname etalase saat pengaturan jam cutoff berubah di runtime."""
+    hour = max(0, min(23, int(getattr(settings, "opname_reminder_hour", 21) or 21)))
+    scheduler.add_job(
+        job_send_daily_opname_reminder,
+        trigger=CronTrigger(
+            hour=hour,
+            minute=0,
+            timezone="Asia/Jakarta",
+        ),
+        id="daily_opname_reminder",
+        replace_existing=True,
+    )
+
+
+# ──────────────────────────────────────────────
 # Setup & Start Scheduler
 # ──────────────────────────────────────────────
 
@@ -388,5 +456,6 @@ def setup_scheduler() -> AsyncIOScheduler:
     )
 
     refresh_production_reminder_job()
+    refresh_opname_reminder_job()
 
     return scheduler

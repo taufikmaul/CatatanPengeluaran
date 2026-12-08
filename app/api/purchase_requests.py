@@ -7,10 +7,12 @@ Mendukung 3 peran:
 """
 from datetime import date
 from decimal import Decimal
+import json
 import logging
-from fastapi import APIRouter, Depends, Query, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, Form, Query, HTTPException, Request, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.database.connection import get_db
 from app.api.deps import require_auth, require_roles, get_current_role
@@ -28,6 +30,7 @@ from app.api.schemas import (
     PurchasingBatchItemCreateInput,
     PurchasingItemCancelInput,
     PurchasingMarkOrderedInput,
+    PurchasingConfirmOrderInvoiceInput,
     PurchasingWhatsAppTemplateInput,
     WarehouseReceiveItemInput,
     PurchaseRequestItemResponse,
@@ -86,6 +89,12 @@ def _item_to_dict(
         else None
     ) or f"REQ-{it.request_id}"
 
+    exp_obj = it.__dict__.get("expense")
+    inv_qty_val = getattr(it, "invoiced_qty", None)
+    inv_qty_f = float(inv_qty_val) if inv_qty_val is not None else None
+    recv_qty_f = float(it.qty_received) if it.qty_received is not None else None
+    inv_variance = round(recv_qty_f - inv_qty_f, 4) if (inv_qty_f is not None and recv_qty_f is not None) else None
+
     return {
         "id": it.id,
         "request_id": it.request_id,
@@ -101,12 +110,21 @@ def _item_to_dict(
         "supplier_name": it.supplier_name or "-",
         "order_status": it.order_status or "PENDING",
         "ordered_at": it.ordered_at,
-        "qty_received": float(it.qty_received) if it.qty_received is not None else None,
+        "qty_received": recv_qty_f,
         "receiving_status": it.receiving_status or "PENDING",
         "expired_date": it.expired_date.isoformat() if it.expired_date else None,
         "received_by": it.received_by,
         "received_at": it.received_at,
         "receiving_notes": it.receiving_notes,
+        "invoice_status": getattr(it, "invoice_status", "PENDING") or "PENDING",
+        "invoiced_qty": inv_qty_f,
+        "actual_unit_price": float(it.actual_unit_price) if getattr(it, "actual_unit_price", None) is not None else None,
+        "invoice_proof_url": getattr(it, "invoice_proof_url", None) or (getattr(exp_obj, "invoice_proof_url", None) if exp_obj else None),
+        "invoice_proof_name": getattr(it, "invoice_proof_name", None) or (getattr(exp_obj, "invoice_proof_name", None) if exp_obj else None),
+        "invoice_number": getattr(exp_obj, "invoice_number", None) if exp_obj else None,
+        "expense_pay_status": getattr(exp_obj, "pay_status", None) if exp_obj else None,
+        "expense_due_date": getattr(exp_obj, "due_date", None) if exp_obj else None,
+        "invoice_qty_variance": inv_variance,
         "expense_id": it.expense_id,
         "topic_tg_chat_id": topic_chat_id,
         "topic_tg_thread_id": topic_thread_id,
@@ -254,9 +272,14 @@ async def create_purchase_request(
 # ──────────────────────────────────────────────
 
 @router.get("/purchasing/orders", dependencies=[Depends(require_roles("admin", "purchasing"))])
-async def get_purchasing_orders(db: AsyncSession = Depends(get_db)):
-    """Ambil daftar belanjaan yang sudah di-approve dan dikelompokkan per Supplier."""
-    grouped = await purchase_request_service.get_purchasing_grouped_orders(db)
+async def get_purchasing_orders(
+    include_invoiced: bool = Query(True, description="Sertakan item yang sudah di-invoice dari request aktif"),
+    db: AsyncSession = Depends(get_db),
+):
+    """Ambil daftar belanjaan yang dikelompokkan per Supplier untuk Purchasing."""
+    grouped = await purchase_request_service.get_purchasing_grouped_orders(
+        db, include_invoiced=include_invoiced
+    )
     fallback_topic_url = await _resolve_fallback_topic_url(db)
     # Serialize items
     res = []
@@ -465,11 +488,221 @@ async def mark_ordered_endpoint(
     db: AsyncSession = Depends(get_db),
     role: str = Depends(get_current_role),
 ):
-    """Tandai item-item belanjaan telah dipesan ke supplier (ORDERED)."""
+    """Tandai item-item belanjaan telah dipesan ke supplier (ORDERED, nota menyusul)."""
     items = await purchase_request_service.mark_items_as_ordered(
-        db, payload.item_ids, actor=f"Purchasing ({role})"
+        db, payload.item_ids, actor=f"Purchasing ({role})", invoice_status="WAITING_INVOICE"
     )
     return {"ok": True, "updated_count": len(items)}
+
+
+def _parse_item_ids_form(raw_ids: str) -> list[int]:
+    txt = (raw_ids or "").strip()
+    if not txt:
+        return []
+    if txt.startswith("["):
+        try:
+            parsed = json.loads(txt)
+            if isinstance(parsed, list):
+                return [int(x) for x in parsed if str(x).strip().isdigit()]
+        except Exception:
+            pass
+    out: list[int] = []
+    for part in txt.split(","):
+        p = part.strip()
+        if p.isdigit():
+            out.append(int(p))
+    return out
+
+
+@router.post("/purchasing/scan-invoice", dependencies=[Depends(require_roles("admin", "purchasing"))])
+async def scan_purchasing_invoice_endpoint(
+    file: UploadFile = File(...),
+    item_ids: str = Form(...),
+    supplier_name: str | None = Form(None),
+    db: AsyncSession = Depends(get_db),
+    role: str = Depends(get_current_role),
+):
+    """
+    Unggah foto atau PDF invoice di /purchasing, simpan lampiran persisten,
+    dan (khusus gambar) jalankan OCR kontekstual untuk sinkronisasi otomatis item PO.
+    """
+    from app.models.purchase_request import PurchaseRequestItem
+    from app.services.ai_error_log_service import ai_error_db_context
+    from app.services.ai_service import call_ai_invoice_for_po
+    from app.services.invoice_file_service import (
+        build_invoice_proof_dict,
+        is_pdf_invoice,
+        normalize_image_for_ocr,
+        save_invoice_proof,
+        validate_invoice_upload,
+    )
+    from app.services.invoice_sync_service import reconcile_invoice_against_po_items
+    from app.services.master_item_service import match_and_normalize_extracted_items
+
+    parsed_ids = _parse_item_ids_form(item_ids)
+    if not parsed_ids:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Pilih minimal 1 item PO sebelum mengunggah invoice.",
+        )
+
+    po_res = await db.execute(
+        select(PurchaseRequestItem)
+        .options(
+            selectinload(PurchaseRequestItem.request),
+            selectinload(PurchaseRequestItem.supplier),
+        )
+        .where(
+            PurchaseRequestItem.id.in_(parsed_ids),
+            PurchaseRequestItem.order_status != "CANCELLED",
+        )
+        .order_by(PurchaseRequestItem.id.asc())
+    )
+    po_items = list(po_res.scalars().all())
+    if not po_items:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Item PO aktif tidak ditemukan.",
+        )
+
+    content = await file.read()
+    safe_name, resolved_ct = validate_invoice_upload(content, file.filename, file.content_type)
+    proof = await save_invoice_proof(
+        db,
+        content=content,
+        filename=safe_name,
+        content_type=resolved_ct,
+        uploaded_by=f"dashboard:{role}",
+    )
+    await db.commit()
+    await db.refresh(proof)
+
+    proof_dict = build_invoice_proof_dict(proof)
+
+    if is_pdf_invoice(safe_name, resolved_ct):
+        reconciled = reconcile_invoice_against_po_items(po_items, [], is_pdf_manual=True)
+        return {
+            "ok": True,
+            "ocr_ok": False,
+            "ocr_skipped": True,
+            "ocr_error": None,
+            "proof": proof_dict,
+            **reconciled,
+        }
+
+    # File gambar -> jalankan Vision AI OCR kontekstual
+    po_context = [
+        {
+            "po_item_id": it.id,
+            "request_number": it.request.request_number if getattr(it, "request", None) and it.request else f"REQ-{it.request_id}",
+            "item_name": it.item_name,
+            "qty": float(it.qty or 1),
+            "unit": it.unit or "Pcs",
+            "estimated_price": float(it.estimated_price) if it.estimated_price is not None else None,
+        }
+        for it in po_items
+    ]
+    sup_hint = (supplier_name or "").strip() or (
+        po_items[0].supplier_name if po_items[0].supplier_name and po_items[0].supplier_name != "-" else None
+    )
+    b64_img = normalize_image_for_ocr(content)
+    with ai_error_db_context(db):
+        extracted = await call_ai_invoice_for_po(
+            b64_img,
+            po_context,
+            supplier_name=sup_hint,
+        )
+
+    if extracted.get("error") or not extracted.get("items"):
+        fallback_reconciled = reconcile_invoice_against_po_items(po_items, [], is_pdf_manual=True)
+        fallback_reconciled["ocr_skipped"] = False
+        return {
+            "ok": True,
+            "ocr_ok": False,
+            "ocr_error": extracted.get("message")
+            or "Gambar invoice belum terbaca otomatis oleh AI. Anda tetap dapat melengkapi rincian secara manual.",
+            "proof": proof_dict,
+            **fallback_reconciled,
+        }
+
+    items = list(extracted.get("items", []))
+    await match_and_normalize_extracted_items(
+        db,
+        items,
+        preserve_explicit_pay_status=True,
+        allow_draft_warning=True,
+    )
+    await db.commit()
+
+    reconciled = reconcile_invoice_against_po_items(po_items, items, is_pdf_manual=False)
+    return {
+        "ok": True,
+        "ocr_ok": True,
+        "ocr_error": None,
+        "proof": proof_dict,
+        **reconciled,
+    }
+
+
+@router.post("/purchasing/confirm-order-with-invoice", dependencies=[Depends(require_roles("admin", "purchasing"))])
+async def confirm_order_with_invoice_endpoint(
+    payload: PurchasingConfirmOrderInvoiceInput,
+    db: AsyncSession = Depends(get_db),
+    role: str = Depends(get_current_role),
+):
+    """Konfirmasi pesanan dengan invoice: simpan Expense tertaut & tandai item ORDERED + INVOICED."""
+    from app.services.invoice_sync_service import confirm_order_with_invoice
+
+    actor = "Owner / Manager" if role == "admin" else f"Purchasing ({role})"
+    try:
+        return await confirm_order_with_invoice(
+            db,
+            invoice_proof_id=payload.invoice_proof_id,
+            expense_date=payload.expense_date,
+            invoice_number=payload.invoice_number,
+            supplier_id=payload.supplier_id,
+            supplier_name=payload.supplier_name,
+            pay_method=payload.pay_method,
+            pay_status=payload.pay_status,
+            due_date=payload.due_date,
+            paid_amount=payload.paid_amount,
+            dp_type=payload.dp_type,
+            dp_percent=payload.dp_percent,
+            bank_account_id=payload.bank_account_id,
+            notes=payload.notes,
+            matched_items=[m.model_dump() for m in payload.matched_items],
+            extra_items=[e.model_dump() for e in payload.extra_items],
+            actor=actor,
+        )
+    except ValueError as err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err))
+
+
+@router.get("/purchasing/invoice-proofs/{proof_id}", dependencies=[Depends(require_auth)])
+async def get_invoice_proof_endpoint(
+    proof_id: int,
+    db: AsyncSession = Depends(get_db),
+):
+    """Ambil file lampiran invoice (gambar atau PDF) untuk pratinjau oleh pengguna terautentikasi."""
+    from app.models.invoice_proof import InvoiceProof
+    from app.services.invoice_file_service import safe_invoice_filename
+
+    proof = await db.get(InvoiceProof, proof_id)
+    if not proof:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Lampiran invoice tidak ditemukan.",
+        )
+
+    safe_name = safe_invoice_filename(proof.filename).replace('"', "")
+    return Response(
+        content=proof.data,
+        media_type=proof.content_type or "application/octet-stream",
+        headers={
+            "Content-Disposition": f'inline; filename="{safe_name}"',
+            "Cache-Control": "private, max-age=3600",
+        },
+    )
 
 
 # ──────────────────────────────────────────────

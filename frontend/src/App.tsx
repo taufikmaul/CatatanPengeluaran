@@ -75,6 +75,7 @@ const GovernanceHubView = React.lazy(() => import("@/components/accounting/Gover
 const AiChatFullPage = React.lazy(() => import("@/components/ai-chat/AiChatFullPage").then(m => ({ default: m.AiChatFullPage })));
 const AiChatWidget = React.lazy(() => import("@/components/ai-chat/AiChatWidget").then(m => ({ default: m.AiChatWidget })));
 const ProductionTab = React.lazy(() => import("@/components/production/ProductionTab").then(m => ({ default: m.ProductionTab })));
+const StorefrontOpnameTab = React.lazy(() => import("@/components/opname/StorefrontOpnameTab").then(m => ({ default: m.StorefrontOpnameTab })));
 
 function TabLoadingFallback() {
   return (
@@ -165,7 +166,7 @@ function MainDashboardApp() {
   const supplierMatch = pathname.match(/^\/suppliers\/(\d+)$/);
   const selectedSupplierId = supplierMatch ? parseInt(supplierMatch[1], 10) : null;
 
-  let activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "config" | "ai-chat" = "overview";
+  let activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "config" | "ai-chat" = "overview";
   if (selectedSupplierId) {
     activeTab = "supplier-detail";
   } else if (pathname === "/suppliers") {
@@ -194,6 +195,8 @@ function MainDashboardApp() {
     activeTab = "gudang";
   } else if (pathname === "/produksi" || pathname === "/production") {
     activeTab = "produksi";
+  } else if (pathname === "/opname-etalase" || pathname === "/opname") {
+    activeTab = "opname-etalase";
   } else if (pathname === "/tukar-cash-ongkir") {
     activeTab = "tukar-cash-ongkir";
   } else if (
@@ -216,7 +219,7 @@ function MainDashboardApp() {
     activeTab = "overview";
   }
 
-  const handleTabChange = (tab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "config" | "ai-chat") => {
+  const handleTabChange = (tab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "config" | "ai-chat") => {
     if (tab === "overview") {
       navigate("/");
     } else {
@@ -460,6 +463,7 @@ function MainDashboardApp() {
       isStaff &&
       activeTab !== "requests" &&
       activeTab !== "produksi" &&
+      activeTab !== "opname-etalase" &&
       activeTab !== "master" &&
       activeTab !== "menus" &&
       activeTab !== "inventaris"
@@ -469,6 +473,7 @@ function MainDashboardApp() {
       isWarehouse &&
       activeTab !== "gudang" &&
       activeTab !== "produksi" &&
+      activeTab !== "opname-etalase" &&
       activeTab !== "master" &&
       activeTab !== "inventaris"
     ) {
@@ -1080,7 +1085,7 @@ function MainDashboardApp() {
         />
 
         {/* Main Inset Area */}
-        <SidebarInset className="flex flex-1 flex-col min-w-0 overflow-x-hidden bg-[var(--ledger-canvas)]">
+        <SidebarInset className="flex flex-1 flex-col min-w-0 overflow-x-clip bg-[var(--ledger-canvas)]">
           {/* Dashboard Header */}
           <DashboardHeader
             activeTab={activeTab}
@@ -1123,7 +1128,7 @@ function MainDashboardApp() {
           />
 
           {/* Main Content Area */}
-          <main className="w-full min-w-0 max-w-[1920px] mx-auto px-3 sm:px-5 md:px-6 py-4 space-y-4">
+          <main className="w-full min-w-0 max-w-[1920px] mx-auto px-2.5 sm:px-5 md:px-6 py-2.5 sm:py-4 space-y-3 sm:space-y-4">
             {/* Hub 1: Kas & Pengeluaran */}
             {isCashflowActive && (
               <React.Suspense fallback={<TabLoadingFallback />}>
@@ -2220,6 +2225,8 @@ function MainDashboardApp() {
                       categories={categories}
                       itemSuggestions={suggestionsData?.items || []}
                       canOpenWarehouse={isOwner}
+                      units={activeUnits}
+                      paymentMethods={configData?.payment_methods}
                     />
                   )}
 
@@ -2240,6 +2247,16 @@ function MainDashboardApp() {
                   defaultMonth={monthStart}
                   defaultYear={year}
                   defaultActorName={authData?.user || authData?.username || "Staf Dapur"}
+                />
+              </React.Suspense>
+            )}
+
+            {/* Hub 2C: Opname Etalase Harian */}
+            {activeTab === "opname-etalase" && authData?.authenticated && !isPurchasing && (
+              <React.Suspense fallback={<TabLoadingFallback />}>
+                <StorefrontOpnameTab
+                  userRole={userRole}
+                  defaultActorName={authData?.user || authData?.username || "Staf Etalase"}
                 />
               </React.Suspense>
             )}
@@ -2382,6 +2399,7 @@ function MainDashboardApp() {
               hasMobileFab={
                 isMobile &&
                 (activeTab === "produksi" ||
+                  activeTab === "opname-etalase" ||
                   (canViewCharts && (activeTab === "overview" || activeTab === "transactions")))
               }
             />

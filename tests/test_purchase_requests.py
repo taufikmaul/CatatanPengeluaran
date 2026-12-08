@@ -156,8 +156,30 @@ async def test_purchase_request_api_endpoints(client, auth_cookies):
     assert app_res.status_code == 200
     assert app_res.json()["status"] == "APPROVED"
 
-    # 4. Fulfill via API
-    ful_res = await client.post(f"/api/v1/requests/{req_id}/fulfill")
+    # 4. Fulfill via API wajib memiliki invoice/expense tertaut
+    bad_ful_res = await client.post(f"/api/v1/requests/{req_id}/fulfill")
+    assert bad_ful_res.status_code == 400
+
+    exp_res = await client.post(
+        "/api/v1/expenses",
+        json={
+            "expense_date": date.today().isoformat(),
+            "supplier": "Toko Bahan",
+            "item_name": "Coklat Bubuk Tulip",
+            "qty": 3,
+            "unit": "Kg",
+            "category": "Bahan Kue",
+            "unit_price": 80000,
+            "total_price": 240000,
+            "pay_method": "Transfer",
+            "pay_status": "Lunas",
+            "invoice_number": "INV-TEST-001",
+        },
+    )
+    assert exp_res.status_code == 201
+    exp_id = exp_res.json()["id"]
+
+    ful_res = await client.post(f"/api/v1/requests/{req_id}/fulfill?expense_id={exp_id}")
     assert ful_res.status_code == 200
     assert ful_res.json()["status"] == "FULFILLED"
 

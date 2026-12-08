@@ -387,6 +387,24 @@ def _format_topic_item_line(idx: int, it: PurchaseRequestItem) -> str:
         )
         return f"🚫 {idx}. {safe_name} ({qty_str} {safe_unit}) — *Dibatalkan*{reason_str}"
 
+    inv_status = (getattr(it, "invoice_status", None) or "PENDING").upper()
+    inv_tag = ""
+    if inv_status == "INVOICED" or getattr(it, "expense_id", None) is not None:
+        exp_obj = it.__dict__.get("expense")
+        if exp_obj is not None:
+            inv_no = getattr(exp_obj, "invoice_number", None)
+            pay_st = getattr(exp_obj, "pay_status", None)
+            inv_bits = []
+            if inv_no and inv_no != "-":
+                inv_bits.append(f"#{escape_markdown(inv_no)}")
+            if pay_st:
+                inv_bits.append(escape_markdown(pay_st))
+            inv_tag = f" | 🧾 Invoice ({', '.join(inv_bits)})" if inv_bits else " | 🧾 Ada Invoice"
+        else:
+            inv_tag = " | 🧾 Ada Invoice"
+    elif it.order_status == "ORDERED":
+        inv_tag = " | 🧾 Menunggu Invoice"
+
     recv_status = (getattr(it, "receiving_status", None) or "PENDING").upper()
     if recv_status != "PENDING":
         recv_qty = _fmt_qty(it.qty_received if it.qty_received is not None else it.qty)
@@ -410,9 +428,13 @@ def _format_topic_item_line(idx: int, it: PurchaseRequestItem) -> str:
             else ""
         )
         by_str = f" | Oleh: {escape_markdown(it.received_by)}" if it.received_by else ""
+        inv_qty_val = getattr(it, "invoiced_qty", None)
+        three_way_warn = ""
+        if inv_qty_val is not None and it.qty_received is not None and abs(float(it.qty_received) - float(inv_qty_val)) > 0.001:
+            three_way_warn = f" | ⚠️ Selisih vs Inv ({_fmt_qty(inv_qty_val)})"
         return (
-            f"{badge} {idx}. *{safe_name}*{susulan_tag} — {qty_str} {safe_unit}{sup_str}\n"
-            f"   └ 📦 Cek Gudang: *{check_label}*{exp_str}{by_str}{note_str}"
+            f"{badge} {idx}. *{safe_name}*{susulan_tag} — {qty_str} {safe_unit}{sup_str}{inv_tag}\n"
+            f"   └ 📦 Cek Gudang: *{check_label}*{three_way_warn}{exp_str}{by_str}{note_str}"
         )
 
     if it.order_status == "ORDERED":
@@ -424,7 +446,7 @@ def _format_topic_item_line(idx: int, it: PurchaseRequestItem) -> str:
             if it.notes and it.notes != "-" and "susulan" not in it.notes.lower()
             else ""
         )
-        return f"🛍️ {idx}. *{safe_name}*{susulan_tag} — {qty_str} {safe_unit} — *DIPESAN*{ord_time}{sup_str}{note_part}"
+        return f"🛍️ {idx}. *{safe_name}*{susulan_tag} — {qty_str} {safe_unit} — *DIPESAN*{ord_time}{sup_str}{inv_tag}{note_part}"
 
     est_str = ""
     if it.estimated_price and float(it.estimated_price) > 0:
@@ -620,11 +642,16 @@ def build_topic_request_text_and_keyboard(
     if row1:
         rows.append(row1)
 
+    active_items = [it for it in items if it.order_status != "CANCELLED"]
+    all_invoiced = bool(active_items) and all(
+        getattr(it, "expense_id", None) is not None and (getattr(it, "invoice_status", None) or "").upper() == "INVOICED"
+        for it in active_items
+    )
     row2: list[dict[str, str]] = []
     if (ordered_cnt > 0 or received_cnt > 0) and gudang_url and req.status not in ("REJECTED", "CANCELLED"):
         cek_label = "📦 Cek Barang (Web)" if ordered_cnt > 0 else "📦 Hasil Cek Barang (Web)"
         row2.append({"text": cek_label, "url": gudang_url})
-    if req.status not in ("REJECTED", "CANCELLED", "FULFILLED") and pending_cnt == 0 and ordered_cnt == 0 and received_cnt > 0:
+    if req.status not in ("REJECTED", "CANCELLED", "FULFILLED") and pending_cnt == 0 and ordered_cnt == 0 and received_cnt > 0 and all_invoiced:
         row2.append({"text": "🏁 Tandai Selesai", "callback_data": f"req_ful:{req.id}"})
     if row2:
         rows.append(row2)
@@ -1136,6 +1163,9 @@ async def notify_warehouse_received(
     }.get(status_check, status_check)
 
     note = f"Cek gudang: {item.item_name} — {status_word}"
+    inv_qty_val = getattr(item, "invoiced_qty", None)
+    if inv_qty_val is not None and item.qty_received is not None and abs(float(item.qty_received) - float(inv_qty_val)) > 0.001:
+        note += f" (Selisih vs Invoice {_fmt_qty(inv_qty_val)})"
     if all_received:
         note += " (Semua item request sudah dicek)"
 

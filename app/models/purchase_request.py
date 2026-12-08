@@ -135,7 +135,15 @@ class PurchaseRequestItem(Base):
     received_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=None)
     receiving_notes: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
 
-    # Link ke Expense jika sudah dibuatkan pengeluaran
+    # Link ke Expense & Invoice Purchasing
+    invoice_status: Mapped[str] = mapped_column(
+        String(30), default="PENDING", server_default=text("'PENDING'"), nullable=False, index=True
+    )
+    # PENDING / WAITING_INVOICE / INVOICED
+    invoiced_qty: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True, default=None)
+    actual_unit_price: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), nullable=True, default=None)
+    invoice_proof_url: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    invoice_proof_name: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
     expense_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("expenses.id", ondelete="SET NULL"), nullable=True, index=True
     )

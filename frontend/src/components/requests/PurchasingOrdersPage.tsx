@@ -24,6 +24,8 @@ import {
   DirtyCloseConfirmDialog,
   useDirtyCloseConfirm,
 } from "@/components/common/DirtyCloseGuard";
+import { PurchasingOrderInvoiceModal } from "@/components/requests/PurchasingOrderInvoiceModal";
+import { TransferProofPreviewDialog } from "@/components/talangan/ReimburseSettleModal";
 import { AdaptiveSelect, SelectOptionItem } from "@/components/ui/searchable-select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -55,15 +57,21 @@ import {
   Copy,
   Send,
   AlertCircle,
+  AlertTriangle,
   Clock,
   Wallet,
   ExternalLink,
+  FileCheck,
+  FileImage,
+  PackageCheck,
 } from "lucide-react";
 
 interface PurchasingOrdersPageProps {
   categories?: string[];
   itemSuggestions?: ItemSuggestion[];
   canOpenWarehouse?: boolean;
+  units?: string[];
+  paymentMethods?: string[];
 }
 
 const PURCHASING_UNITS = [
@@ -71,12 +79,19 @@ const PURCHASING_UNITS = [
   "Kaleng", "Dus", "Botol", "Bal", "Roll", "Lembar", "Butir", "Ikat",
 ];
 
-type PurchasingFilter = "ALL" | "UNASSIGNED" | "PENDING" | "ORDERED";
+type PurchasingFilter =
+  | "ALL"
+  | "UNASSIGNED"
+  | "PENDING"
+  | "WAITING_INVOICE"
+  | "INVOICED";
 
 export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
   categories = [],
   itemSuggestions = [],
   canOpenWarehouse = false,
+  units = PURCHASING_UNITS,
+  paymentMethods,
 }) => {
   const navigate = useNavigate();
   const [groupFilter, setGroupFilter] = useState<PurchasingFilter>("ALL");
@@ -123,6 +138,18 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
   const [susulanValidationError, setSusulanValidationError] = useState<string | null>(null);
   const susulanQuickInputRef = useRef<HTMLInputElement>(null);
 
+  // Order & Invoice Sync Modal state
+  const [invoiceModalContext, setInvoiceModalContext] = useState<{
+    items: PurchaseRequestItem[];
+    supplierId?: number | null;
+    supplierName: string;
+  } | null>(null);
+  const [previewInvoiceProof, setPreviewInvoiceProof] = useState<{
+    url: string;
+    name?: string | null;
+    title?: string;
+  } | null>(null);
+
   const {
     queryClient,
     requests,
@@ -133,6 +160,7 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
     suppliers,
     fulfillMutation,
     markOrderedMutation,
+    confirmOrderWithInvoiceMutation,
     assignSupplierMutation,
     updatePurchasingItemMutation,
     cancelPurchasingItemMutation,
@@ -250,6 +278,7 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
   const summary = useMemo(() => {
     let unassignedCount = 0;
     let readyPendingCount = 0;
+    let waitingInvoiceCount = 0;
     let totalEstimated = 0;
     let registeredGroupCount = 0;
 
@@ -259,13 +288,22 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
       for (const it of grp.items) {
         if (isUnassigned) unassignedCount += 1;
         else if (it.order_status === "PENDING") readyPendingCount += 1;
+        else if (it.order_status === "ORDERED" && it.invoice_status !== "INVOICED") {
+          waitingInvoiceCount += 1;
+        }
         if (it.estimated_price && it.estimated_price > 0) {
           totalEstimated += it.estimated_price * it.qty;
         }
       }
     }
 
-    return { unassignedCount, readyPendingCount, registeredGroupCount, totalEstimated };
+    return {
+      unassignedCount,
+      readyPendingCount,
+      waitingInvoiceCount,
+      registeredGroupCount,
+      totalEstimated,
+    };
   }, [purchasingGroups]);
 
   const filteredGroups = useMemo(() => {
@@ -287,10 +325,20 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
         }))
         .filter((g) => g.items.length > 0 && g.supplier_name !== "Belum Ditentukan");
     }
+    if (groupFilter === "WAITING_INVOICE") {
+      return sorted
+        .map((g) => ({
+          ...g,
+          items: g.items.filter(
+            (i) => i.order_status === "ORDERED" && i.invoice_status !== "INVOICED"
+          ),
+        }))
+        .filter((g) => g.items.length > 0);
+    }
     return sorted
       .map((g) => ({
         ...g,
-        items: g.items.filter((i) => i.order_status === "ORDERED"),
+        items: g.items.filter((i) => i.invoice_status === "INVOICED"),
       }))
       .filter((g) => g.items.length > 0);
   }, [purchasingGroups, groupFilter]);
@@ -533,20 +581,24 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
         </Card>
 
         <Card
-          onClick={() => setGroupFilter("ALL")}
-          className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 cursor-pointer hover:border-zinc-400"
+          onClick={() => setGroupFilter("WAITING_INVOICE")}
+          className={`p-4 rounded-xl border cursor-pointer transition-all ${
+            groupFilter === "WAITING_INVOICE"
+              ? "border-amber-600 bg-amber-50/50 dark:bg-amber-950/20 ring-1 ring-amber-600"
+              : "border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:border-amber-500"
+          }`}
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">
-              Supplier Tujuan
+              Menunggu Invoice
             </span>
-            <Store className="w-4 h-4 text-zinc-600 dark:text-zinc-300" aria-hidden="true" />
+            <FileImage className="w-4 h-4 text-amber-700 dark:text-amber-400" aria-hidden="true" />
           </div>
           <div className="mt-2">
-            <span className="text-2xl font-bold text-zinc-900 dark:text-zinc-100 tabular-nums">
-              {summary.registeredGroupCount}
+            <span className="text-2xl font-bold text-amber-800 dark:text-amber-300 tabular-nums">
+              {summary.waitingInvoiceCount}
             </span>
-            <span className="text-[11px] text-zinc-600 dark:text-zinc-400 ml-1.5">toko</span>
+            <span className="text-[11px] text-zinc-600 dark:text-zinc-400 ml-1.5">item</span>
           </div>
         </Card>
 
@@ -571,7 +623,8 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
           { id: "ALL", label: "Semua Kelompok" },
           { id: "UNASSIGNED", label: "Belum Ada Supplier" },
           { id: "PENDING", label: "Siap Pesan (Belum Ordered)" },
-          { id: "ORDERED", label: "Sudah Dipesan" },
+          { id: "WAITING_INVOICE", label: "Menunggu Invoice" },
+          { id: "INVOICED", label: "Sudah Ada Invoice" },
         ].map((tab) => (
           <button
             key={tab.id}
@@ -620,7 +673,12 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
           {filteredGroups.map((group, groupIdx) => {
             const isUnassigned = group.supplier_name === "Belum Ditentukan";
             const pendingItems = group.items.filter((i) => i.order_status === "PENDING");
-            const allGroupItemIds = group.items.map((i) => i.id);
+            const waitingInvoiceItems = group.items.filter(
+              (i) => i.order_status === "ORDERED" && i.invoice_status !== "INVOICED"
+            );
+            const actionableInvoiceItems = group.items.filter(
+              (i) => i.order_status === "PENDING" || i.invoice_status !== "INVOICED"
+            );
 
             return (
               <div
@@ -695,23 +753,37 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
                           <MessageCircle className="w-3.5 h-3.5" /> Salin Format WA
                         </Button>
 
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            if (
-                              confirm(
-                                `Tandai semua item untuk ${group.supplier_name} sebagai SUDAH DIPESAN?`
-                              )
-                            ) {
-                              markOrderedMutation.mutate(allGroupItemIds);
+                        {pendingItems.length > 0 && (
+                          <Button
+                            size="sm"
+                            onClick={() =>
+                              setInvoiceModalContext({
+                                items: actionableInvoiceItems,
+                                supplierId: group.supplier_id,
+                                supplierName: group.supplier_name,
+                              })
                             }
-                          }}
-                          disabled={markOrderedMutation.isPending || pendingItems.length === 0}
-                          className="h-9 sm:h-8 px-3 text-xs font-semibold text-blue-700 border-blue-200 dark:text-blue-300 dark:border-blue-900/60 hover:bg-blue-50 dark:hover:bg-blue-950/30 rounded-lg flex items-center gap-1.5"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Tandai Sudah Dipesan
-                        </Button>
+                            className="h-10 sm:h-8 px-3 text-xs font-semibold bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white rounded-lg flex items-center gap-1.5"
+                          >
+                            <FileCheck className="w-3.5 h-3.5" /> Tandai Sudah Dipesan
+                          </Button>
+                        )}
+
+                        {pendingItems.length === 0 && waitingInvoiceItems.length > 0 && (
+                          <Button
+                            size="sm"
+                            onClick={() =>
+                              setInvoiceModalContext({
+                                items: waitingInvoiceItems,
+                                supplierId: group.supplier_id,
+                                supplierName: group.supplier_name,
+                              })
+                            }
+                            className="h-10 sm:h-8 px-3 text-xs font-semibold bg-amber-700 hover:bg-amber-800 text-white rounded-lg flex items-center gap-1.5"
+                          >
+                            <FileImage className="w-3.5 h-3.5" /> Upload Invoice ({waitingInvoiceItems.length})
+                          </Button>
+                        )}
                       </>
                     )}
                   </div>
@@ -721,6 +793,9 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
                 <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
                   {group.items.map((item) => {
                     const isOrdered = item.order_status === "ORDERED";
+                    const isInvoiced = item.invoice_status === "INVOICED" && Boolean(item.expense_id);
+                    const isWaitingInvoice = isOrdered && !isInvoiced;
+                    const isReceived = item.receiving_status && item.receiving_status !== "PENDING";
                     return (
                       <div
                         key={item.id}
@@ -746,6 +821,31 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
                                 Belum Dipesan
                               </Badge>
                             )}
+                            {isInvoiced ? (
+                              <Badge className="bg-[var(--signal-cleared-soft)] text-[var(--signal-cleared)] border border-[var(--signal-cleared-border)] text-[10px] gap-1">
+                                <FileCheck className="w-3 h-3" />
+                                Ada Invoice{item.invoice_number && item.invoice_number !== "-" ? ` #${item.invoice_number}` : ""}
+                                {item.expense_pay_status ? ` · ${item.expense_pay_status}` : ""}
+                              </Badge>
+                            ) : isWaitingInvoice ? (
+                              <Badge className="bg-[var(--signal-pending-soft)] text-[var(--signal-pending)] border border-[var(--signal-pending-border)] text-[10px] gap-1">
+                                <Clock className="w-3 h-3" /> Menunggu Invoice
+                              </Badge>
+                            ) : null}
+                            {isReceived && (
+                              <Badge variant="outline" className="text-[10px] gap-1 border-emerald-300 text-emerald-800 dark:text-emerald-300">
+                                <PackageCheck className="w-3 h-3" />
+                                Gudang: {item.receiving_status} ({item.qty_received ?? item.qty} {item.unit})
+                              </Badge>
+                            )}
+                            {item.invoice_qty_variance !== null &&
+                              item.invoice_qty_variance !== undefined &&
+                              Math.abs(item.invoice_qty_variance) > 0.001 && (
+                                <Badge className="bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)] border border-[var(--signal-unpaid-border)] text-[10px] gap-1">
+                                  <AlertTriangle className="w-3 h-3" />
+                                  Selisih Fisik vs Invoice ({item.invoice_qty_variance > 0 ? `+${item.invoice_qty_variance}` : item.invoice_qty_variance})
+                                </Badge>
+                              )}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-600 dark:text-zinc-400">
@@ -827,11 +927,55 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
                           {!isOrdered && !isUnassigned && (
                             <Button
                               size="sm"
-                              onClick={() => markOrderedMutation.mutate([item.id])}
-                              disabled={markOrderedMutation.isPending}
-                              className="h-9 sm:h-8 px-3 text-xs bg-blue-700 hover:bg-blue-800 text-white rounded-lg flex items-center gap-1 font-semibold"
+                              onClick={() =>
+                                setInvoiceModalContext({
+                                  items: [item],
+                                  supplierId: item.supplier_id ?? group.supplier_id,
+                                  supplierName:
+                                    item.supplier_name && item.supplier_name !== "-"
+                                      ? item.supplier_name
+                                      : group.supplier_name,
+                                })
+                              }
+                              className="h-10 sm:h-8 px-3 text-xs bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white rounded-lg flex items-center gap-1 font-semibold"
                             >
-                              <Check className="w-3.5 h-3.5" /> Dipesan
+                              <FileCheck className="w-3.5 h-3.5" /> Dipesan
+                            </Button>
+                          )}
+
+                          {isWaitingInvoice && (
+                            <Button
+                              size="sm"
+                              onClick={() =>
+                                setInvoiceModalContext({
+                                  items: [item],
+                                  supplierId: item.supplier_id ?? group.supplier_id,
+                                  supplierName:
+                                    item.supplier_name && item.supplier_name !== "-"
+                                      ? item.supplier_name
+                                      : group.supplier_name,
+                                })
+                              }
+                              className="h-10 sm:h-8 px-3 text-xs bg-amber-700 hover:bg-amber-800 text-white rounded-lg flex items-center gap-1 font-semibold"
+                            >
+                              <FileImage className="w-3.5 h-3.5" /> Upload Invoice
+                            </Button>
+                          )}
+
+                          {isInvoiced && item.invoice_proof_url && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                setPreviewInvoiceProof({
+                                  url: item.invoice_proof_url!,
+                                  name: item.invoice_proof_name,
+                                  title: `Invoice - ${item.item_name}`,
+                                })
+                              }
+                              className="h-10 sm:h-8 px-2.5 text-xs rounded-lg flex items-center gap-1 font-semibold"
+                            >
+                              <FileImage className="w-3.5 h-3.5" /> Lihat Invoice
                             </Button>
                           )}
                         </div>
@@ -1605,10 +1749,56 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
         }}
         mode="purchasing"
         canOpenWarehouse={canOpenWarehouse}
-        isMutating={markOrderedMutation.isPending || fulfillMutation.isPending}
-        onMarkOrdered={(ids) => markOrderedMutation.mutate(ids)}
+        isMutating={
+          markOrderedMutation.isPending ||
+          fulfillMutation.isPending ||
+          confirmOrderWithInvoiceMutation.isPending
+        }
+        onMarkOrdered={(ids) => {
+          const allFlat = purchasingGroups.flatMap((g) => g.items || []);
+          const matched = allFlat.filter((it) => ids.includes(it.id));
+          if (matched.length > 0) {
+            setInvoiceModalContext({
+              items: matched,
+              supplierId: matched[0].supplier_id,
+              supplierName: matched[0].supplier_name || "Supplier",
+            });
+          } else {
+            markOrderedMutation.mutate(ids);
+          }
+        }}
         onOpenCheckBarang={(reqId) => navigate(`/gudang?request_id=${reqId}`)}
         onFulfill={(r) => fulfillMutation.mutate(r.id)}
+      />
+
+      <PurchasingOrderInvoiceModal
+        isOpen={Boolean(invoiceModalContext)}
+        onClose={() => setInvoiceModalContext(null)}
+        targetItems={invoiceModalContext?.items || []}
+        supplierId={invoiceModalContext?.supplierId}
+        supplierName={invoiceModalContext?.supplierName || "-"}
+        categories={categories}
+        units={units}
+        paymentMethods={paymentMethods}
+        isSubmitting={
+          confirmOrderWithInvoiceMutation.isPending || markOrderedMutation.isPending
+        }
+        onConfirmWithInvoice={(payload, done) =>
+          confirmOrderWithInvoiceMutation.mutate(payload, { onSuccess: done })
+        }
+        onMarkWaitingInvoice={(ids, done) =>
+          markOrderedMutation.mutate(ids, { onSuccess: done })
+        }
+      />
+
+      <TransferProofPreviewDialog
+        open={Boolean(previewInvoiceProof)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewInvoiceProof(null);
+        }}
+        url={previewInvoiceProof?.url}
+        fileName={previewInvoiceProof?.name}
+        title={previewInvoiceProof?.title || "Pratinjau Dokumen Invoice"}
       />
     </div>
   );

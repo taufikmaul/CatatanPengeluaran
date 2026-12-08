@@ -16,6 +16,7 @@ import {
   ReimburseSettleModal,
   TransferProofPreviewDialog,
 } from "@/components/talangan/ReimburseSettleModal";
+import { RequestDetailModal } from "@/components/requests/RequestDetailModal";
 import { LedgerConfirmDialog } from "@/components/common/LedgerPrimitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -89,6 +90,7 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
     name?: string | null;
     title?: string;
   } | null>(null);
+  const [detailRequestId, setDetailRequestId] = useState<number | null>(null);
   const [, setLocalRev] = useState(0);
 
   const { data: bankAccounts = [] } = useQuery({
@@ -553,15 +555,57 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
             {/* No. Invoice */}
             <div className="p-3 bg-white border border-slate-200/90 rounded-2xl flex items-start gap-2.5">
               <Receipt className="w-4 h-4 text-slate-500 mt-0.5 shrink-0" />
-              <div>
+              <div className="min-w-0 flex-1">
                 <span className="text-slate-500 text-[11px] block font-medium">No. Invoice / Nota</span>
                 <span className="font-semibold text-slate-800 text-xs font-mono">
                   {expense.invoice_number && expense.invoice_number !== "-"
                     ? `#${expense.invoice_number}`
                     : "-"}
                 </span>
+                {expense.invoice_proof_url && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewProof({
+                        url: expense.invoice_proof_url!,
+                        name: expense.invoice_proof_name,
+                        title: `Lampiran Invoice - ${expense.item_name}`,
+                      })
+                    }
+                    className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 underline"
+                  >
+                    <FileImage className="w-3 h-3 shrink-0" />
+                    <span className="truncate">
+                      Lihat Lampiran Invoice ({expense.invoice_proof_name || "Dokumen"})
+                    </span>
+                  </button>
+                )}
               </div>
             </div>
+
+            {expense.purchase_request_id && (
+              <div className="p-3 bg-emerald-50/60 border border-emerald-200/80 rounded-2xl flex items-center justify-between gap-2 sm:col-span-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Package className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <div className="min-w-0">
+                    <span className="text-emerald-800 text-[11px] block font-medium">
+                      Tertaut dengan Request Belanja
+                    </span>
+                    <span className="font-bold font-mono text-emerald-950 text-xs">
+                      {expense.purchase_request_number || `REQ-${expense.purchase_request_id}`}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailRequestId(expense.purchase_request_id!)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[36px] rounded-lg bg-white border border-emerald-300 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50 shrink-0"
+                >
+                  <span>Lihat Request</span>
+                  <ExternalLink className="w-3 h-3" />
+                </button>
+              </div>
+            )}
 
             {/* Tanggal Nota */}
             <div className="p-3 bg-white border border-slate-200/90 rounded-2xl flex items-start gap-2.5">
@@ -1251,6 +1295,13 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = ({
         url={previewProof?.url}
         fileName={previewProof?.name}
         title={previewProof?.title}
+      />
+
+      <RequestDetailModal
+        requestId={detailRequestId}
+        isOpen={Boolean(detailRequestId)}
+        onClose={() => setDetailRequestId(null)}
+        mode="staff"
       />
 
       <LedgerConfirmDialog

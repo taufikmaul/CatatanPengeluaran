@@ -93,7 +93,7 @@ export const UnifiedProcurementHub: React.FC<UnifiedProcurementHubProps> = ({
         )}
 
         {/* Step 3: Pemesanan Supplier (Purchasing Orders) */}
-        {(isOwner || isPurchasing || isAdminInput) && (
+        {(isOwner || isPurchasing) && (
           <>
             <Button
               variant={activeStage === "purchasing" ? "secondary" : "ghost"}

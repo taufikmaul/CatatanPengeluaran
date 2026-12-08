@@ -89,6 +89,10 @@ ENV_MAP = {
     "produksi_thread_ids": "PRODUKSI_THREAD_IDS",
     "produksi_reminder_enabled": "PRODUKSI_REMINDER_ENABLED",
     "produksi_reminder_hour": "PRODUKSI_REMINDER_HOUR",
+    "opname_chat_id": "OPNAME_CHAT_ID",
+    "opname_thread_ids": "OPNAME_THREAD_IDS",
+    "opname_reminder_enabled": "OPNAME_REMINDER_ENABLED",
+    "opname_reminder_hour": "OPNAME_REMINDER_HOUR",
     "webhook_url": "WEBHOOK_URL",
     "monthly_budget_limit": "MONTHLY_BUDGET_LIMIT",
     "asset_capitalization_threshold": "ASSET_CAPITALIZATION_THRESHOLD",
@@ -230,6 +234,10 @@ async def get_system_config(
         "produksi_thread_ids": settings.produksi_thread_ids or "",
         "produksi_reminder_enabled": bool(settings.produksi_reminder_enabled),
         "produksi_reminder_hour": int(settings.produksi_reminder_hour),
+        "opname_chat_id": settings.opname_chat_id or "",
+        "opname_thread_ids": settings.opname_thread_ids or "",
+        "opname_reminder_enabled": bool(settings.opname_reminder_enabled),
+        "opname_reminder_hour": int(settings.opname_reminder_hour),
         "webhook_url": settings.webhook_url or "",
         # AI
         "ai_provider": "Sumopod AI",
@@ -357,6 +365,13 @@ async def update_system_config(
         try:
             from app.scheduler.jobs import refresh_production_reminder_job
             refresh_production_reminder_job()
+        except Exception:
+            pass
+
+    if "OPNAME_REMINDER_HOUR" in env_updates or "OPNAME_REMINDER_ENABLED" in env_updates:
+        try:
+            from app.scheduler.jobs import refresh_opname_reminder_job
+            refresh_opname_reminder_job()
         except Exception:
             pass
 

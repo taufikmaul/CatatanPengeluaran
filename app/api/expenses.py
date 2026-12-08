@@ -109,6 +109,13 @@ def _to_response_dict(e: Expense) -> dict:
     _, paid_val, remaining_val, progress_pct = get_expense_payment_breakdown(e)
     raw_payments = list(getattr(e, "payments", None) or [])
 
+    pr_obj = e.__dict__.get("purchase_request")
+    pr_num = None
+    if pr_obj is not None:
+        pr_num = getattr(pr_obj, "request_number", None) or f"REQ-{pr_obj.id}"
+    elif getattr(e, "purchase_request_id", None):
+        pr_num = f"REQ-{e.purchase_request_id}"
+
     return {
         "id": e.id,
         "created_at": e.created_at,
@@ -139,6 +146,11 @@ def _to_response_dict(e: Expense) -> dict:
         "is_reimbursement": bool(e.is_reimbursement),
         "invoice_number": e.invoice_number or "-",
         "invoice_group_id": getattr(e, "invoice_group_id", None),
+        "invoice_proof_url": getattr(e, "invoice_proof_url", None),
+        "invoice_proof_name": getattr(e, "invoice_proof_name", None),
+        "purchase_request_id": getattr(e, "purchase_request_id", None),
+        "purchase_request_item_id": getattr(e, "purchase_request_item_id", None),
+        "purchase_request_number": pr_num,
         "reimbursed_at": e.reimbursed_at,
         "reimbursed_bank_account_id": getattr(e, "reimbursed_bank_account_id", None),
         "reimbursed_bank_account_name": reimb_bank_name,
@@ -463,6 +475,10 @@ async def create_expense(
         is_reimbursement=payload.is_reimbursement,
         invoice_number=payload.invoice_number or "-",
         invoice_group_id=payload.invoice_group_id,
+        invoice_proof_url=payload.invoice_proof_url,
+        invoice_proof_name=payload.invoice_proof_name,
+        purchase_request_id=payload.purchase_request_id,
+        purchase_request_item_id=payload.purchase_request_item_id,
         msg_link=payload.msg_link or "Web Dashboard",
         user_id=payload.user_id,
         master_item_id=norm.get("master_item_id") or payload.master_item_id,
@@ -568,6 +584,18 @@ async def create_expense(
         )
 
     await db.commit()
+    try:
+        if (
+            getattr(expense, "purchase_request_item_id", None)
+            or getattr(expense, "purchase_request_id", None)
+            or "req-" in (expense.notes or "").lower()
+            or "req-" in (expense.invoice_number or "").lower()
+        ):
+            from app.services.purchase_request_service import auto_match_and_fulfill
+            await auto_match_and_fulfill(db, expense)
+    except Exception:
+        pass
+
     await db.refresh(expense)
     if expense.user_id:
         try:
@@ -634,6 +662,10 @@ async def create_expense_batch(
             "is_reimbursement": it.is_reimbursement,
             "invoice_number": it.invoice_number or "-",
             "invoice_group_id": it.invoice_group_id,
+            "invoice_proof_url": it.invoice_proof_url,
+            "invoice_proof_name": it.invoice_proof_name,
+            "purchase_request_id": it.purchase_request_id,
+            "purchase_request_item_id": it.purchase_request_item_id,
             "msg_link": it.msg_link or "Web Dashboard",
             "user_id": it.user_id,
             "master_item_id": it.master_item_id,

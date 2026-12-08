@@ -26,6 +26,13 @@ import {
   ShippingReportResponse,
   SalesReportResponse,
   HppReportResponse,
+  StorefrontSkuListResponse,
+  StorefrontSkuCreatePayload,
+  StorefrontSkuItem,
+  StorefrontOpnameDailyResponse,
+  StorefrontOpnameSubmitPayload,
+  StorefrontOpnameSubmitResponse,
+  StorefrontOpnameHistoryResponse,
 } from "@/types";
 
 export const api = axios.create({
@@ -923,6 +930,30 @@ export async function markPurchasingOrdered(
   itemIds: number[]
 ): Promise<{ ok: boolean; updated_count: number }> {
   const res = await api.post("/requests/purchasing/mark-ordered", { item_ids: itemIds });
+  return res.data;
+}
+
+export async function scanPurchasingInvoice(
+  file: File,
+  itemIds: number[],
+  supplierName?: string
+): Promise<import("@/types").PurchasingInvoiceScanResponse> {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("item_ids", JSON.stringify(itemIds));
+  if (supplierName && supplierName !== "Belum Ditentukan" && supplierName !== "-") {
+    formData.append("supplier_name", supplierName);
+  }
+  const res = await api.post("/requests/purchasing/scan-invoice", formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return res.data;
+}
+
+export async function confirmPurchasingOrderWithInvoice(
+  payload: import("@/types").PurchasingConfirmOrderInvoiceInput
+): Promise<import("@/types").PurchasingConfirmOrderInvoiceResponse> {
+  const res = await api.post("/requests/purchasing/confirm-order-with-invoice", payload);
   return res.data;
 }
 
@@ -2322,6 +2353,70 @@ export async function exportProductionDashboardCsv(
     `/production/dashboard/export${qs ? `?${qs}` : ""}`,
     `laporan_produksi_${suffix}.csv`
   );
+}
+
+// ===== Opname Etalase Harian =====
+
+export async function getStorefrontSkus(includeInactive: boolean = false): Promise<StorefrontSkuListResponse> {
+  const res = await api.get<StorefrontSkuListResponse>("/opname-etalase/skus", {
+    params: { include_inactive: includeInactive },
+  });
+  return res.data;
+}
+
+export async function createStorefrontSku(
+  payload: StorefrontSkuCreatePayload
+): Promise<{ ok: boolean; item: StorefrontSkuItem }> {
+  const res = await api.post<{ ok: boolean; item: StorefrontSkuItem }>("/opname-etalase/skus", payload);
+  return res.data;
+}
+
+export async function toggleStorefrontSku(
+  skuId: number
+): Promise<{ ok: boolean; item: StorefrontSkuItem }> {
+  const res = await api.patch<{ ok: boolean; item: StorefrontSkuItem }>(
+    `/opname-etalase/skus/${skuId}/toggle`
+  );
+  return res.data;
+}
+
+export async function getDailyStorefrontOpname(
+  opnameDate: string
+): Promise<StorefrontOpnameDailyResponse> {
+  const res = await api.get<StorefrontOpnameDailyResponse>("/opname-etalase/daily", {
+    params: { opname_date: opnameDate },
+  });
+  return res.data;
+}
+
+export async function submitDailyStorefrontOpname(
+  payload: StorefrontOpnameSubmitPayload
+): Promise<StorefrontOpnameSubmitResponse> {
+  const res = await api.post<StorefrontOpnameSubmitResponse>("/opname-etalase/daily/submit", payload);
+  return res.data;
+}
+
+export interface StorefrontOpnameHistoryParams {
+  start_date?: string;
+  end_date?: string;
+  only_variance?: boolean;
+  only_return?: boolean;
+  limit?: number;
+}
+
+export async function getStorefrontOpnameHistory(
+  params?: StorefrontOpnameHistoryParams
+): Promise<StorefrontOpnameHistoryResponse> {
+  const res = await api.get<StorefrontOpnameHistoryResponse>("/opname-etalase/history", {
+    params: {
+      ...(params?.start_date ? { start_date: params.start_date } : {}),
+      ...(params?.end_date ? { end_date: params.end_date } : {}),
+      ...(params?.only_variance ? { only_variance: true } : {}),
+      ...(params?.only_return ? { only_return: true } : {}),
+      ...(params?.limit ? { limit: params.limit } : {}),
+    },
+  });
+  return res.data;
 }
 
 

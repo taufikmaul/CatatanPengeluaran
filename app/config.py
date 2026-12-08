@@ -132,6 +132,12 @@ class Settings(BaseSettings):
     produksi_reminder_enabled: bool = Field(False, validation_alias="PRODUKSI_REMINDER_ENABLED")
     produksi_reminder_hour: int = Field(19, validation_alias="PRODUKSI_REMINDER_HOUR")
 
+    # Topik & Pengingat Harian Opname Etalase
+    opname_chat_id: str = Field("", validation_alias="OPNAME_CHAT_ID")
+    opname_thread_ids: str = Field("", validation_alias="OPNAME_THREAD_IDS")
+    opname_reminder_enabled: bool = Field(False, validation_alias="OPNAME_REMINDER_ENABLED")
+    opname_reminder_hour: int = Field(21, validation_alias="OPNAME_REMINDER_HOUR")
+
     # Admin Telegram (boleh menandai reimburse "Sudah Diganti").
     # Daftar Telegram user ID dipisah koma. Jika kosong, fallback ke DASHBOARD_PIN_CHAT_ID.
     admin_telegram_ids: str = Field("", validation_alias="ADMIN_TELEGRAM_IDS")
@@ -149,7 +155,12 @@ class Settings(BaseSettings):
                 part = part.strip()
                 if part.isdigit():
                     ids.add(int(part))
-        for extra in (self.tukar_cash_thread_ids, self.ongkir_thread_ids, self.produksi_thread_ids):
+        for extra in (
+            self.tukar_cash_thread_ids,
+            self.ongkir_thread_ids,
+            self.produksi_thread_ids,
+            self.opname_thread_ids,
+        ):
             if extra:
                 for part in str(extra).split(","):
                     part = part.strip()
@@ -214,6 +225,25 @@ class Settings(BaseSettings):
         except ValueError:
             return None, None
         thread_ids = [int(p.strip()) for p in str(self.produksi_thread_ids).split(",") if p.strip().isdigit()]
+        thread_id = thread_ids[0] if thread_ids else self.report_thread_id
+        return chat_id, thread_id
+
+    def get_opname_target_chat_and_thread(self) -> tuple[int | None, int | None]:
+        """Ambil target chat_id dan thread_id untuk ringkasan closing & pengingat opname etalase."""
+        raw_chat = (
+            self.opname_chat_id
+            or self.produksi_chat_id
+            or self.report_chat_id
+            or self.dashboard_pin_chat_id
+        )
+        if not raw_chat:
+            return None, None
+        first_chat = str(raw_chat).split(",")[0].strip()
+        try:
+            chat_id = int(first_chat)
+        except ValueError:
+            return None, None
+        thread_ids = [int(p.strip()) for p in str(self.opname_thread_ids).split(",") if p.strip().isdigit()]
         thread_id = thread_ids[0] if thread_ids else self.report_thread_id
         return chat_id, thread_id
 

@@ -79,6 +79,10 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({ config, onRefreshConfig })
   const [produksiThreadIds, setProduksiThreadIds] = useState("");
   const [produksiReminderEnabled, setProduksiReminderEnabled] = useState(true);
   const [produksiReminderHour, setProduksiReminderHour] = useState(20);
+  const [opnameChatId, setOpnameChatId] = useState("");
+  const [opnameThreadIds, setOpnameThreadIds] = useState("");
+  const [opnameReminderEnabled, setOpnameReminderEnabled] = useState(true);
+  const [opnameReminderHour, setOpnameReminderHour] = useState(21);
   const [botPassword, setBotPassword] = useState("");
   const [adminInputPassword, setAdminInputPassword] = useState("");
   const [purchasingPassword, setPurchasingPassword] = useState("");
@@ -183,6 +187,14 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({ config, onRefreshConfig })
       setProduksiReminderHour(
         typeof config.produksi_reminder_hour === "number" ? config.produksi_reminder_hour : 20
       );
+      setOpnameChatId(config.opname_chat_id || "");
+      setOpnameThreadIds(config.opname_thread_ids || "");
+      setOpnameReminderEnabled(
+        config.opname_reminder_enabled !== undefined ? Boolean(config.opname_reminder_enabled) : true
+      );
+      setOpnameReminderHour(
+        typeof config.opname_reminder_hour === "number" ? config.opname_reminder_hour : 21
+      );
       setBotPassword("");
       setAdminInputPassword("");
       setPurchasingPassword("");
@@ -243,6 +255,10 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({ config, onRefreshConfig })
         produksi_thread_ids: produksiThreadIds.trim(),
         produksi_reminder_enabled: Boolean(produksiReminderEnabled),
         produksi_reminder_hour: Math.min(23, Math.max(0, Number(produksiReminderHour) || 20)),
+        opname_chat_id: opnameChatId.trim(),
+        opname_thread_ids: opnameThreadIds.trim(),
+        opname_reminder_enabled: Boolean(opnameReminderEnabled),
+        opname_reminder_hour: Math.min(23, Math.max(0, Number(opnameReminderHour) || 21)),
         webhook_url: webhookUrl.trim(),
         monthly_budget_limit: Number(monthlyBudgetLimit) || 0,
         category_budgets: categoryBudgets,
@@ -803,6 +819,72 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({ config, onRefreshConfig })
                       onCheckedChange={setProduksiReminderEnabled}
                     />
                     <span>{produksiReminderEnabled ? "Aktif" : "Nonaktif"}</span>
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">
+                  Topic Thread ID Opname Etalase (Opsional)
+                </label>
+                <Input
+                  type="text"
+                  value={opnameThreadIds}
+                  onChange={(e) => setOpnameThreadIds(e.target.value)}
+                  placeholder="Contoh: 31"
+                  className="h-10 text-xs rounded-xl"
+                />
+                <span className="text-[11px] text-slate-500 mt-1 block">
+                  Topic ID Telegram tujuan ringkasan closing &amp; pengingat opname etalase
+                </span>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">
+                  Chat ID Grup Opname Etalase (Opsional)
+                </label>
+                <Input
+                  type="text"
+                  value={opnameChatId}
+                  onChange={(e) => setOpnameChatId(e.target.value)}
+                  placeholder="Kosongkan jika sama dengan Grup Toko / Produksi"
+                  className="h-10 text-xs rounded-xl"
+                />
+                <span className="text-[11px] text-slate-500 mt-1 block">
+                  Target grup Telegram untuk notifikasi closing opname etalase harian
+                </span>
+              </div>
+
+              <div className="md:col-span-2 rounded-xl border border-slate-200 dark:border-slate-800 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-900/40">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    Pengingat Harian Opname Etalase (Telegram)
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Kirim pengingat otomatis bila etalase belum mengirim closing opname pada jam cutoff harian.
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="opname-reminder-hour" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Jam (WIB)
+                    </label>
+                    <Input
+                      id="opname-reminder-hour"
+                      type="number"
+                      min={0}
+                      max={23}
+                      value={opnameReminderHour}
+                      onChange={(e) => setOpnameReminderHour(Number(e.target.value))}
+                      className="h-9 w-20 text-xs rounded-lg tabular-nums"
+                    />
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <Switch
+                      checked={opnameReminderEnabled}
+                      onCheckedChange={setOpnameReminderEnabled}
+                    />
+                    <span>{opnameReminderEnabled ? "Aktif" : "Nonaktif"}</span>
                   </label>
                 </div>
               </div>

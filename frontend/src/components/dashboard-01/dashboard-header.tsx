@@ -45,7 +45,7 @@ import { formatRupiah } from "@/lib/formatters";
 import { BackgroundQueuePopover } from "@/components/common/BackgroundQueuePopover";
 
 export interface DashboardHeaderProps {
-  activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "config" | "ai-chat";
+  activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "config" | "ai-chat";
   month: number;
   monthEnd?: number;
   year: number;
@@ -151,6 +151,7 @@ export function DashboardHeader({
     purchasing: "Purchasing & Order Supplier",
     gudang: "Gudang & Penerimaan Barang",
     produksi: "Catatan Produksi Dapur",
+    "opname-etalase": "Opname Etalase Harian",
     config: "Konfigurasi Sistem",
     "ai-chat": "Asisten AI Keuangan",
   };
@@ -169,6 +170,7 @@ export function DashboardHeader({
     purchasing: { hub: "Alur Pengadaan", sub: "Pemesanan PO", mobileSub: "Pemesanan" },
     gudang: { hub: "Alur Pengadaan", sub: "Penerimaan Gudang", mobileSub: "Gudang" },
     produksi: { hub: "Operasional Dapur", sub: "Catatan Produksi", mobileSub: "Produksi" },
+    "opname-etalase": { hub: "Operasional Etalase", sub: "Opname Etalase", mobileSub: "Opname" },
     master: { hub: "Katalog & Margin", sub: "Item & Satuan" },
     menus: { hub: "Katalog & Margin", sub: "Menu & Resep HPP", mobileSub: "Menu HPP" },
     suppliers: { hub: "Katalog & Margin", sub: "Supplier & Toko", mobileSub: "Supplier" },

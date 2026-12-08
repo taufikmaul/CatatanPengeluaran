@@ -129,6 +129,7 @@ class TestSchemaConsistency:
             "incoming_payments",
             "bank_transfers",
             "transfer_proofs",
+            "invoice_proofs",
             "accounting_entries",
             "loan_facilities",
             "loan_installments",
@@ -156,4 +157,7 @@ class TestSchemaConsistency:
             "production_entries",
             "base_cake_stock_ledger",
             "custom_cake_base_mappings",
+            "storefront_skus",
+            "storefront_opname_sessions",
+            "storefront_opname_lines",
         }

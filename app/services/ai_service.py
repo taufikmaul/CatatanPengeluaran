@@ -146,7 +146,7 @@ async def _log_sumopod_error(
     return {"error": True, "message": message}
 
 
-async def _execute_fetch(messages: list[dict]) -> dict:
+async def _execute_fetch(messages: list[dict], *, preserve_explicit_payment_status: bool = False) -> dict:
     """
     Core async HTTP call ke Sumopod.
     Return parsed dict dengan key 'items' atau 'error'.
@@ -253,8 +253,25 @@ async def _execute_fetch(messages: list[dict]) -> dict:
             item["metode_bayar"] = norm_pm
             pay_m = norm_pm.lower()
 
-            # Aturan Status Pembayaran: selain pembayaran COD maka status nya lunas
-            if norm_pm == "COD":
+            # Aturan Status Pembayaran: selain pembayaran COD maka default-nya lunas,
+            # kecuali jika mode invoice PO mengizinkan status Tempo / Belum Lunas / DP dari faktur.
+            raw_status_lower = status_p
+            has_due_date = str(item.get("jatuh_tempo") or "").strip() not in ("", "-", "None", "null")
+            has_tempo_hint = (
+                "tempo" in raw_status_lower
+                or "belum lunas" in raw_status_lower
+                or "hutang" in raw_status_lower
+                or "kredit" in raw_status_lower
+                or "dp" in raw_status_lower
+                or "sebagian" in raw_status_lower
+                or has_due_date
+            )
+            if preserve_explicit_payment_status and has_tempo_hint:
+                if "dp" in raw_status_lower or "sebagian" in raw_status_lower:
+                    item["status_pembayaran"] = "DP / Sebagian"
+                else:
+                    item["status_pembayaran"] = "Belum Lunas"
+            elif norm_pm == "COD":
                 # Jika tidak dinyatakan eksplisit sudah lunas, pastikan status Belum Lunas
                 is_explicit_paid = any(k in notes for k in ("sudah lunas", "sudah dibayar", "lunas kasir", "sudah bayar"))
                 if not is_explicit_paid:
@@ -411,6 +428,50 @@ async def call_ai_image(base64_image: str, caption: str = "") -> dict:
     ]
     with ai_operation_context("extract_image"):
         return await _execute_fetch(messages)
+
+
+async def call_ai_invoice_for_po(
+    base64_image: str,
+    po_items: list[dict],
+    *,
+    supplier_name: str | None = None,
+) -> dict:
+    """
+    Ekstrak gambar invoice supplier sekaligus memasangkan tiap baris nota
+    ke daftar item Purchase Request (PO) yang sedang dipesan.
+    """
+    po_context_json = json.dumps(po_items, ensure_ascii=False)
+    extra_rules = (
+        "\nAturan Khusus Pencocokan Invoice dengan Request Belanja (PO):\n"
+        "- Pada faktur/invoice supplier, perhatikan apakah tertulis status Tempo / Kredit / Belum Lunas / DP atau tanggal Jatuh Tempo. "
+        "Jika tertulis Tempo atau ada tanggal jatuh tempo, isi 'status_pembayaran' = 'Belum Lunas' dan isi 'jatuh_tempo' (YYYY-MM-DD).\n"
+        "- Bandingkan setiap barang di gambar invoice dengan daftar item PO yang diberikan user.\n"
+        "- Pada setiap objek di array 'items', WAJIB tambahkan field:\n"
+        "  * 'matched_po_item_id': integer ID dari item PO yang paling cocok, atau null jika item tambahan/tidak ada di PO.\n"
+        "  * 'match_note': catatan singkat alasan kecocokan/selisih jika relevan (atau null).\n"
+        "- Jangan mengarang barang PO jika barang tersebut tidak tertulis di gambar invoice."
+    )
+    sup_hint = f"Supplier target: {supplier_name}\n" if supplier_name else ""
+    user_text = (
+        f"Ekstrak seluruh baris belanja dari gambar invoice ini secara teliti.\n"
+        f"{sup_hint}"
+        f"Daftar Item Request Belanja (PO) untuk dicocokkan:\n{po_context_json}"
+    )
+    messages = [
+        {"role": "system", "content": get_system_prompt(extra=extra_rules)},
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": user_text},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"},
+                },
+            ],
+        },
+    ]
+    with ai_operation_context("extract_po_invoice"):
+        return await _execute_fetch(messages, preserve_explicit_payment_status=True)
 
 
 async def call_ai_voice(base64_audio: str) -> dict:

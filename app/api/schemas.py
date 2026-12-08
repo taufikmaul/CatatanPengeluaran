@@ -3,7 +3,7 @@ app/api/schemas.py — Pydantic Schemas for CatatanPengeluaran REST API
 """
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 from pydantic import BaseModel, Field, ConfigDict
 
 
@@ -69,6 +69,10 @@ class ExpenseBase(BaseModel):
     is_reimbursement: bool = False
     invoice_number: str = "-"
     invoice_group_id: str | None = None
+    invoice_proof_url: str | None = None
+    invoice_proof_name: str | None = None
+    purchase_request_id: int | None = None
+    purchase_request_item_id: int | None = None
     msg_link: str = "Web Dashboard"
     user_id: int | None = None
     master_item_id: int | None = None
@@ -122,6 +126,10 @@ class ExpenseUpdate(BaseModel):
     is_reimbursement: bool | None = None
     invoice_number: str | None = None
     invoice_group_id: str | None = None
+    invoice_proof_url: str | None = None
+    invoice_proof_name: str | None = None
+    purchase_request_id: int | None = None
+    purchase_request_item_id: int | None = None
     reimbursed_at: datetime | None = None
     reimbursed_bank_account_id: int | None = None
     reimbursed_by: str | None = None
@@ -184,6 +192,11 @@ class ExpenseResponse(BaseModel):
     is_reimbursement: bool = False
     invoice_number: str = "-"
     invoice_group_id: str | None = None
+    invoice_proof_url: str | None = None
+    invoice_proof_name: str | None = None
+    purchase_request_id: int | None = None
+    purchase_request_item_id: int | None = None
+    purchase_request_number: str | None = None
     reimbursed_at: datetime | None = None
     reimbursed_bank_account_id: int | None = None
     reimbursed_bank_account_name: str | None = None
@@ -266,6 +279,9 @@ class ExpenseInvoiceGroupResponse(BaseModel):
     group_key: str
     invoice_number: str = "-"
     invoice_group_id: str | None = None
+    invoice_proof_url: str | None = None
+    invoice_proof_name: str | None = None
+    purchase_request_numbers: list[str] = []
     is_grouped: bool = False
     expense_date: str
     supplier: str = "-"
@@ -909,6 +925,10 @@ class SystemConfigUpdate(BaseModel):
     produksi_thread_ids: str | None = None
     produksi_reminder_enabled: bool | None = None
     produksi_reminder_hour: int | None = Field(default=None, ge=0, le=23)
+    opname_chat_id: str | None = None
+    opname_thread_ids: str | None = None
+    opname_reminder_enabled: bool | None = None
+    opname_reminder_hour: int | None = Field(default=None, ge=0, le=23)
     webhook_url: str | None = None
     monthly_budget_limit: int | None = None
     category_budgets: dict[str, float] | None = None
@@ -1158,6 +1178,15 @@ class PurchaseRequestItemResponse(PurchaseRequestItemBase):
     received_by: str | None = None
     received_at: datetime | None = None
     receiving_notes: str | None = None
+    invoice_status: str = "PENDING"
+    invoiced_qty: float | None = None
+    actual_unit_price: float | None = None
+    invoice_proof_url: str | None = None
+    invoice_proof_name: str | None = None
+    invoice_number: str | None = None
+    expense_pay_status: str | None = None
+    expense_due_date: str | None = None
+    invoice_qty_variance: float | None = None
     expense_id: int | None = None
     topic_tg_chat_id: int | None = None
     topic_tg_thread_id: int | None = None
@@ -1264,6 +1293,70 @@ class PurchasingItemCancelInput(BaseModel):
 
 class PurchasingMarkOrderedInput(BaseModel):
     item_ids: list[int]
+
+
+class PurchasingConfirmInvoiceItemInput(BaseModel):
+    po_item_id: int
+    include: bool = True
+    item_name: str
+    qty: float = Field(1.0, gt=0)
+    unit: str = "Pcs"
+    category: str = "Bahan Kue"
+    unit_price: float = Field(0.0, ge=0)
+    shipping_fee: float = Field(0.0, ge=0)
+    tax: float = Field(0.0, ge=0)
+    other_fee: float = Field(0.0, ge=0)
+    discount: float = Field(0.0, ge=0)
+    total_price: float = Field(0.0, ge=0)
+    master_item_id: int | None = None
+    packaging_id: int | None = None
+    retail_qty: float | None = Field(None, gt=0)
+    retail_unit: str | None = None
+    base_qty: float | None = Field(None, gt=0)
+    base_unit: str | None = None
+    base_unit_price: float | None = Field(None, ge=0)
+    notes: str = "-"
+
+
+class PurchasingConfirmExtraItemInput(BaseModel):
+    action: Literal["add_to_po", "expense_only", "ignore"] = "expense_only"
+    request_id: int | None = None
+    item_name: str
+    qty: float = Field(1.0, gt=0)
+    unit: str = "Pcs"
+    category: str = "Bahan Kue"
+    unit_price: float = Field(0.0, ge=0)
+    shipping_fee: float = Field(0.0, ge=0)
+    tax: float = Field(0.0, ge=0)
+    other_fee: float = Field(0.0, ge=0)
+    discount: float = Field(0.0, ge=0)
+    total_price: float = Field(0.0, ge=0)
+    master_item_id: int | None = None
+    packaging_id: int | None = None
+    retail_qty: float | None = Field(None, gt=0)
+    retail_unit: str | None = None
+    base_qty: float | None = Field(None, gt=0)
+    base_unit: str | None = None
+    base_unit_price: float | None = Field(None, ge=0)
+    notes: str = "-"
+
+
+class PurchasingConfirmOrderInvoiceInput(BaseModel):
+    invoice_proof_id: int
+    expense_date: date = Field(default_factory=date.today)
+    invoice_number: str = "-"
+    supplier_id: int | None = None
+    supplier_name: str = "-"
+    pay_method: str = "Transfer"
+    pay_status: str = "Lunas"
+    due_date: str = "-"
+    paid_amount: float = Field(0.0, ge=0)
+    dp_type: str | None = None
+    dp_percent: float | None = Field(None, gt=0, lt=100)
+    bank_account_id: int | None = None
+    notes: str = "-"
+    matched_items: list[PurchasingConfirmInvoiceItemInput] = []
+    extra_items: list[PurchasingConfirmExtraItemInput] = []
 
 
 class PurchasingWhatsAppTemplateInput(BaseModel):
@@ -1758,7 +1851,34 @@ class AccountingPeriodLockPayload(BaseModel):
     notes: str | None = None
 
 
+class StorefrontSkuCreate(BaseModel):
+    code: str | None = Field(None, max_length=80)
+    name: str = Field(..., min_length=1, max_length=255)
+    category: str = Field(..., min_length=1, max_length=100)
+    parent_group: str | None = Field(None, max_length=100)
+    unit: str = Field("pcs", pattern="^(pcs|slice|box)$")
+    is_seasonal_variant: bool = False
+    default_price: float = Field(0.0, ge=0)
+    notes: str | None = None
 
+
+class StorefrontOpnameLineSubmit(BaseModel):
+    sku_id: int
+    opening_qty: float | None = Field(None, ge=0)
+    in_qty: float = Field(0.0, ge=0)
+    return_qty: float = Field(0.0, ge=0)
+    return_reason: str | None = Field(None, max_length=120)
+    out_qty: float = Field(0.0, ge=0)
+    closing_physical_qty: float | None = Field(None, ge=0)
+    is_anomaly_confirmed: bool = False
+    notes: str | None = Field(None, max_length=500)
+
+
+class StorefrontOpnameSubmit(BaseModel):
+    opname_date: date = Field(default_factory=date.today)
+    performed_by: str | None = Field(None, max_length=120)
+    notes: str | None = Field(None, max_length=1000)
+    lines: list[StorefrontOpnameLineSubmit] = Field(..., min_length=1)
 
 
 

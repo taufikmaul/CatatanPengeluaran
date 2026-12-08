@@ -1,9 +1,10 @@
-import React, { useCallback, useMemo } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { getPurchaseRequestDetail } from "@/lib/api";
 import { PurchaseRequest } from "@/types";
 import { RequestStatusBadge } from "@/components/requests/RequestCard";
+import { TransferProofPreviewDialog } from "@/components/talangan/ReimburseSettleModal";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -17,11 +18,14 @@ import { formatDateId, formatRupiah } from "@/lib/formatters";
 import { TelegramIcon } from "@/components/ui/TelegramIcon";
 import {
   AlertCircle,
+  AlertTriangle,
   Calendar,
   Check,
   CheckCircle2,
   Clock,
   ExternalLink,
+  FileCheck,
+  FileImage,
   PackageCheck,
   RefreshCw,
   ShoppingBasket,
@@ -93,6 +97,12 @@ export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({
   onFulfill,
   isMutating = false,
 }) => {
+  const [previewInvoice, setPreviewInvoice] = useState<{
+    url: string;
+    name?: string | null;
+    title?: string;
+  } | null>(null);
+
   const {
     data: request,
     isLoading,
@@ -118,6 +128,9 @@ export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({
     );
     const ordered = active.filter((i) => i.order_status === "ORDERED");
     const received = active.filter((i) => i.receiving_status !== "PENDING");
+    const invoiced = active.filter(
+      (i) => i.invoice_status === "INVOICED" && Boolean(i.expense_id)
+    );
     const estimatedTotal = active.reduce(
       (sum, it) =>
         sum + (it.estimated_price && it.estimated_price > 0 ? it.estimated_price * it.qty : 0),
@@ -132,7 +145,9 @@ export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({
       readyToOrderIds: readyToOrder.map((i) => i.id),
       orderedCount: ordered.length,
       receivedCount: received.length,
+      invoicedCount: invoiced.length,
       allActiveReceived: active.length > 0 && received.length === active.length,
+      allActiveInvoiced: active.length > 0 && invoiced.length === active.length,
       estimatedTotal,
     };
   }, [request]);
@@ -146,6 +161,7 @@ export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({
     );
 
   return (
+    <>
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="w-[calc(100vw-1rem)] sm:max-w-3xl max-h-[92dvh] flex flex-col p-0 overflow-hidden bg-background border-border rounded-2xl shadow-xl">
         <DialogHeader className="px-4 sm:px-6 py-4 border-b border-border/80 bg-background shrink-0 text-left">
@@ -348,6 +364,20 @@ export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({
                               </Badge>
                             )}
 
+                            {!isCancelled && item.invoice_status === "INVOICED" && (
+                              <Badge className="text-[10px] bg-[var(--signal-cleared-soft)] text-[var(--signal-cleared)] border border-[var(--signal-cleared-border)] gap-1">
+                                <FileCheck className="w-3 h-3" />
+                                Ada Invoice{item.invoice_number && item.invoice_number !== "-" ? ` #${item.invoice_number}` : ""}
+                              </Badge>
+                            )}
+                            {!isCancelled &&
+                              item.order_status === "ORDERED" &&
+                              item.invoice_status !== "INVOICED" && (
+                                <Badge className="text-[10px] bg-[var(--signal-pending-soft)] text-[var(--signal-pending)] border border-[var(--signal-pending-border)] gap-1">
+                                  <Clock className="w-3 h-3" /> Menunggu Invoice
+                                </Badge>
+                              )}
+
                             {!isCancelled && item.receiving_status !== "PENDING" && (
                               <Badge
                                 className={`text-[10px] ${
@@ -388,7 +418,38 @@ export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({
                           {item.received_by && (
                             <span>Dicek oleh: {item.received_by}</span>
                           )}
+                          {item.actual_unit_price && item.actual_unit_price > 0 && (
+                            <span className="font-semibold text-foreground tabular-nums">
+                              Real: {formatRupiah(item.actual_unit_price)}/{item.unit}
+                            </span>
+                          )}
+                          {item.invoice_proof_url && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewInvoice({
+                                  url: item.invoice_proof_url!,
+                                  name: item.invoice_proof_name,
+                                  title: `Invoice - ${item.item_name}`,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                            >
+                              <FileImage className="w-3 h-3" />
+                              <span>Lihat Invoice</span>
+                            </button>
+                          )}
                         </div>
+                        {item.invoice_qty_variance !== null &&
+                          item.invoice_qty_variance !== undefined &&
+                          Math.abs(item.invoice_qty_variance) > 0.001 && (
+                            <div className="text-[11px] text-amber-800 dark:text-amber-300 inline-flex items-center gap-1">
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              <span>
+                                Selisih 3-Way Check: Invoice {item.invoiced_qty} {item.unit} vs Fisik Gudang {item.qty_received} {item.unit}
+                              </span>
+                            </div>
+                          )}
 
                         {item.notes && item.notes !== "-" && (
                           <div className="text-[11px] text-zinc-600 dark:text-zinc-400">
@@ -473,7 +534,8 @@ export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({
               request.status !== "FULFILLED" &&
               request.status !== "CANCELLED" &&
               request.status !== "REJECTED" &&
-              stats.allActiveReceived && (
+              stats.allActiveReceived &&
+              stats.allActiveInvoiced && (
                 <Button
                   type="button"
                   onClick={() => onFulfill(request)}
@@ -482,6 +544,17 @@ export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({
                 >
                   <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Tandai Selesai
                 </Button>
+              )}
+
+            {request &&
+              request.status !== "FULFILLED" &&
+              request.status !== "CANCELLED" &&
+              request.status !== "REJECTED" &&
+              stats.allActiveReceived &&
+              !stats.allActiveInvoiced && (
+                <span className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                  Menunggu invoice diunggah ({stats.invoicedCount}/{stats.activeCount} item berinvoice)
+                </span>
               )}
           </div>
 
@@ -496,5 +569,16 @@ export const RequestDetailModal: React.FC<RequestDetailModalProps> = ({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <TransferProofPreviewDialog
+      open={Boolean(previewInvoice)}
+      onOpenChange={(open) => {
+        if (!open) setPreviewInvoice(null);
+      }}
+      url={previewInvoice?.url}
+      fileName={previewInvoice?.name}
+      title={previewInvoice?.title || "Pratinjau Dokumen Invoice"}
+    />
+    </>
   );
 };

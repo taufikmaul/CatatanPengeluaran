@@ -36,6 +36,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   AlertCircle,
+  FileCheck,
 } from "lucide-react";
 
 interface WarehouseReceivingPageProps {
@@ -435,15 +436,25 @@ export const WarehouseReceivingPage: React.FC<WarehouseReceivingPageProps> = ({
                         Dipesan: {item.qty} {item.unit}
                       </Badge>
                     </div>
-                    <div className="flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-400 mt-1">
-                      <Store className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
-                      <span>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 mt-1">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Store className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
                         Supplier:{" "}
                         <HighlightText
                           text={item.supplier_name || "-"}
                           query={getEffectiveSearchQuery(warehouseSearch)}
                         />
                       </span>
+                      {item.invoice_status === "INVOICED" ? (
+                        <Badge className="bg-[var(--signal-cleared-soft)] text-[var(--signal-cleared)] border border-[var(--signal-cleared-border)] text-[10px] gap-1">
+                          <FileCheck className="w-3 h-3" />
+                          Invoice: {item.invoiced_qty ?? item.qty} {item.unit}
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-[10px] text-amber-800 border-amber-300 dark:text-amber-300 dark:border-amber-800 gap-1">
+                          <Clock className="w-3 h-3" /> Nota Menyusul (Purchasing)
+                        </Badge>
+                      )}
                     </div>
                   </div>
 
@@ -545,10 +556,41 @@ export const WarehouseReceivingPage: React.FC<WarehouseReceivingPageProps> = ({
                     Dipesan: {receiveDialogItem.qty} {receiveDialogItem.unit}
                   </Badge>
                 </div>
-                <div className="text-zinc-600 dark:text-zinc-400 text-[11px]">
-                  Supplier: {receiveDialogItem.supplier_name || "-"}
+                <div className="text-zinc-600 dark:text-zinc-400 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                  <span>Supplier: {receiveDialogItem.supplier_name || "-"}</span>
+                  {receiveDialogItem.invoice_status === "INVOICED" &&
+                    receiveDialogItem.invoiced_qty !== null &&
+                    receiveDialogItem.invoiced_qty !== undefined && (
+                      <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                        Qty Invoice: {receiveDialogItem.invoiced_qty} {receiveDialogItem.unit}
+                      </span>
+                    )}
                 </div>
               </div>
+
+              {receiveDialogItem.invoice_status === "INVOICED" &&
+                receiveDialogItem.invoiced_qty !== null &&
+                receiveDialogItem.invoiced_qty !== undefined &&
+                receiveQty > 0 &&
+                Math.abs(receiveQty - receiveDialogItem.invoiced_qty) > 0.001 && (
+                  <div
+                    role="alert"
+                    className="p-2.5 rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2"
+                  >
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      Selisih 3-Way Check: Invoice mencatat{" "}
+                      <strong>
+                        {receiveDialogItem.invoiced_qty} {receiveDialogItem.unit}
+                      </strong>
+                      , fisik diterima{" "}
+                      <strong>
+                        {receiveQty} {receiveDialogItem.unit}
+                      </strong>
+                      . Pastikan catatan kondisi fisik diisi.
+                    </span>
+                  </div>
+                )}
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">

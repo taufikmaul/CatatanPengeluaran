@@ -17,6 +17,7 @@ import {
   updatePurchasingItem,
   cancelPurchasingItem,
   markPurchasingOrdered,
+  confirmPurchasingOrderWithInvoice,
   getWarehouseIncoming,
   receiveWarehouseItem,
   getSuppliers,
@@ -24,6 +25,7 @@ import {
 import {
   PurchaseRequestFormData,
   PurchasingBatchItemCreateInput,
+  PurchasingConfirmOrderInvoiceInput,
   PurchasingItemCreateInput,
   PurchasingItemUpdateInput,
   WarehouseReceiveItemInput,
@@ -204,10 +206,28 @@ export function usePurchaseRequestWorkflow(options: UsePurchaseRequestWorkflowOp
     mutationFn: (itemIds: number[]) => markPurchasingOrdered(itemIds),
     onSuccess: (data) => {
       invalidateAll();
-      toast.success(`${data.updated_count} item ditandai sudah dipesan (ORDERED).`);
+      toast.success(`${data.updated_count} item ditandai dipesan (Menunggu Invoice).`);
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.detail || "Gagal menandai item sudah dipesan");
+    },
+  });
+
+  const confirmOrderWithInvoiceMutation = useMutation({
+    mutationFn: (payload: PurchasingConfirmOrderInvoiceInput) =>
+      confirmPurchasingOrderWithInvoice(payload),
+    onSuccess: (data) => {
+      invalidateAll();
+      queryClient.invalidateQueries({ queryKey: ["expenses"] });
+      queryClient.invalidateQueries({ queryKey: ["expenses-grouped"] });
+      queryClient.invalidateQueries({ queryKey: ["expenses-unpaid"] });
+      queryClient.invalidateQueries({ queryKey: ["expenses-unpaid-grouped"] });
+      toast.success(
+        `Invoice disimpan: ${data.updated_items_count} item PO tertaut (${data.created_expenses_count} pengeluaran tercatat).`
+      );
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.detail || "Gagal menyimpan invoice & pesanan");
     },
   });
 
@@ -337,6 +357,7 @@ export function usePurchaseRequestWorkflow(options: UsePurchaseRequestWorkflowOp
     fulfillMutation,
     deleteMutation,
     markOrderedMutation,
+    confirmOrderWithInvoiceMutation,
     assignSupplierMutation,
     updatePurchasingItemMutation,
     cancelPurchasingItemMutation,

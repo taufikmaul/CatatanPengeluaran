@@ -20,6 +20,7 @@ from app.models.fixed_asset import FixedAsset, AssetMaintenance, AssetLog
 from app.models.ai_chat import AiChatSession, AiChatMessage
 from app.models.ai_error_log import AiErrorLog
 from app.models.transfer_proof import TransferProof
+from app.models.invoice_proof import InvoiceProof
 from app.models.accounting_entry import AccountingEntry
 from app.models.loan import LoanFacility, LoanInstallment
 from app.models.employee_loan import EmployeeLoan, EmployeeLoanPayment
@@ -33,6 +34,11 @@ from app.models.production import (
     ProductionEntry,
     BaseCakeStockLedger,
     CustomCakeBaseMapping,
+)
+from app.models.storefront_opname import (
+    StorefrontSku,
+    StorefrontOpnameSession,
+    StorefrontOpnameLine,
 )
 
 __all__ = [
@@ -61,6 +67,7 @@ __all__ = [
     "IncomingPayment",
     "BankTransfer",
     "TransferProof",
+    "InvoiceProof",
     "AccountingEntry",
     "LoanFacility",
     "LoanInstallment",
@@ -81,5 +88,8 @@ __all__ = [
     "ProductionEntry",
     "BaseCakeStockLedger",
     "CustomCakeBaseMapping",
+    "StorefrontSku",
+    "StorefrontOpnameSession",
+    "StorefrontOpnameLine",
 ]
 

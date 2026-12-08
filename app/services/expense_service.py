@@ -296,6 +296,10 @@ async def save_expenses(
             is_reimbursement=is_reimb,
             invoice_number=str(inv_num),
             invoice_group_id=item.get("invoice_group_id"),
+            invoice_proof_url=item.get("invoice_proof_url"),
+            invoice_proof_name=item.get("invoice_proof_name"),
+            purchase_request_id=item.get("purchase_request_id"),
+            purchase_request_item_id=item.get("purchase_request_item_id"),
             msg_link=msg_link,
             user_id=user_id,
             master_item_id=master_item_id,
@@ -2120,11 +2124,25 @@ def _build_invoice_group_dict(
         reimb_status = "partial"
 
     matched_in_group = [it.id for it in ordered_items if it.id in matched_ids]
+    first_proof_url = next((it.invoice_proof_url for it in ordered_items if getattr(it, "invoice_proof_url", None)), None)
+    first_proof_name = next((it.invoice_proof_name for it in ordered_items if getattr(it, "invoice_proof_name", None)), None)
+    req_numbers: list[str] = []
+    for it in ordered_items:
+        pr = getattr(it, "purchase_request", None)
+        if pr and getattr(pr, "request_number", None) and pr.request_number not in req_numbers:
+            req_numbers.append(pr.request_number)
+        elif getattr(it, "purchase_request_id", None):
+            fallback_no = f"REQ-{it.purchase_request_id}"
+            if fallback_no not in req_numbers:
+                req_numbers.append(fallback_no)
 
     return {
         "group_key": group_key,
         "invoice_number": inv_no,
         "invoice_group_id": inv_group_id,
+        "invoice_proof_url": first_proof_url,
+        "invoice_proof_name": first_proof_name,
+        "purchase_request_numbers": req_numbers,
         "is_grouped": total_items_len > 1 or _is_valid_invoice_no(inv_no),
         "expense_date": str(primary.expense_date),
         "supplier": primary.supplier or "-",
@@ -3496,6 +3514,10 @@ async def batch_insert_expenses(
             is_reimbursement=bool(item.get("is_reimbursement", False)),
             invoice_number=str(item.get("invoice_number") or item.get("no_invoice") or "-"),
             invoice_group_id=item.get("invoice_group_id"),
+            invoice_proof_url=item.get("invoice_proof_url"),
+            invoice_proof_name=item.get("invoice_proof_name"),
+            purchase_request_id=item.get("purchase_request_id"),
+            purchase_request_item_id=item.get("purchase_request_item_id"),
             msg_link=item.get("msg_link") or "Import CSV",
             user_id=item.get("user_id") or user_id,
             master_item_id=item.get("master_item_id"),
