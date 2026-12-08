@@ -117,7 +117,12 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
     }
   }, [headerStartDate, headerEndDate]);
 
-  const { data: accounts = [] } = useQuery({
+  const {
+    data: accounts = [],
+    isLoading: isAccountsLoading,
+    isFetching: isAccountsFetching,
+    refetch: refetchAccounts,
+  } = useQuery({
     queryKey: ["bank-accounts"],
     queryFn: () => getBankAccounts(false),
   });
@@ -1112,7 +1117,15 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
         )}
 
         {subTab === "transfers" && (
-          <BankTransferPanel accounts={accounts} isAdmin={isAdmin} />
+          <BankTransferPanel
+            accounts={accounts}
+            isAccountsLoading={isAccountsLoading}
+            isAccountsFetching={isAccountsFetching}
+            onRefreshAccounts={() => {
+              void refetchAccounts();
+            }}
+            isAdmin={isAdmin}
+          />
         )}
 
         {subTab === "reconcile" && (

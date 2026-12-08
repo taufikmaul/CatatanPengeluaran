@@ -672,7 +672,12 @@ function MainDashboardApp() {
     refetchGroupedExpenses();
   };
 
-  const { data: bankAccountsData = [] } = useQuery({
+  const {
+    data: bankAccountsData = [],
+    isLoading: isBankAccountsLoading,
+    isFetching: isBankAccountsFetching,
+    refetch: refetchBankAccounts,
+  } = useQuery({
     queryKey: ["bank-accounts", "active"],
     queryFn: () => getBankAccounts(true),
     enabled: !!authData?.authenticated && canViewFinancialData,
@@ -2050,9 +2055,14 @@ function MainDashboardApp() {
                     />
                   )}
 
-                  {activeTab === "bank-transfers" && (
+                  {activeTab === "bank-transfers" && authData?.authenticated && canViewFinancialData && (
                     <BankTransferPanel
                       accounts={bankAccountsData}
+                      isAccountsLoading={isBankAccountsLoading}
+                      isAccountsFetching={isBankAccountsFetching}
+                      onRefreshAccounts={() => {
+                        void refetchBankAccounts();
+                      }}
                       isAdmin={isOwner}
                       defaultActorName={isOwner ? "Owner" : (authData?.user || authData?.username || "Admin")}
                       onOpenActivityLog={() => setIsActivityLogOpen(true)}
@@ -2704,6 +2714,8 @@ function MainDashboardApp() {
                 refetchAuth();
                 refetchReport();
                 refetchExpenses();
+                queryClient.invalidateQueries({ queryKey: ["bank-accounts"] });
+                queryClient.invalidateQueries({ queryKey: ["bank-transfers"] });
               }}
             />
           </React.Suspense>

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BankAccount, BankTransfer, ExpenseLog } from "@/types";
 import {
@@ -29,6 +29,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
   DialogContent,
@@ -44,6 +45,7 @@ import { ColumnDef } from "@tanstack/react-table";
 import { toast } from "sonner";
 import {
   AlertCircle,
+  ArrowLeftRight,
   ArrowRight,
   ArrowRightLeft,
   Building2,
@@ -56,6 +58,7 @@ import {
   Link2,
   Loader2,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   UploadCloud,
@@ -65,9 +68,165 @@ import {
 
 interface BankTransferPanelProps {
   accounts: BankAccount[];
+  isAccountsLoading?: boolean;
+  isAccountsFetching?: boolean;
+  onRefreshAccounts?: () => void;
   isAdmin: boolean;
   defaultActorName?: string;
   onOpenActivityLog?: () => void;
+}
+
+const ACCOUNT_TYPE_LABELS: Record<string, string> = {
+  bank: "Bank",
+  cash: "Kas Tunai",
+  ewallet: "E-Wallet",
+  aggregator: "Platform",
+};
+
+interface AccountBalanceImpactProps {
+  role: "from" | "to";
+  account: BankAccount | null;
+  emptyPlaceholder: string;
+  currentBalance: number;
+  projectedBalance: number | null;
+  deltaAmount: number;
+  adminFee?: number;
+  currentLabel?: string;
+  projectedLabel?: string;
+}
+
+/**
+ * Displays current and optional projected balance for either side of a bank transfer.
+ */
+const AccountBalanceImpactCard: React.FC<AccountBalanceImpactProps> = ({
+  role,
+  account,
+  emptyPlaceholder,
+  currentBalance,
+  projectedBalance,
+  deltaAmount,
+  adminFee = 0,
+  currentLabel = "Saldo saat ini",
+  projectedLabel,
+}) => {
+  const isFrom = role === "from";
+  const hasDeficit = isFrom && projectedBalance !== null && projectedBalance < 0;
+  const resolvedProjectedLabel =
+    projectedLabel || (isFrom ? "Setelah keluar" : "Setelah masuk");
+
+  return (
+    <div
+      className={cn(
+        "rounded-lg border px-3 py-2.5 space-y-1.5 text-xs",
+        account
+          ? isFrom
+            ? "border-[color:var(--signal-unpaid-border)] signal-surface-unpaid-subtle"
+            : "border-[color:var(--signal-cleared-border)] bg-[var(--signal-cleared-soft)]/55"
+          : "border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)]"
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span
+          className={cn(
+            "text-[11px] font-semibold",
+            isFrom ? "text-[var(--signal-unpaid)]" : "text-[var(--brand-soft-ink)]"
+          )}
+        >
+          {isFrom ? "Dari · Rekening Asal" : "Ke · Rekening Tujuan"}
+        </span>
+        {account && (
+          <span className="text-[11px] font-medium text-[var(--ledger-muted)] truncate max-w-[160px]">
+            {account.bank_name}
+          </span>
+        )}
+      </div>
+
+      {!account ? (
+        <div className="text-[var(--ledger-muted)] font-medium">{emptyPlaceholder}</div>
+      ) : (
+        <>
+          <div className="font-bold text-[var(--ledger-ink)] truncate">{account.name}</div>
+
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 tabular-nums">
+            <span className="text-[11px] text-[var(--ledger-muted)]">{currentLabel}</span>
+            <span
+              className={cn(
+                "font-mono-ledger font-bold text-sm",
+                currentBalance < 0 ? "text-[var(--signal-unpaid)]" : "text-[var(--ledger-ink)]"
+              )}
+            >
+              {formatRupiah(currentBalance)}
+            </span>
+          </div>
+
+          {projectedBalance !== null && (
+            <div className="pt-1 border-t border-[color:var(--ledger-hairline)] space-y-1 tabular-nums">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <span className="text-[11px] text-[var(--ledger-muted)] inline-flex items-center gap-1">
+                  <ArrowRight className="w-3 h-3 shrink-0" />
+                  <span>{resolvedProjectedLabel}</span>
+                </span>
+                <span
+                  className={cn(
+                    "font-mono-ledger font-bold text-sm",
+                    isFrom
+                      ? "text-[var(--signal-unpaid)]"
+                      : "text-[var(--brand-soft-ink)]"
+                  )}
+                >
+                  {formatRupiah(projectedBalance)}
+                </span>
+              </div>
+
+              {isFrom && adminFee > 0 && deltaAmount > 0 && (
+                <div className="text-[11px] text-[var(--ledger-muted)]">
+                  Keluar {formatRupiah(deltaAmount)} + Admin {formatRupiah(adminFee)} ={" "}
+                  <strong className="text-[var(--ledger-ink)]">
+                    {formatRupiah(deltaAmount + adminFee)}
+                  </strong>
+                </div>
+              )}
+
+              {hasDeficit && (
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--signal-unpaid)]">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Saldo asal akan minus {formatRupiah(Math.abs(projectedBalance))}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
+
+function computeEditAccountProjectedBalance(
+  account: BankAccount,
+  originalTransfer: BankTransfer,
+  newFromId: string,
+  newToId: string,
+  newAmount: number,
+  newFee: number
+): number {
+  let baseBalance = account.estimated_balance;
+  if (account.id === originalTransfer.from_account_id) {
+    baseBalance += (originalTransfer.amount || 0) + (originalTransfer.admin_fee || 0);
+  }
+  if (account.id === originalTransfer.to_account_id) {
+    baseBalance -= originalTransfer.amount || 0;
+  }
+
+  let projected = baseBalance;
+  if (String(account.id) === newFromId) {
+    projected -= newAmount + newFee;
+  }
+  if (String(account.id) === newToId) {
+    projected += newAmount;
+  }
+  return projected;
 }
 
 const TRANSFER_TYPE_LABELS: Record<string, string> = {
@@ -113,6 +272,9 @@ function formatTransferLogValue(field: string, val: any): string {
 
 export const BankTransferPanel: React.FC<BankTransferPanelProps> = ({
   accounts,
+  isAccountsLoading = false,
+  isAccountsFetching = false,
+  onRefreshAccounts,
   isAdmin,
   defaultActorName = "Owner",
   onOpenActivityLog,
@@ -120,6 +282,19 @@ export const BankTransferPanel: React.FC<BankTransferPanelProps> = ({
   const queryClient = useQueryClient();
   const createFileInputRef = useRef<HTMLInputElement | null>(null);
   const editFileInputRef = useRef<HTMLInputElement | null>(null);
+  const onRefreshAccountsRef = useRef(onRefreshAccounts);
+  const isAccountsFetchingRef = useRef(isAccountsFetching);
+  onRefreshAccountsRef.current = onRefreshAccounts;
+  isAccountsFetchingRef.current = isAccountsFetching;
+
+  useEffect(() => {
+    if (isAccountsFetchingRef.current) return;
+    if (onRefreshAccountsRef.current) {
+      onRefreshAccountsRef.current();
+    } else {
+      queryClient.invalidateQueries({ queryKey: ["bank-accounts"] });
+    }
+  }, [queryClient]);
 
   // Create form state
   const [transferredAt, setTransferredAt] = useState<string>(() =>
@@ -203,6 +378,11 @@ export const BankTransferPanel: React.FC<BankTransferPanelProps> = ({
     [accounts]
   );
 
+  const totalActiveBalance = useMemo(
+    () => activeAccounts.reduce((sum, acc) => sum + (acc.estimated_balance || 0), 0),
+    [activeAccounts]
+  );
+
   const selectedFromAccount = useMemo(
     () => activeAccounts.find((a) => String(a.id) === fromId) || null,
     [activeAccounts, fromId]
@@ -215,6 +395,106 @@ export const BankTransferPanel: React.FC<BankTransferPanelProps> = ({
   const numericAmount = Math.max(0, Number(amount || 0) || 0);
   const numericFee = Math.max(0, Number(adminFee || 0) || 0);
   const isSameAccountError = Boolean(fromId && toId && fromId === toId);
+
+  const handleRefreshBalances = () => {
+    if (onRefreshAccounts) {
+      onRefreshAccounts();
+    } else {
+      queryClient.invalidateQueries({ queryKey: ["bank-accounts"] });
+    }
+  };
+
+  const handleQuickPickRole = (accountId: number, role: "from" | "to") => {
+    const idStr = String(accountId);
+    if (role === "from") {
+      if (fromId === idStr) {
+        setFromId("");
+        return;
+      }
+      if (toId === idStr) {
+        setToId(fromId);
+      }
+      setFromId(idStr);
+    } else {
+      if (toId === idStr) {
+        setToId("");
+        return;
+      }
+      if (fromId === idStr) {
+        setFromId(toId);
+      }
+      setToId(idStr);
+    }
+  };
+
+  const handleSwapAccounts = () => {
+    setFromId(toId);
+    setToId(fromId);
+  };
+
+  const editSelectableAccounts = useMemo(() => {
+    if (!editingTransfer) return activeAccounts;
+    const byId = new Map<number, BankAccount>();
+    for (const acc of activeAccounts) {
+      byId.set(acc.id, acc);
+    }
+    for (const acc of accounts) {
+      if (
+        (acc.id === editingTransfer.from_account_id ||
+          acc.id === editingTransfer.to_account_id) &&
+        !byId.has(acc.id)
+      ) {
+        byId.set(acc.id, acc);
+      }
+    }
+    return Array.from(byId.values());
+  }, [activeAccounts, accounts, editingTransfer]);
+
+  const editFromAccount = useMemo(() => {
+    if (!editForm?.fromId) return null;
+    return (
+      editSelectableAccounts.find((a) => String(a.id) === editForm.fromId) ||
+      accounts.find((a) => String(a.id) === editForm.fromId) ||
+      null
+    );
+  }, [editSelectableAccounts, accounts, editForm?.fromId]);
+
+  const editToAccount = useMemo(() => {
+    if (!editForm?.toId) return null;
+    return (
+      editSelectableAccounts.find((a) => String(a.id) === editForm.toId) ||
+      accounts.find((a) => String(a.id) === editForm.toId) ||
+      null
+    );
+  }, [editSelectableAccounts, accounts, editForm?.toId]);
+
+  const editNumericAmount = Math.max(0, Number(editForm?.amount || 0) || 0);
+  const editNumericFee = Math.max(0, Number(editForm?.adminFee || 0) || 0);
+  const isEditSameAccountError = Boolean(
+    editForm?.fromId && editForm?.toId && editForm.fromId === editForm.toId
+  );
+  const editProjectedFrom =
+    editingTransfer && editForm && editFromAccount && !isEditSameAccountError && editNumericAmount > 0
+      ? computeEditAccountProjectedBalance(
+          editFromAccount,
+          editingTransfer,
+          editForm.fromId,
+          editForm.toId,
+          editNumericAmount,
+          editNumericFee
+        )
+      : null;
+  const editProjectedTo =
+    editingTransfer && editForm && editToAccount && !isEditSameAccountError && editNumericAmount > 0
+      ? computeEditAccountProjectedBalance(
+          editToAccount,
+          editingTransfer,
+          editForm.fromId,
+          editForm.toId,
+          editNumericAmount,
+          editNumericFee
+        )
+      : null;
 
   const createMutation = useMutation({
     mutationFn: () => {
@@ -569,6 +849,197 @@ export const BankTransferPanel: React.FC<BankTransferPanelProps> = ({
         )}
       </div>
 
+      {/* Active Account Balances Strip */}
+      <section
+        aria-label="Saldo masing-masing rekening aktif"
+        className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden"
+      >
+        <div className="px-3.5 py-2.5 border-b border-[color:var(--ledger-hairline)] ledger-recessed-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex items-center gap-2 text-xs font-bold text-[var(--ledger-ink)]">
+              <Wallet className="w-4 h-4 text-[var(--signal-transfer)] shrink-0" />
+              <span>Saldo Masing-Masing Rekening Aktif ({activeAccounts.length})</span>
+            </div>
+            <p className="text-[11px] text-[var(--ledger-muted)]">
+              Pilih tombol Dari atau Ke di bawah untuk melihat proyeksi saldo saat transfer.
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+            <div className="text-left sm:text-right tabular-nums">
+              <div className="text-[11px] text-[var(--ledger-muted)]">Total Saldo Aktif</div>
+              <div
+                className={cn(
+                  "text-sm font-bold font-mono-ledger",
+                  totalActiveBalance < 0 ? "text-[var(--signal-unpaid)]" : "text-[var(--ledger-ink)]"
+                )}
+              >
+                {formatRupiah(totalActiveBalance)}
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleRefreshBalances}
+              disabled={isAccountsFetching}
+              aria-label="Segarkan saldo rekening"
+              className="min-h-[44px] sm:min-h-[32px] px-2.5 text-xs font-semibold gap-1.5 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)] hover:bg-[var(--ledger-recessed)] ledger-press"
+            >
+              <RefreshCw
+                className={cn(
+                  "w-3.5 h-3.5 text-[var(--signal-transfer)]",
+                  isAccountsFetching && "animate-spin"
+                )}
+              />
+              <span>Segarkan</span>
+            </Button>
+          </div>
+        </div>
+
+        {isAccountsLoading && activeAccounts.length === 0 ? (
+          <div
+            aria-live="polite"
+            className="p-3 space-y-2.5"
+          >
+            <div className="text-xs text-[var(--ledger-muted)]">
+              Memuat saldo masing-masing rekening...
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
+              {[1, 2, 3].map((idx) => (
+                <div
+                  key={idx}
+                  className="rounded-lg border border-[color:var(--ledger-hairline)] p-3 space-y-2"
+                >
+                  <Skeleton className="h-3.5 w-28" />
+                  <Skeleton className="h-5 w-32" />
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : activeAccounts.length === 0 ? (
+          <LedgerStateBlock
+            variant="empty"
+            icon={<Building2 className="w-7 h-7" />}
+            title="Belum ada rekening aktif"
+            description="Tambahkan rekening bank, kas tunai, atau dompet platform di menu Konfigurasi sebelum mencatat pemindahan dana."
+          />
+        ) : (
+          <div className="p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
+            {activeAccounts.map((acc) => {
+              const isFrom = fromId === String(acc.id);
+              const isTo = toId === String(acc.id);
+              const canPreviewDelta = numericAmount > 0 && !isSameAccountError;
+              const projectedAfter = canPreviewDelta
+                ? isFrom
+                  ? acc.estimated_balance - numericAmount - numericFee
+                  : isTo
+                  ? acc.estimated_balance + numericAmount
+                  : null
+                : null;
+              const typeLabel = ACCOUNT_TYPE_LABELS[acc.account_type] || acc.account_type;
+
+              return (
+                <div
+                  key={acc.id}
+                  className={cn(
+                    "rounded-lg border p-2.5 flex flex-col justify-between gap-2 transition-colors min-w-0",
+                    isFrom
+                      ? "border-[color:var(--signal-unpaid-border)] signal-surface-unpaid-subtle"
+                      : isTo
+                      ? "border-[color:var(--signal-cleared-border)] bg-[var(--signal-cleared-soft)]/55"
+                      : "border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)]"
+                  )}
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-start justify-between gap-1.5">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[var(--ledger-ink)] truncate">
+                          {acc.name}
+                        </div>
+                        <div className="text-[11px] text-[var(--ledger-muted)] truncate">
+                          {acc.bank_name} · {typeLabel}
+                          {acc.account_code ? ` · ${acc.account_code}` : ""}
+                        </div>
+                      </div>
+                      {isFrom && (
+                        <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)] border border-[color:var(--signal-unpaid-border)]">
+                          Asal
+                        </span>
+                      )}
+                      {isTo && (
+                        <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--signal-cleared-soft)] text-[var(--brand-soft-ink)] border border-[color:var(--signal-cleared-border)]">
+                          Tujuan
+                        </span>
+                      )}
+                    </div>
+
+                    <div
+                      className={cn(
+                        "text-sm sm:text-base font-bold font-mono-ledger tabular-nums",
+                        acc.estimated_balance < 0
+                          ? "text-[var(--signal-unpaid)]"
+                          : "text-[var(--ledger-ink)]"
+                      )}
+                    >
+                      {formatRupiah(acc.estimated_balance)}
+                    </div>
+
+                    {projectedAfter !== null && (
+                      <div className="text-[11px] font-mono-ledger tabular-nums flex items-center gap-1 flex-wrap">
+                        <span
+                          className={cn(
+                            "font-semibold",
+                            isFrom ? "text-[var(--signal-unpaid)]" : "text-[var(--brand-soft-ink)]"
+                          )}
+                        >
+                          {isFrom
+                            ? `-${formatRupiah(numericAmount + numericFee)}`
+                            : `+${formatRupiah(numericAmount)}`}
+                        </span>
+                        <ArrowRight className="w-3 h-3 text-[var(--ledger-muted)] shrink-0" />
+                        <span className="font-bold text-[var(--ledger-ink)]">
+                          {formatRupiah(projectedAfter)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5 pt-1.5 border-t border-[color:var(--ledger-hairline)]">
+                    <button
+                      type="button"
+                      aria-pressed={isFrom}
+                      onClick={() => handleQuickPickRole(acc.id, "from")}
+                      className={cn(
+                        "min-h-[44px] sm:min-h-[28px] px-2 rounded-md border text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        isFrom
+                          ? "bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)] border-[color:var(--signal-unpaid-border)]"
+                          : "bg-[var(--ledger-surface)] text-[var(--ledger-muted)] border-[color:var(--ledger-hairline)] hover:text-[var(--ledger-ink)] hover:bg-[var(--ledger-recessed)]"
+                      )}
+                    >
+                      {isFrom ? "Asal Dipilih" : "Jadi Asal"}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={isTo}
+                      onClick={() => handleQuickPickRole(acc.id, "to")}
+                      className={cn(
+                        "min-h-[44px] sm:min-h-[28px] px-2 rounded-md border text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        isTo
+                          ? "bg-[var(--signal-cleared-soft)] text-[var(--brand-soft-ink)] border-[color:var(--signal-cleared-border)]"
+                          : "bg-[var(--ledger-surface)] text-[var(--ledger-muted)] border-[color:var(--ledger-hairline)] hover:text-[var(--ledger-ink)] hover:bg-[var(--ledger-recessed)]"
+                      )}
+                    >
+                      {isTo ? "Tujuan Dipilih" : "Jadi Tujuan"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
       {/* Create Transfer Form */}
       <Card className="border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] shadow-none">
         <CardHeader className="pb-2.5 border-b border-[color:var(--ledger-hairline)]">
@@ -614,7 +1085,7 @@ export const BankTransferPanel: React.FC<BankTransferPanelProps> = ({
             {/* Dari Rekening */}
             <div className="space-y-1">
               <Label htmlFor="tr-create-from" className="text-xs font-semibold flex items-center gap-1">
-                <Building2 className="w-3.5 h-3.5 text-rose-600" />
+                <Building2 className="w-3.5 h-3.5 text-[var(--signal-unpaid)]" />
                 <span>Dari Rekening *</span>
               </Label>
               <select
@@ -630,12 +1101,27 @@ export const BankTransferPanel: React.FC<BankTransferPanelProps> = ({
                   </option>
                 ))}
               </select>
+              {selectedFromAccount && (
+                <div className="flex items-center justify-between gap-2 text-[11px] px-1 tabular-nums">
+                  <span className="text-[var(--ledger-muted)]">Saldo saat ini</span>
+                  <span
+                    className={cn(
+                      "font-mono-ledger font-bold",
+                      selectedFromAccount.estimated_balance < 0
+                        ? "text-[var(--signal-unpaid)]"
+                        : "text-[var(--ledger-ink)]"
+                    )}
+                  >
+                    {formatRupiah(selectedFromAccount.estimated_balance)}
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Ke Rekening */}
             <div className="space-y-1">
               <Label htmlFor="tr-create-to" className="text-xs font-semibold flex items-center gap-1">
-                <Building2 className="w-3.5 h-3.5 text-emerald-600" />
+                <Building2 className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
                 <span>Ke Rekening *</span>
               </Label>
               <select
@@ -651,6 +1137,21 @@ export const BankTransferPanel: React.FC<BankTransferPanelProps> = ({
                   </option>
                 ))}
               </select>
+              {selectedToAccount && (
+                <div className="flex items-center justify-between gap-2 text-[11px] px-1 tabular-nums">
+                  <span className="text-[var(--ledger-muted)]">Saldo saat ini</span>
+                  <span
+                    className={cn(
+                      "font-mono-ledger font-bold",
+                      selectedToAccount.estimated_balance < 0
+                        ? "text-[var(--signal-unpaid)]"
+                        : "text-[var(--ledger-ink)]"
+                    )}
+                  >
+                    {formatRupiah(selectedToAccount.estimated_balance)}
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Nominal */}
@@ -729,37 +1230,53 @@ export const BankTransferPanel: React.FC<BankTransferPanelProps> = ({
             </div>
           )}
 
-          {/* Live Projected Balance Preview */}
-          {(selectedFromAccount || selectedToAccount) && numericAmount > 0 && !isSameAccountError && (
-            <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-recessed)] px-3.5 py-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-              {selectedFromAccount && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[var(--ledger-muted)]">
-                    Keluar dari <strong className="text-[var(--ledger-ink)]">{selectedFromAccount.name}</strong>:
-                  </span>
-                  <span className="font-mono-ledger tabular-nums">
-                    {formatRupiah(selectedFromAccount.estimated_balance)}{" "}
-                    <ArrowRight className="w-3 h-3 inline mx-0.5" />{" "}
-                    <strong className="text-rose-700 dark:text-rose-300">
-                      {formatRupiah(selectedFromAccount.estimated_balance - numericAmount - numericFee)}
-                    </strong>
-                  </span>
-                </div>
-              )}
-              {selectedToAccount && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[var(--ledger-muted)]">
-                    Masuk ke <strong className="text-[var(--ledger-ink)]">{selectedToAccount.name}</strong>:
-                  </span>
-                  <span className="font-mono-ledger tabular-nums">
-                    {formatRupiah(selectedToAccount.estimated_balance)}{" "}
-                    <ArrowRight className="w-3 h-3 inline mx-0.5" />{" "}
-                    <strong className="text-emerald-700 dark:text-emerald-300">
-                      {formatRupiah(selectedToAccount.estimated_balance + numericAmount)}
-                    </strong>
-                  </span>
-                </div>
-              )}
+          {/* Live Account Balances & Projected Impact Preview */}
+          {(selectedFromAccount || selectedToAccount) && (
+            <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-recessed)]/65 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[var(--ledger-ink)]">
+                  Saldo Masing-Masing Rekening Saat Transfer
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleSwapAccounts}
+                  disabled={!fromId && !toId}
+                  className="min-h-[44px] sm:min-h-[28px] px-2.5 text-[11px] font-semibold gap-1.5 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)] hover:bg-[var(--ledger-recessed)] ledger-press"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--signal-transfer)]" />
+                  <span>Tukar Arah</span>
+                </Button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <AccountBalanceImpactCard
+                  role="from"
+                  account={selectedFromAccount}
+                  emptyPlaceholder="Pilih rekening asal terlebih dahulu"
+                  currentBalance={selectedFromAccount?.estimated_balance ?? 0}
+                  projectedBalance={
+                    selectedFromAccount && numericAmount > 0 && !isSameAccountError
+                      ? selectedFromAccount.estimated_balance - numericAmount - numericFee
+                      : null
+                  }
+                  deltaAmount={numericAmount}
+                  adminFee={numericFee}
+                />
+                <AccountBalanceImpactCard
+                  role="to"
+                  account={selectedToAccount}
+                  emptyPlaceholder="Pilih rekening tujuan terlebih dahulu"
+                  currentBalance={selectedToAccount?.estimated_balance ?? 0}
+                  projectedBalance={
+                    selectedToAccount && numericAmount > 0 && !isSameAccountError
+                      ? selectedToAccount.estimated_balance + numericAmount
+                      : null
+                  }
+                  deltaAmount={numericAmount}
+                />
+              </div>
             </div>
           )}
 
@@ -1131,14 +1648,22 @@ export const BankTransferPanel: React.FC<BankTransferPanelProps> = ({
                     id="tr-edit-from"
                     value={editForm.fromId}
                     onChange={(e) => setEditForm({ ...editForm, fromId: e.target.value })}
-                    className="w-full min-h-[44px] sm:min-h-[38px] rounded-md border border-input bg-[var(--ledger-surface)] px-3 text-xs"
+                    className="w-full min-h-[44px] sm:min-h-[38px] rounded-md border border-input bg-[var(--ledger-surface)] px-3 text-xs text-[var(--ledger-ink)]"
                   >
-                    {activeAccounts.map((acc) => (
+                    {editSelectableAccounts.map((acc) => (
                       <option key={acc.id} value={String(acc.id)}>
-                        {acc.name}
+                        {acc.name} ({formatRupiah(acc.estimated_balance)})
                       </option>
                     ))}
                   </select>
+                  {editFromAccount && (
+                    <div className="flex items-center justify-between gap-2 text-[11px] px-1 tabular-nums">
+                      <span className="text-[var(--ledger-muted)]">Saldo tercatat</span>
+                      <span className="font-mono-ledger font-bold text-[var(--ledger-ink)]">
+                        {formatRupiah(editFromAccount.estimated_balance)}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-1">
@@ -1149,14 +1674,22 @@ export const BankTransferPanel: React.FC<BankTransferPanelProps> = ({
                     id="tr-edit-to"
                     value={editForm.toId}
                     onChange={(e) => setEditForm({ ...editForm, toId: e.target.value })}
-                    className="w-full min-h-[44px] sm:min-h-[38px] rounded-md border border-input bg-[var(--ledger-surface)] px-3 text-xs"
+                    className="w-full min-h-[44px] sm:min-h-[38px] rounded-md border border-input bg-[var(--ledger-surface)] px-3 text-xs text-[var(--ledger-ink)]"
                   >
-                    {activeAccounts.map((acc) => (
+                    {editSelectableAccounts.map((acc) => (
                       <option key={acc.id} value={String(acc.id)}>
-                        {acc.name}
+                        {acc.name} ({formatRupiah(acc.estimated_balance)})
                       </option>
                     ))}
                   </select>
+                  {editToAccount && (
+                    <div className="flex items-center justify-between gap-2 text-[11px] px-1 tabular-nums">
+                      <span className="text-[var(--ledger-muted)]">Saldo tercatat</span>
+                      <span className="font-mono-ledger font-bold text-[var(--ledger-ink)]">
+                        {formatRupiah(editToAccount.estimated_balance)}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-1">
@@ -1320,9 +1853,44 @@ export const BankTransferPanel: React.FC<BankTransferPanelProps> = ({
                 />
               </div>
 
-              {editForm.fromId && editForm.toId && editForm.fromId === editForm.toId && (
-                <div className="text-xs text-rose-600 font-medium">
-                  Rekening asal dan tujuan tidak boleh sama.
+              {(editFromAccount || editToAccount) && (
+                <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-recessed)]/65 p-3 space-y-2">
+                  <div className="text-xs font-bold text-[var(--ledger-ink)]">
+                    Saldo Masing-Masing Rekening (Saat Ini &amp; Proyeksi Simpan)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <AccountBalanceImpactCard
+                      role="from"
+                      account={editFromAccount}
+                      emptyPlaceholder="Pilih rekening asal"
+                      currentBalance={editFromAccount?.estimated_balance ?? 0}
+                      projectedBalance={editProjectedFrom}
+                      deltaAmount={editNumericAmount}
+                      adminFee={editNumericFee}
+                      currentLabel="Saldo tercatat"
+                      projectedLabel="Setelah simpan"
+                    />
+                    <AccountBalanceImpactCard
+                      role="to"
+                      account={editToAccount}
+                      emptyPlaceholder="Pilih rekening tujuan"
+                      currentBalance={editToAccount?.estimated_balance ?? 0}
+                      projectedBalance={editProjectedTo}
+                      deltaAmount={editNumericAmount}
+                      currentLabel="Saldo tercatat"
+                      projectedLabel="Setelah simpan"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {isEditSameAccountError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-[color:var(--signal-unpaid-border)] bg-[var(--signal-unpaid-soft)] px-3 py-2 text-xs text-[var(--signal-unpaid)] font-medium flex items-center gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>Rekening asal dan tujuan tidak boleh sama.</span>
                 </div>
               )}
             </div>
