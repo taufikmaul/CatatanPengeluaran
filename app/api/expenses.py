@@ -596,6 +596,13 @@ async def create_expense(
     except Exception:
         pass
 
+    try:
+        from app.services.inventory_service import sync_expense_inventory_effect
+        await sync_expense_inventory_effect(db, expense, actor=actor)
+        await db.commit()
+    except Exception:
+        pass
+
     await db.refresh(expense)
     if expense.user_id:
         try:

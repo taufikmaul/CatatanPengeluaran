@@ -435,6 +435,14 @@ async def save_expenses(
         # Jangan gagalkan penyimpanan expense jika matching request bermasalah
         pass
 
+    try:
+        from app.services.inventory_service import sync_expense_inventory_effect
+        for exp in saved:
+            await sync_expense_inventory_effect(db, exp, actor=effective_actor)
+        await db.flush()
+    except Exception:
+        pass
+
     return saved
 
 
@@ -2835,6 +2843,12 @@ async def update_expense(
         from app.services.asset_service import sync_expense_to_fixed_assets
         await sync_expense_to_fixed_assets(db, expense, actor=actor)
 
+    try:
+        from app.services.inventory_service import sync_expense_inventory_effect
+        await sync_expense_inventory_effect(db, expense, actor=actor)
+    except Exception:
+        pass
+
     await db.flush()
     return expense
 
@@ -2931,6 +2945,12 @@ async def confirm_expense_unit(
             "base_unit_price": float(expense.base_unit_price) if expense.base_unit_price is not None else None,
         },
     )
+    try:
+        from app.services.inventory_service import sync_expense_inventory_effect
+        await sync_expense_inventory_effect(db, expense, actor=actor)
+    except Exception:
+        pass
+
     await db.flush()
     return expense
 
@@ -3000,6 +3020,19 @@ async def delete_expense(
 
     from app.services.asset_service import remove_assets_for_deleted_expense
     await remove_assets_for_deleted_expense(db, expense.id, actor=actor)
+
+    try:
+        from app.services.inventory_service import reverse_movements_by_ref
+        await reverse_movements_by_ref(
+            db,
+            ref_type="expense",
+            ref_id=expense.id,
+            reversal_date=expense.expense_date or date.today(),
+            actor=actor,
+            reason=f"Hapus pengeluaran #{expense.id}",
+        )
+    except Exception:
+        pass
 
     await db.delete(expense)
     await db.flush()
@@ -3630,6 +3663,14 @@ async def batch_insert_expenses(
             await auto_match_and_fulfill(db, exp)
     except Exception as e:
         # Jangan gagalkan penyimpanan expense jika matching request bermasalah
+        pass
+
+    try:
+        from app.services.inventory_service import sync_expense_inventory_effect
+        for exp in saved:
+            await sync_expense_inventory_effect(db, exp, actor=actor)
+        await db.flush()
+    except Exception:
         pass
 
     return saved
@@ -5228,6 +5269,11 @@ async def restore_deleted_expense(
             "expense_date": str(expense.expense_date),
         },
     )
+    try:
+        from app.services.inventory_service import sync_expense_inventory_effect
+        await sync_expense_inventory_effect(db, expense, actor=actor)
+    except Exception:
+        pass
     await db.flush()
 
     from app.services.alert_service import notify_high_value_expense_action

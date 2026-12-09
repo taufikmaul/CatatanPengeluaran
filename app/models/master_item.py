@@ -3,7 +3,8 @@ app/models/master_item.py — Model Katalog Nama Item Baku (Master Item)
 Untuk pencocokan otomatis nama barang dari struk/input agar pembukuan konsisten.
 """
 from datetime import datetime
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, text
+from decimal import Decimal
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, Numeric, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database.connection import Base
 
@@ -24,6 +25,8 @@ class MasterItem(Base):
     # Turunan satuan resep terkecil (contoh: beli 1 Kg -> satuan_resep='Gram', konversi_resep=1000)
     satuan_resep: Mapped[str | None] = mapped_column(String(50), nullable=True)
     konversi_resep: Mapped[float | None] = mapped_column(Float, nullable=True)
+    is_stocked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"), index=True)
+    min_stock: Mapped[Decimal | None] = mapped_column(Numeric(14, 4), nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     packagings: Mapped[list["MasterItemPackaging"]] = relationship(

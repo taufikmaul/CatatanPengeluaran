@@ -795,6 +795,13 @@ async def confirm_order_with_invoice(
         if fresh:
             reloaded_reqs.append(fresh)
 
+    try:
+        from app.services.inventory_service import sync_expense_inventory_effect
+        for exp in saved_expenses:
+            await sync_expense_inventory_effect(db, exp, actor=actor)
+    except Exception as inv_err:
+        logger.warning("Gagal menyinkronkan invoice purchasing ke ledger stok: %s", inv_err)
+
     await db.commit()
 
     # Sinkronkan notifikasi Telegram Topic

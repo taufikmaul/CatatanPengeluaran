@@ -3,6 +3,7 @@ app/api/master_items.py — REST API untuk Katalog Nama Item Baku (Master Item)
 & Saran Autocomplete Form Pengeluaran.
 """
 import logging
+from decimal import Decimal
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from sqlalchemy import select, func, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -76,6 +77,8 @@ def _to_master_item_response(m: MasterItem, h: dict | None = None) -> MasterItem
         satuan_ecer=m.satuan_ecer or "Pcs",
         satuan_resep=m.satuan_resep,
         konversi_resep=m.konversi_resep,
+        is_stocked=bool(getattr(m, "is_stocked", True)),
+        min_stock=float(m.min_stock) if getattr(m, "min_stock", None) is not None else None,
         recipe_unit_price=_compute_recipe_unit_price(last_price, m.konversi_resep, last_base_price),
         last_unit_price=last_price,
         last_supplier=stats.get("last_supplier") or m.default_supplier or "-",
@@ -153,6 +156,8 @@ async def add_master_item(
         satuan_resep=normalize_recipe_unit(payload.satuan_resep),
         konversi_resep=payload.konversi_resep,
         packagings=[p.model_dump() for p in payload.packagings] if payload.packagings is not None else None,
+        is_stocked=payload.is_stocked,
+        min_stock=payload.min_stock,
     )
     await db.commit()
     await db.refresh(item, ["packagings"])
@@ -407,6 +412,13 @@ async def update_master_item(
             item.konversi_resep = None
         else:
             item.konversi_resep = round(float(payload.konversi_resep), 6)
+    if "is_stocked" in payload.model_fields_set and payload.is_stocked is not None:
+        item.is_stocked = bool(payload.is_stocked)
+    if "min_stock" in payload.model_fields_set:
+        if payload.min_stock is not None and float(payload.min_stock) > 0:
+            item.min_stock = Decimal(str(round(float(payload.min_stock), 4)))
+        else:
+            item.min_stock = None
     if "packagings" in payload.model_fields_set and payload.packagings is not None:
         await sync_master_item_packagings(
             db,

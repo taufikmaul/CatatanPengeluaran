@@ -25,7 +25,7 @@ def serialize_inventory_opname(row: InventoryOpname) -> dict[str, Any]:
         "adjustment_type": row.adjustment_type,
         "item_name": row.item_name,
         "master_item_id": row.master_item_id,
-        "master_item_name": row.master_item.nama_item if getattr(row, "master_item", None) else None,
+        "master_item_name": row.master_item.item_name if getattr(row, "master_item", None) else None,
         "qty": float(row.qty) if row.qty is not None else None,
         "unit": row.unit or "",
         "amount": float(row.amount or 0),
@@ -128,6 +128,11 @@ async def create_inventory_opname(
             "performed_by": row.performed_by,
         },
     )
+    try:
+        from app.services.inventory_service import sync_waste_opname_to_inventory
+        await sync_waste_opname_to_inventory(db, row, actor=actor)
+    except Exception:
+        pass
     await db.flush()
     res = await db.execute(select(InventoryOpname).where(InventoryOpname.id == row.id))
     return res.scalar_one_or_none() or row
@@ -144,6 +149,19 @@ async def delete_inventory_opname(
         return False
 
     await ensure_period_open(db, row.opname_date)
+
+    try:
+        from app.services.inventory_service import reverse_movements_by_ref
+        await reverse_movements_by_ref(
+            db,
+            ref_type="inventory_opname",
+            ref_id=row.id,
+            reversal_date=row.opname_date,
+            actor=actor,
+            reason=f"Hapus catatan waste/opname #{row.id}",
+        )
+    except Exception:
+        pass
 
     await record_expense_log(
         db,

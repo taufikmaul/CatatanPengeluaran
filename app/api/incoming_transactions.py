@@ -14,6 +14,7 @@ from app.api.deps import get_current_role, require_admin_role, require_roles, va
 from app.models.incoming_transaction import IncomingTransaction, IncomingTransactionItem
 from app.models.incoming_payment import IncomingPayment
 from app.models.bank_account import BankAccount
+from app.models.menu_product import MenuProduct
 from app.api.schemas import IncomingPaymentCreate
 from app.services.incoming_payment_service import (
     delete_incoming_payment,
@@ -55,6 +56,35 @@ router = APIRouter(
     tags=["incoming-transactions"],
     dependencies=[Depends(require_roles("admin", "admin_input"))],
 )
+
+
+async def _load_menu_product_lookup(db: AsyncSession) -> dict[str, dict[str, int]]:
+    """Bangun indeks lookup MenuProduct berdasarkan SKU dan nama ternormalisasi."""
+    res = await db.execute(select(MenuProduct).where(MenuProduct.is_active.is_(True)))
+    by_sku: dict[str, int] = {}
+    by_name: dict[str, int] = {}
+    for m in res.scalars().all():
+        if m.sku and m.sku.strip():
+            by_sku[m.sku.strip().lower()] = m.id
+        if m.name and m.name.strip():
+            by_name[m.name.strip().lower()] = m.id
+        if m.anonymous_name and m.anonymous_name.strip():
+            by_name.setdefault(m.anonymous_name.strip().lower(), m.id)
+    return {"by_sku": by_sku, "by_name": by_name}
+
+
+def _match_sales_item_menu_id(
+    product_name: str | None,
+    sku: str | None,
+    lookup: dict[str, dict[str, int]],
+) -> int | None:
+    if sku and sku.strip():
+        hit = lookup["by_sku"].get(sku.strip().lower())
+        if hit is not None:
+            return hit
+    if product_name and product_name.strip():
+        return lookup["by_name"].get(product_name.strip().lower())
+    return None
 
 
 def _serialize_tx(tx: IncomingTransaction) -> dict[str, Any]:
@@ -109,6 +139,7 @@ def _serialize_tx(tx: IncomingTransaction) -> dict[str, Any]:
                 "product_group": it.product_group,
                 "product_name": it.product_name,
                 "sku": it.sku,
+                "menu_product_id": it.menu_product_id,
                 "qty": float(it.qty or 0.0),
                 "modifier": it.modifier,
                 "unit_price": float(it.unit_price or 0.0),
@@ -1162,6 +1193,7 @@ async def api_import_incoming_csv(
         all_accounts = acc_res.scalars().all()
         acc_by_name = {a.name.strip().lower(): a.id for a in all_accounts}
         channel_map, default_acc = await build_channel_account_map(db)
+        menu_lookup = await _load_menu_product_lookup(db)
 
         csv_receipt_nos = [t["receipt_no"] for t in parsed_txs if t.get("receipt_no")]
         existing_by_receipt: dict[str, IncomingTransaction] = {}
@@ -1252,6 +1284,7 @@ async def api_import_incoming_csv(
                             product_group=it["product_group"],
                             product_name=it["product_name"],
                             sku=it["sku"],
+                            menu_product_id=_match_sales_item_menu_id(it.get("product_name"), it.get("sku"), menu_lookup),
                             qty=it["qty"],
                             modifier=it["modifier"],
                             unit_price=it["unit_price"],
@@ -2116,6 +2149,7 @@ async def api_commit_sales_import(
     acc_by_name_obj = {a.name.strip().lower(): a for a in all_accounts}
     acc_by_name = {a.name.strip().lower(): a.id for a in all_accounts}
     channel_map, default_acc = await build_channel_account_map(db)
+    menu_lookup = await _load_menu_product_lookup(db)
 
     apply_sales_import_overrides(
         parsed.transactions,
@@ -2197,6 +2231,7 @@ async def api_commit_sales_import(
                     product_group=it["product_group"],
                     product_name=it["product_name"],
                     sku=it["sku"],
+                    menu_product_id=_match_sales_item_menu_id(it.get("product_name"), it.get("sku"), menu_lookup),
                     qty=it["qty"],
                     modifier=it["modifier"],
                     unit_price=it["unit_price"],

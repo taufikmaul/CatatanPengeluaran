@@ -377,6 +377,23 @@ async def job_send_daily_opname_reminder() -> None:
         print(f"[SCHEDULER ERROR] job_send_daily_opname_reminder: {e}")
 
 
+# Job 8: Pengingat harian stok bahan minimum dan lot kedaluwarsa
+
+async def job_send_daily_inventory_alerts() -> None:
+    """Kirim peringatan harian stok di bawah minimum & lot mendekati kedaluwarsa (maksimal 1x per hari)."""
+    try:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from app.services.inventory_service import send_daily_inventory_telegram_alert
+
+        today_jkt = datetime.now(ZoneInfo("Asia/Jakarta")).date()
+        async with AsyncSessionLocal() as db:
+            await send_daily_inventory_telegram_alert(db, today_date=today_jkt)
+            await db.commit()
+    except Exception as e:
+        print(f"[SCHEDULER ERROR] job_send_daily_inventory_alerts: {e}")
+
+
 def refresh_opname_reminder_job() -> None:
     """Perbarui jadwal reminder opname etalase saat pengaturan jam cutoff berubah di runtime."""
     hour = max(0, min(23, int(getattr(settings, "opname_reminder_hour", 21) or 21)))
@@ -457,5 +474,16 @@ def setup_scheduler() -> AsyncIOScheduler:
 
     refresh_production_reminder_job()
     refresh_opname_reminder_job()
+
+    scheduler.add_job(
+        job_send_daily_inventory_alerts,
+        trigger=CronTrigger(
+            hour=8,
+            minute=15,
+            timezone="Asia/Jakarta",
+        ),
+        id="daily_inventory_alerts",
+        replace_existing=True,
+    )
 
     return scheduler

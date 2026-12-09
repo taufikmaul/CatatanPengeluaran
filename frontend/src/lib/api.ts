@@ -2541,3 +2541,139 @@ export async function exportStorefrontOpnameDashboardCsv(
   );
 }
 
+export async function getInventorySummary(): Promise<{
+  ok: boolean;
+  summary: import("@/types").InventoryStockSummary;
+  accounting_mode: "parallel" | "ledger";
+  cutover_date: string | null;
+  can_view_financial: boolean;
+}> {
+  const res = await api.get("/inventory/summary");
+  return res.data;
+}
+
+export async function getInventoryItems(params?: {
+  search?: string;
+  category?: string;
+  only_stocked?: boolean;
+  only_low_stock?: boolean;
+  status_filter?: string;
+}): Promise<import("@/types").InventoryStockOverviewResponse> {
+  const res = await api.get<import("@/types").InventoryStockOverviewResponse>("/inventory/items", {
+    params,
+  });
+  return res.data;
+}
+
+export async function getInventoryItemLedger(
+  masterItemId: number,
+  limit = 100
+): Promise<import("@/types").InventoryItemLedgerResponse> {
+  const res = await api.get<import("@/types").InventoryItemLedgerResponse>(
+    `/inventory/items/${masterItemId}/ledger`,
+    { params: { limit } }
+  );
+  return res.data;
+}
+
+export async function updateInventoryStockConfig(
+  masterItemId: number,
+  payload: { is_stocked?: boolean; min_stock?: number | null; clear_min_stock?: boolean }
+): Promise<{ ok: boolean; master_item_id: number; is_stocked: boolean; min_stock: number | null }> {
+  const res = await api.put(`/inventory/items/${masterItemId}/stock-config`, payload);
+  return res.data;
+}
+
+export async function createInventoryOpeningBalance(payload: {
+  master_item_id: number;
+  qty: number;
+  unit?: string;
+  unit_cost?: number;
+  total_value?: number;
+  movement_date?: string;
+  expired_date?: string;
+  notes?: string;
+}) {
+  const res = await api.post("/inventory/opening-balance", payload);
+  return res.data;
+}
+
+export async function getMaterialOpnameSessions(limit = 50): Promise<{
+  ok: boolean;
+  can_view_financial: boolean;
+  sessions: import("@/types").MaterialOpnameSessionRow[];
+}> {
+  const res = await api.get("/inventory/opname-sessions", { params: { limit } });
+  return res.data;
+}
+
+export async function submitMaterialOpnameSession(payload: {
+  opname_date?: string;
+  title?: string;
+  performed_by?: string;
+  notes?: string;
+  sync_to_accounting_opname?: boolean;
+  lines: Array<{
+    master_item_id: number;
+    physical_qty: number;
+    unit?: string;
+    is_anomaly_confirmed?: boolean;
+    notes?: string;
+  }>;
+}): Promise<{ ok: boolean; session: import("@/types").MaterialOpnameSessionRow }> {
+  const res = await api.post("/inventory/opname-sessions", payload);
+  return res.data;
+}
+
+export async function getInventoryAlerts(params?: {
+  as_of_date?: string;
+  expiry_days_ahead?: number;
+}): Promise<import("@/types").InventoryAlertsResponse> {
+  const res = await api.get<import("@/types").InventoryAlertsResponse>("/inventory/alerts", {
+    params,
+  });
+  return res.data;
+}
+
+export async function createInventoryReorderDraft(payload: {
+  master_item_ids?: number[];
+  as_of_date?: string;
+}): Promise<{ ok: boolean; created: boolean; request_id: number | null; request_number: string | null }> {
+  const res = await api.post("/inventory/reorder-draft", payload);
+  return res.data;
+}
+
+export async function triggerInventoryTelegramAlert(payload?: {
+  today_date?: string;
+  force?: boolean;
+}): Promise<{ ok: boolean; sent: boolean; reason?: string; date?: string }> {
+  const res = await api.post("/inventory/alerts/notify-telegram", payload || { force: true });
+  return res.data;
+}
+
+export async function getInventoryHppComparison(params: {
+  month: number;
+  year: number;
+}): Promise<import("@/types").HppRecipeVsActualResponse> {
+  const res = await api.get<import("@/types").HppRecipeVsActualResponse>("/inventory/hpp-comparison", {
+    params,
+  });
+  return res.data;
+}
+
+export async function getInventoryAccountingMode(): Promise<import("@/types").InventoryAccountingModeResponse> {
+  const res = await api.get<import("@/types").InventoryAccountingModeResponse>("/inventory/accounting-mode");
+  return res.data;
+}
+
+export async function setInventoryAccountingMode(payload: {
+  mode: "parallel" | "ledger";
+  cutover_date?: string;
+}): Promise<import("@/types").InventoryAccountingModeResponse> {
+  const res = await api.post<import("@/types").InventoryAccountingModeResponse>(
+    "/inventory/accounting-mode",
+    payload
+  );
+  return res.data;
+}
+

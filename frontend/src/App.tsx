@@ -76,6 +76,7 @@ const AiChatFullPage = React.lazy(() => import("@/components/ai-chat/AiChatFullP
 const AiChatWidget = React.lazy(() => import("@/components/ai-chat/AiChatWidget").then(m => ({ default: m.AiChatWidget })));
 const ProductionTab = React.lazy(() => import("@/components/production/ProductionTab").then(m => ({ default: m.ProductionTab })));
 const StorefrontOpnameTab = React.lazy(() => import("@/components/opname/StorefrontOpnameTab").then(m => ({ default: m.StorefrontOpnameTab })));
+const MaterialInventoryTab = React.lazy(() => import("@/components/inventory/MaterialInventoryTab").then(m => ({ default: m.MaterialInventoryTab })));
 
 function TabLoadingFallback() {
   return (
@@ -166,7 +167,7 @@ function MainDashboardApp() {
   const supplierMatch = pathname.match(/^\/suppliers\/(\d+)$/);
   const selectedSupplierId = supplierMatch ? parseInt(supplierMatch[1], 10) : null;
 
-  let activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "config" | "ai-chat" = "overview";
+  let activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "stok-bahan" | "config" | "ai-chat" = "overview";
   if (selectedSupplierId) {
     activeTab = "supplier-detail";
   } else if (pathname === "/suppliers") {
@@ -197,6 +198,8 @@ function MainDashboardApp() {
     activeTab = "produksi";
   } else if (pathname === "/opname-etalase" || pathname === "/opname") {
     activeTab = "opname-etalase";
+  } else if (pathname === "/stok-bahan" || pathname === "/inventory-bahan") {
+    activeTab = "stok-bahan";
   } else if (pathname === "/tukar-cash-ongkir") {
     activeTab = "tukar-cash-ongkir";
   } else if (
@@ -219,7 +222,7 @@ function MainDashboardApp() {
     activeTab = "overview";
   }
 
-  const handleTabChange = (tab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "config" | "ai-chat") => {
+  const handleTabChange = (tab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "stok-bahan" | "config" | "ai-chat") => {
     if (tab === "overview") {
       navigate("/");
     } else {
@@ -2269,6 +2272,23 @@ function MainDashboardApp() {
                   defaultMonth={monthStart}
                   defaultYear={year}
                   defaultActorName={authData?.user || authData?.username || "Staf Etalase"}
+                />
+              </React.Suspense>
+            )}
+
+            {/* Hub 2D: Stok Bahan Baku & Opname Gudang */}
+            {activeTab === "stok-bahan" && authData?.authenticated && (
+              <React.Suspense fallback={<TabLoadingFallback />}>
+                <MaterialInventoryTab
+                  userRole={userRole}
+                  categories={categories}
+                  units={activeUnits}
+                  defaultMonth={monthStart}
+                  defaultYear={year}
+                  defaultActorName={authData?.user || authData?.username || "Gudang"}
+                  onNavigateToRequests={() =>
+                    navigate(isOwner ? "/approval" : isPurchasing ? "/purchasing" : "/requests")
+                  }
                 />
               </React.Suspense>
             )}

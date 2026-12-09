@@ -2168,4 +2168,5 @@ async def get_accounting_report(
         "arus_kas": arus_kas,
         "analisis": analisis,
         "all_accounts": all_account_lines,
+        "inventory_parallel": ext.get("inventory_parallel"),
     }

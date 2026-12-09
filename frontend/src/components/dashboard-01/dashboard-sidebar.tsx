@@ -15,6 +15,7 @@ import {
   ListChecks,
   ChefHat,
   ClipboardCheck,
+  Boxes,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -75,6 +76,7 @@ export type DashboardTab =
   | "gudang"
   | "produksi"
   | "opname-etalase"
+  | "stok-bahan"
   | "config"
   | "ai-chat";
 
@@ -404,6 +406,14 @@ export function DashboardSidebar({
           },
         ]
       : []),
+    {
+      id: "stok-bahan",
+      label: "Stok Bahan",
+      subtitle: "Saldo Bahan, Lot FEFO, & Opname Gudang",
+      icon: Boxes,
+      isActive: activeTab === "stok-bahan",
+      onClick: () => handleSelectTab("stok-bahan"),
+    },
   ];
 
   const businessItems: SidebarNavItemConfig[] = [];

@@ -1239,6 +1239,12 @@ async def receive_warehouse_item(
     req = await sync_purchase_request_lifecycle_status(db, item.request_id)
     all_received = bool(req and req.status in ("RECEIVED", "FULFILLED"))
 
+    try:
+        from app.services.inventory_service import sync_pr_item_warehouse_receipt
+        await sync_pr_item_warehouse_receipt(db, item, actor=received_by or "Gudang")
+    except Exception as inv_err:
+        logger.warning("Gagal menyinkronkan penerimaan gudang ke ledger stok: %s", inv_err)
+
     await db.commit()
     item = await _get_item_with_request(db, item.id) or item
     fresh_req = await get_purchase_request_by_id(db, item.request_id)
@@ -1277,6 +1283,20 @@ async def delete_purchase_request(
         f"{it.item_name} ({float(it.qty):g} {it.unit})"
         for it in (req.items or [])
     ] or ([f"{req.item_name} ({float(req.qty):g} {req.unit})"] if req.item_name else [])
+
+    try:
+        from app.services.inventory_service import reverse_movements_by_ref
+        for it in (req.items or []):
+            await reverse_movements_by_ref(
+                db,
+                ref_type="pr_item",
+                ref_id=it.id,
+                reversal_date=req.request_date,
+                actor=actor,
+                reason=f"Hapus request belanja {req_number}",
+            )
+    except Exception as inv_err:
+        logger.warning("Gagal membalik ledger stok saat hapus request belanja: %s", inv_err)
 
     await db.delete(req)
     await db.commit()

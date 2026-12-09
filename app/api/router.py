@@ -29,6 +29,7 @@ from app.api.inventory_adjustments import router as inventory_adjustments_router
 from app.api.journal_adjustments import router as journal_adjustments_router
 from app.api.production import router as production_router
 from app.api.storefront_opname import router as storefront_opname_router
+from app.api.inventory import router as inventory_router
 
 api_router = APIRouter(prefix="/api/v1")
 
@@ -60,4 +61,5 @@ api_router.include_router(inventory_adjustments_router)
 api_router.include_router(journal_adjustments_router)
 api_router.include_router(production_router)
 api_router.include_router(storefront_opname_router)
+api_router.include_router(inventory_router)
 

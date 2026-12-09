@@ -40,6 +40,12 @@ from app.models.storefront_opname import (
     StorefrontOpnameSession,
     StorefrontOpnameLine,
 )
+from app.models.inventory import (
+    InventoryLot,
+    InventoryMovement,
+    MaterialOpnameSession,
+    MaterialOpnameLine,
+)
 
 __all__ = [
     "User",
@@ -91,5 +97,9 @@ __all__ = [
     "StorefrontSku",
     "StorefrontOpnameSession",
     "StorefrontOpnameLine",
+    "InventoryLot",
+    "InventoryMovement",
+    "MaterialOpnameSession",
+    "MaterialOpnameLine",
 ]
 

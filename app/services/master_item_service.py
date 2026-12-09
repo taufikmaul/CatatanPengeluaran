@@ -4,6 +4,7 @@ app/services/master_item_service.py — Layanan Katalog Nama Item Baku (Master I
 """
 import asyncio
 import re
+from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 from difflib import SequenceMatcher
@@ -1368,6 +1369,19 @@ async def match_and_normalize_extracted_items(
     return items
 
 
+NON_STOCKED_CATEGORIES = {
+    "gaji",
+    "sewa",
+    "listrik & air",
+    "marketing",
+    "maintenance",
+    "asset",
+    "ongkir",
+    "tukar cash",
+    "pajak",
+}
+
+
 async def create_master_item(
     db: AsyncSession,
     item_name: str,
@@ -1381,6 +1395,8 @@ async def create_master_item(
     satuan_resep: str | None = None,
     konversi_resep: float | None = None,
     packagings: list[dict[str, Any]] | None = None,
+    is_stocked: bool | None = None,
+    min_stock: float | None = None,
 ) -> MasterItem:
     """Buat satu MasterItem baru atau update jika nama sudah ada."""
     clean_name = item_name.strip()
@@ -1390,6 +1406,11 @@ async def create_master_item(
     clean_konv = (
         round(float(konversi_resep), 6)
         if konversi_resep is not None and float(konversi_resep) > 0
+        else None
+    )
+    clean_min_stock = (
+        Decimal(str(round(float(min_stock), 4)))
+        if min_stock is not None and float(min_stock) >= 0
         else None
     )
 
@@ -1415,6 +1436,10 @@ async def create_master_item(
             existing.satuan_resep = norm_resep
         if clean_konv is not None:
             existing.konversi_resep = clean_konv
+        if is_stocked is not None:
+            existing.is_stocked = bool(is_stocked)
+        if clean_min_stock is not None:
+            existing.min_stock = clean_min_stock
         if not existing.satuan_resep and existing.konversi_resep is None:
             inf_u, inf_f = infer_recipe_unit_conversion(
                 existing.satuan_beli,
@@ -1437,9 +1462,16 @@ async def create_master_item(
         norm_resep = inf_u
         clean_konv = inf_f
 
+    resolved_cat = category if category in settings.valid_categories else "Bahan Kue"
+    resolved_stocked = (
+        bool(is_stocked)
+        if is_stocked is not None
+        else (resolved_cat.strip().lower() not in NON_STOCKED_CATEGORIES)
+    )
+
     item = MasterItem(
         item_name=clean_name,
-        category=category if category in settings.valid_categories else "Bahan Kue",
+        category=resolved_cat,
         default_supplier=(default_supplier or "-").strip() or "-",
         aliases=(aliases or "").strip(),
         satuan_beli=norm_beli,
@@ -1448,6 +1480,8 @@ async def create_master_item(
         satuan_ecer=norm_ecer,
         satuan_resep=norm_resep,
         konversi_resep=clean_konv,
+        is_stocked=resolved_stocked,
+        min_stock=clean_min_stock,
     )
     db.add(item)
     await db.flush()

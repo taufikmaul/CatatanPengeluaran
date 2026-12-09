@@ -327,6 +327,7 @@ async def create_production_batch(
     await db.flush()
 
     deficit_items: list[dict[str, Any]] = []
+    material_deficits: list[dict[str, Any]] = []
     warning_items: list[dict[str, Any]] = []
 
     for item in raw_entries:
@@ -422,6 +423,20 @@ async def create_production_batch(
                 )
             )
 
+        if not is_historical_backfill:
+            from app.services.inventory_service import sync_production_entry_consumption
+            mat_res = await sync_production_entry_consumption(
+                db,
+                entry,
+                is_historical_backfill=is_historical_backfill,
+                menus_by_id=menus_by_id,
+                actor=actor,
+            )
+            if mat_res.get("material_deficits"):
+                material_deficits.extend(mat_res["material_deficits"])
+            if mat_res.get("warnings"):
+                entry_warnings.extend(mat_res["warnings"])
+
         if entry_warnings:
             warning_items.append(
                 {
@@ -459,6 +474,7 @@ async def create_production_batch(
     return {
         "batch": serialize_production_batch(loaded_batch),
         "deficit_items": deficit_items,
+        "material_deficits": material_deficits,
         "warnings": warning_items,
     }
 
@@ -573,6 +589,17 @@ async def update_production_entry(
         )
 
     await db.flush()
+    from app.services.inventory_service import sync_production_entry_consumption
+    mat_res = await sync_production_entry_consumption(
+        db,
+        entry,
+        is_historical_backfill=is_historical_backfill,
+        menus_by_id=menus_by_id,
+        actor=actor,
+    )
+    if mat_res.get("warnings"):
+        warnings.extend(mat_res["warnings"])
+
     await record_expense_log(
         db,
         expense_id=None,
@@ -590,6 +617,7 @@ async def update_production_entry(
     return {
         "entry": serialize_production_entry(entry),
         "deficit_items": deficit_items,
+        "material_deficits": mat_res.get("material_deficits", []),
         "warnings": warnings,
     }
 
@@ -616,6 +644,15 @@ async def delete_production_entry(
         action="PRODUCTION_DELETE",
         actor=actor,
         details={"deleted_entry": snap},
+    )
+    from app.services.inventory_service import reverse_movements_by_ref
+    await reverse_movements_by_ref(
+        db,
+        ref_type="production_entry",
+        ref_id=entry.id,
+        reversal_date=entry.production_date,
+        actor=actor,
+        reason=f"Hapus produksi #{entry.id}",
     )
     await db.delete(entry)
     await db.flush()

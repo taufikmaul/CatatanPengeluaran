@@ -160,4 +160,8 @@ class TestSchemaConsistency:
             "storefront_skus",
             "storefront_opname_sessions",
             "storefront_opname_lines",
+            "inventory_lots",
+            "inventory_movements",
+            "material_opname_sessions",
+            "material_opname_lines",
         }

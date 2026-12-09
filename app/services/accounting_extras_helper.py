@@ -5,7 +5,8 @@ sehingga persamaan Aset == Kewajiban + Ekuitas selalu seimbang lintas periode.
 """
 from __future__ import annotations
 
-from datetime import date
+import json
+from datetime import date, timedelta
 from typing import Any
 
 from sqlalchemy import and_, exists, func, select
@@ -15,15 +16,17 @@ from app.models.accounting_entry import AccountingEntry
 from app.models.employee_loan import EmployeeLoan, EmployeeLoanPayment
 from app.models.incoming_payment import IncomingPayment
 from app.models.incoming_transaction import IncomingTransaction
+from app.models.inventory import InventoryMovement
 from app.models.inventory_opname import InventoryOpname
 from app.models.journal_adjustment import JournalAdjustment, JournalAdjustmentLine
 from app.models.loan import LoanFacility, LoanInstallment
 from app.models.prepaid_expense import PrepaidAmortization, PrepaidExpense
+from app.models.system_setting import SystemSetting
 
 
-async def get_inventory_position_as_of(db: AsyncSession, cutoff_date: date) -> float:
+async def get_manual_inventory_position_as_of(db: AsyncSession, cutoff_date: date) -> float:
     """
-    Nilai persediaan bahan baku (< cutoff_date):
+    Nilai persediaan bahan baku manual (< cutoff_date):
     Mengambil nilai fisik `stock_opname` terakhir sebelum cutoff_date,
     dikurangi `waste_spoilage` yang terjadi setelah tanggal opname tsb hingga < cutoff_date.
     """
@@ -54,6 +57,71 @@ async def get_inventory_position_as_of(db: AsyncSession, cutoff_date: date) -> f
     )
     waste_after = float(waste_after_res.scalar() or 0.0)
     return max(0.0, round(base_val - waste_after, 2))
+
+
+async def get_ledger_inventory_position_as_of(db: AsyncSession, cutoff_date: date) -> float:
+    """Nilai persediaan bahan baku berbasis ledger mutasi inventory (< cutoff_date)."""
+    res = await db.execute(
+        select(func.coalesce(func.sum(InventoryMovement.value_delta), 0.0)).where(
+            InventoryMovement.movement_date < cutoff_date
+        )
+    )
+    val = float(res.scalar() or 0.0)
+    return max(0.0, round(val, 2))
+
+
+async def get_inventory_accounting_config(db: AsyncSession) -> dict[str, Any]:
+    """Ambil konfigurasi mode persediaan akuntansi ('parallel' atau 'ledger') beserta snapshot periode terkunci."""
+    mode_row = await db.get(SystemSetting, "inventory_accounting_mode")
+    cut_row = await db.get(SystemSetting, "inventory_accounting_cutover_date")
+    snap_row = await db.get(SystemSetting, "inventory_locked_period_snapshots")
+
+    mode_val = (mode_row.value or "parallel").strip().lower() if mode_row else "parallel"
+    if mode_val not in ("parallel", "ledger"):
+        mode_val = "parallel"
+
+    cutover_str = (cut_row.value or "").strip() if cut_row else ""
+    snapshots: dict[str, float] = {}
+    if snap_row and snap_row.value:
+        try:
+            parsed = json.loads(snap_row.value)
+            if isinstance(parsed, dict):
+                snapshots = {str(k): float(v) for k, v in parsed.items()}
+        except Exception:
+            snapshots = {}
+
+    return {
+        "mode": mode_val,
+        "cutover_date": cutover_str or None,
+        "locked_snapshots": snapshots,
+    }
+
+
+async def get_inventory_position_as_of(db: AsyncSession, cutoff_date: date) -> float:
+    """
+    Nilai persediaan bahan baku (< cutoff_date) sesuai mode akuntansi aktif:
+    - parallel (default): tetap memakai nilai Stock Opname manual.
+    - ledger: membaca saldo ledger, sambil membekukan periode terkunci & periode sebelum cutover.
+    """
+    manual_val = await get_manual_inventory_position_as_of(db, cutoff_date)
+    cfg = await get_inventory_accounting_config(db)
+    if cfg["mode"] != "ledger":
+        return manual_val
+
+    period_end_day = cutoff_date - timedelta(days=1)
+    period_key = f"{period_end_day.year:04d}-{period_end_day.month:02d}"
+    if period_key in cfg["locked_snapshots"]:
+        return round(float(cfg["locked_snapshots"][period_key]), 2)
+
+    if cfg["cutover_date"]:
+        try:
+            cut_d = date.fromisoformat(cfg["cutover_date"][:10])
+            if period_end_day < cut_d:
+                return manual_val
+        except Exception:
+            pass
+
+    return await get_ledger_inventory_position_as_of(db, cutoff_date)
 
 
 async def _get_incoming_ar_dp_state(db: AsyncSession, cutoff_date: date) -> dict[str, float]:
@@ -414,12 +482,62 @@ async def compute_period_accounting_deltas(
     loan_in_period = round(c_end["loan_disbursed_cum"] - c_start["loan_disbursed_cum"], 2)
     loan_principal_out_period = round(c_end["loan_principal_paid_cum"] - c_start["loan_principal_paid_cum"], 2)
 
+    inv_cfg = await get_inventory_accounting_config(db)
+    manual_start = await get_manual_inventory_position_as_of(db, start_date)
+    manual_end = await get_manual_inventory_position_as_of(db, end_date)
+    ledger_start = await get_ledger_inventory_position_as_of(db, start_date)
+    ledger_end = await get_ledger_inventory_position_as_of(db, end_date)
+
+    ledger_waste_res = await db.execute(
+        select(func.coalesce(func.sum(InventoryMovement.value_delta), 0.0)).where(
+            and_(
+                InventoryMovement.movement_type == "waste",
+                InventoryMovement.is_reversed.is_(False),
+                InventoryMovement.ref_type != "inventory_opname",
+                InventoryMovement.movement_date >= start_date,
+                InventoryMovement.movement_date < end_date,
+            )
+        )
+    )
+    ledger_waste_period = round(abs(float(ledger_waste_res.scalar() or 0.0)), 2)
+
+    effective_waste = waste_in_period
+    is_ledger_active_for_period = False
+    if inv_cfg["mode"] == "ledger":
+        period_end_day = end_date - timedelta(days=1)
+        period_key = f"{period_end_day.year:04d}-{period_end_day.month:02d}"
+        is_locked_snap = period_key in inv_cfg["locked_snapshots"]
+        is_pre_cutover = False
+        if inv_cfg["cutover_date"]:
+            try:
+                is_pre_cutover = period_end_day < date.fromisoformat(inv_cfg["cutover_date"][:10])
+            except Exception:
+                is_pre_cutover = False
+        if not is_locked_snap and not is_pre_cutover:
+            is_ledger_active_for_period = True
+            effective_waste = round(waste_in_period + ledger_waste_period, 2)
+
     inv_hpp_delta = round(c_start["inventory_asset"] - c_end["inventory_asset"], 2)
     waste_expense_recognized = 0.0
     inv_stock_adjustment = inv_hpp_delta
-    if waste_in_period > 0 and inv_hpp_delta > 0:
+    if is_ledger_active_for_period:
+        if effective_waste > 0:
+            waste_expense_recognized = round(effective_waste, 2)
+            inv_stock_adjustment = round(inv_hpp_delta - waste_expense_recognized, 2)
+    elif waste_in_period > 0 and inv_hpp_delta > 0:
         waste_expense_recognized = min(waste_in_period, inv_hpp_delta)
         inv_stock_adjustment = round(inv_hpp_delta - waste_expense_recognized, 2)
+
+    inventory_parallel = {
+        "mode": inv_cfg["mode"],
+        "cutover_date": inv_cfg["cutover_date"],
+        "manual_start": manual_start,
+        "manual_end": manual_end,
+        "ledger_start": ledger_start,
+        "ledger_end": ledger_end,
+        "variance_end": round(ledger_end - manual_end, 2),
+        "ledger_waste_period": ledger_waste_period,
+    }
 
     return {
         "c_start": c_start,
@@ -454,4 +572,5 @@ async def compute_period_accounting_deltas(
         "tax_cash_out": round(tax_cash_out, 2),
         "deposit_cash_out": round(deposit_cash_out, 2),
         "deposit_cash_in": round(deposit_cash_in, 2),
+        "inventory_parallel": inventory_parallel,
     }

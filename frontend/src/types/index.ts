@@ -720,6 +720,8 @@ export interface MasterItem {
   satuan_ecer?: string;
   satuan_resep?: string | null;
   konversi_resep?: number | null;
+  is_stocked?: boolean;
+  min_stock?: number | null;
   recipe_unit_price?: number | null;
   packagings?: MasterItemPackaging[];
   last_unit_price: number;
@@ -808,6 +810,8 @@ export interface ItemSuggestion {
   satuan_ecer?: string;
   satuan_resep?: string | null;
   konversi_resep?: number | null;
+  is_stocked?: boolean;
+  min_stock?: number | null;
   recipe_unit_price?: number | null;
   packagings?: MasterItemPackaging[];
   last_unit_price: number;
@@ -3705,6 +3709,207 @@ export interface StorefrontOpnameDashboardResponse {
     top_skus: StorefrontOpnameSkuRecapRow[];
     anomaly_days: StorefrontOpnameAnomalyDay[];
   };
+}
+
+export interface InventoryStockItem {
+  master_item_id: number;
+  item_name: string;
+  category: string;
+  is_stocked: boolean;
+  base_unit: string;
+  satuan_beli: string;
+  qty_base: number;
+  value_total: number;
+  avg_cost_base: number;
+  min_stock: number | null;
+  is_low_stock: boolean;
+  is_deficit: boolean;
+  active_lot_count: number;
+  nearest_expired_date: string | null;
+  is_expiring_soon: boolean;
+  last_movement_date: string | null;
+}
+
+export interface InventoryStockSummary {
+  tracked_items: number;
+  total_value: number;
+  low_stock_count: number;
+  deficit_count: number;
+  expiring_soon_count: number;
+}
+
+export interface InventoryStockOverviewResponse {
+  ok: boolean;
+  can_view_financial: boolean;
+  summary: InventoryStockSummary;
+  items: InventoryStockItem[];
+}
+
+export interface InventoryMovementRow {
+  id: number;
+  movement_date: string;
+  movement_type: string;
+  qty_base: number;
+  base_unit: string;
+  unit_cost_base: number;
+  value_delta: number;
+  lot_id: number | null;
+  ref_type: string;
+  ref_id: number | null;
+  is_reversed: boolean;
+  notes: string;
+  actor: string;
+  created_at: string | null;
+}
+
+export interface InventoryLotRow {
+  id: number;
+  lot_code: string;
+  received_date: string;
+  expired_date: string | null;
+  qty_initial: number;
+  qty_remaining: number;
+  base_unit: string;
+  unit_cost_base: number;
+  source_ref_type: string;
+  source_ref_id: number | null;
+}
+
+export interface InventoryItemLedgerResponse {
+  ok: boolean;
+  can_view_financial: boolean;
+  item: {
+    master_item_id: number;
+    item_name: string;
+    category: string;
+    base_unit: string;
+    qty_base: number;
+    value_total: number;
+    avg_cost_base: number;
+    min_stock: number | null;
+    is_stocked: boolean;
+  };
+  movements: InventoryMovementRow[];
+  lots: InventoryLotRow[];
+}
+
+export interface MaterialOpnameLineRow {
+  id: number;
+  master_item_id: number;
+  item_name: string;
+  category: string;
+  base_unit: string;
+  input_qty: number;
+  input_unit: string;
+  expected_qty: number;
+  physical_qty: number;
+  variance_qty: number;
+  unit_cost_base: number;
+  variance_value: number;
+  is_anomaly: boolean;
+  is_anomaly_confirmed: boolean;
+  notes: string;
+}
+
+export interface MaterialOpnameSessionRow {
+  id: number;
+  opname_date: string | null;
+  title: string;
+  category_filter: string | null;
+  status: string;
+  performed_by: string;
+  actor: string;
+  notes: string;
+  inventory_opname_id: number | null;
+  total_expected_value: number;
+  total_physical_value: number;
+  total_variance_value: number;
+  submitted_at: string | null;
+  line_count: number;
+  lines: MaterialOpnameLineRow[];
+}
+
+export interface InventoryLowStockAlertItem {
+  master_item_id: number;
+  item_name: string;
+  category: string;
+  base_unit: string;
+  current_qty: number;
+  min_stock: number;
+  deficit_qty: number;
+  suggested_order_qty: number;
+  order_unit: string;
+  default_supplier: string;
+  has_open_pr: boolean;
+}
+
+export interface InventoryExpiringLotItem {
+  lot_id: number;
+  lot_code: string;
+  master_item_id: number;
+  item_name: string;
+  qty_remaining: number;
+  base_unit: string;
+  received_date: string;
+  expired_date: string;
+  days_left: number;
+  status: "expired" | "expiring_soon";
+}
+
+export interface InventoryAlertsResponse {
+  ok: boolean;
+  as_of_date: string;
+  expiry_days_ahead: number;
+  low_stock_items: InventoryLowStockAlertItem[];
+  expiring_lots: InventoryExpiringLotItem[];
+}
+
+export interface InventoryParallelSnapshot {
+  mode: "parallel" | "ledger";
+  cutover_date: string | null;
+  manual_start: number;
+  manual_end: number;
+  ledger_start: number;
+  ledger_end: number;
+  variance_end: number;
+  ledger_waste_period: number;
+}
+
+export interface HppRecipeVsActualResponse {
+  ok: boolean;
+  start_date: string;
+  end_date: string;
+  totals: {
+    theoretical_cost: number;
+    actual_production_cost: number;
+    waste_cost: number;
+    opname_shrinkage_cost: number;
+    actual_total_cost: number;
+    variance_cost: number;
+  };
+  items: Array<{
+    master_item_id: number;
+    item_name: string;
+    base_unit: string;
+    theoretical_qty: number;
+    theoretical_cost: number;
+    actual_production_qty: number;
+    actual_production_cost: number;
+    waste_qty: number;
+    waste_cost: number;
+    opname_shrinkage_qty: number;
+    opname_shrinkage_cost: number;
+    actual_total_cost: number;
+    variance_cost: number;
+  }>;
+  inventory_parallel: InventoryParallelSnapshot | null;
+}
+
+export interface InventoryAccountingModeResponse {
+  ok: boolean;
+  mode: "parallel" | "ledger";
+  cutover_date: string | null;
+  locked_snapshots: Record<string, number>;
 }
 
 

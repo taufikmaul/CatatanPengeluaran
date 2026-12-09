@@ -45,7 +45,7 @@ import { formatRupiah } from "@/lib/formatters";
 import { BackgroundQueuePopover } from "@/components/common/BackgroundQueuePopover";
 
 export interface DashboardHeaderProps {
-  activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "config" | "ai-chat";
+  activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "stok-bahan" | "config" | "ai-chat";
   month: number;
   monthEnd?: number;
   year: number;
@@ -152,6 +152,7 @@ export function DashboardHeader({
     gudang: "Gudang & Penerimaan Barang",
     produksi: "Catatan Produksi Dapur",
     "opname-etalase": "Opname Etalase Harian",
+    "stok-bahan": "Stok Bahan Baku & Opname Gudang",
     config: "Konfigurasi Sistem",
     "ai-chat": "Asisten AI Keuangan",
   };
@@ -171,6 +172,7 @@ export function DashboardHeader({
     gudang: { hub: "Alur Pengadaan", sub: "Penerimaan Gudang", mobileSub: "Gudang" },
     produksi: { hub: "Operasional Dapur", sub: "Catatan Produksi", mobileSub: "Produksi" },
     "opname-etalase": { hub: "Operasional Etalase", sub: "Opname Etalase", mobileSub: "Opname" },
+    "stok-bahan": { hub: "Operasional Gudang", sub: "Stok Bahan Baku", mobileSub: "Stok Bahan" },
     master: { hub: "Katalog & Margin", sub: "Item & Satuan" },
     menus: { hub: "Katalog & Margin", sub: "Menu & Resep HPP", mobileSub: "Menu HPP" },
     suppliers: { hub: "Katalog & Margin", sub: "Supplier & Toko", mobileSub: "Supplier" },

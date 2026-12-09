@@ -680,6 +680,7 @@ class AccountingReportResponse(BaseModel):
     arus_kas: ArusKasReport
     analisis: AccountingAnalysis
     all_accounts: list[AccountLineItem]
+    inventory_parallel: dict[str, Any] | None = None
 
 
 class DailyCashflowRow(BaseModel):
@@ -770,6 +771,8 @@ class MasterItemCreate(BaseModel):
     satuan_ecer: str = "Pcs"
     satuan_resep: str | None = None
     konversi_resep: float | None = Field(None, gt=0)
+    is_stocked: bool | None = None
+    min_stock: float | None = Field(None, ge=0)
     packagings: list[MasterItemPackagingCreate] | None = None
 
 
@@ -784,6 +787,8 @@ class MasterItemUpdate(BaseModel):
     satuan_ecer: str | None = None
     satuan_resep: str | None = None
     konversi_resep: float | None = Field(None, gt=0)
+    is_stocked: bool | None = None
+    min_stock: float | None = Field(None, ge=0)
     packagings: list[MasterItemPackagingCreate] | None = None
 
 
@@ -806,6 +811,8 @@ class MasterItemResponse(BaseModel):
     satuan_ecer: str = "Pcs"
     satuan_resep: str | None = None
     konversi_resep: float | None = None
+    is_stocked: bool = True
+    min_stock: float | None = None
     recipe_unit_price: float | None = None
     last_unit_price: float = 0.0
     last_supplier: str = "-"

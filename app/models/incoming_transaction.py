@@ -99,6 +99,12 @@ class IncomingTransactionItem(Base):
     product_group: Mapped[str | None] = mapped_column(String(100), nullable=True)
     product_name: Mapped[str] = mapped_column(String(255), nullable=False)
     sku: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    menu_product_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("menu_products.id", name="fk_incoming_tx_items_menu_product_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     qty: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
     modifier: Mapped[str | None] = mapped_column(Text, nullable=True)
     unit_price: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
@@ -107,3 +113,4 @@ class IncomingTransactionItem(Base):
     discount_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
 
     transaction: Mapped["IncomingTransaction"] = relationship("IncomingTransaction", back_populates="items")
+    menu_product = relationship("MenuProduct", foreign_keys=[menu_product_id], lazy="noload")
