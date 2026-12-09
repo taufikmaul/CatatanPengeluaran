@@ -16,6 +16,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.menu_product import MenuIngredient, MenuProduct
+from app.models.production import ProductionEntry
 from app.models.storefront_opname import (
     StorefrontOpnameLine,
     StorefrontOpnameSession,
@@ -29,6 +31,11 @@ from app.services.general_reports_service import (
     resolve_period,
     safe_pct,
 )
+from app.services.menu_product_service import (
+    default_anon_prefix,
+    generate_next_anonymous_code,
+    get_existing_anonymous_codes,
+)
 
 STOREFRONT_CATEGORIES: tuple[str, ...] = (
     "Dessert Box Mini",
@@ -39,65 +46,67 @@ STOREFRONT_CATEGORIES: tuple[str, ...] = (
     "Baked Cheese Cake",
     "Mille Crepes",
     "Dubai",
+    "Produk 1/2 Jadi",
 )
 
 # Baseline 47 SKU aktif dari tab Des 2026 Google Sheets STOCK PRODUK HISTORYCAKE
+# Setiap SKU terhubung 1-ke-1 ke MenuProduct kanonik di tabel menu_products (`menu_name`).
 DEFAULT_STOREFRONT_SKUS: tuple[dict[str, Any], ...] = (
     # 1. Dessert Box Mini (11)
-    {"code": "SF-001", "name": "Banoffe", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000},
-    {"code": "SF-002", "name": "Belgian Choco", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000},
-    {"code": "SF-003", "name": "Blackforest", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000},
-    {"code": "SF-004", "name": "Blueberry Oreo Cheese Cake", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000},
-    {"code": "SF-005", "name": "Classic Tiramisu", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000},
-    {"code": "SF-006", "name": "Double Cheese", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000},
-    {"code": "SF-007", "name": "Durian Choco", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000},
-    {"code": "SF-008", "name": "Eclair Matcha", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000},
-    {"code": "SF-009", "name": "Red Velvet", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000},
-    {"code": "SF-010", "name": "Strawberry Cheese Cake", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000},
-    {"code": "SF-011", "name": "Tiramisu Choco", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000},
+    {"code": "SF-001", "name": "Banoffe", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000, "menu_name": "Dessert Box - Banoffe"},
+    {"code": "SF-002", "name": "Belgian Choco", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000, "menu_name": "Dessert Box - Belgian Choco"},
+    {"code": "SF-003", "name": "Blackforest", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000, "menu_name": "Dessert Box - Blackforest"},
+    {"code": "SF-004", "name": "Blueberry Oreo Cheese Cake", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000, "menu_name": "Dessert Box - Oreo Blueberry Cheese"},
+    {"code": "SF-005", "name": "Classic Tiramisu", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000, "menu_name": "Dessert Box - Classic Tiramisu"},
+    {"code": "SF-006", "name": "Double Cheese", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000, "menu_name": "Dessert Box - Double Cheese"},
+    {"code": "SF-007", "name": "Durian Choco", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000, "menu_name": "Dessert Box - Durian"},
+    {"code": "SF-008", "name": "Eclair Matcha", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000, "menu_name": "Dessert Box - Eclair Cake Matcha"},
+    {"code": "SF-009", "name": "Red Velvet", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000, "menu_name": "Dessert Box - Red Velvet"},
+    {"code": "SF-010", "name": "Strawberry Cheese Cake", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000, "menu_name": "Dessert Box - Strawberry Cheese"},
+    {"code": "SF-011", "name": "Tiramisu Choco", "category": "Dessert Box Mini", "unit": "pcs", "default_price": 25000, "menu_name": "Dessert Box - Tiramisu Choco"},
     # 2. Soft Cookies (4)
-    {"code": "SF-012", "name": "Red Velvet Cookies", "category": "Soft Cookies", "unit": "pcs", "default_price": 22000},
-    {"code": "SF-013", "name": "Classic Cookies", "category": "Soft Cookies", "unit": "pcs", "default_price": 22000},
-    {"code": "SF-014", "name": "Matcha Cookies", "category": "Soft Cookies", "unit": "pcs", "default_price": 22000},
-    {"code": "SF-015", "name": "Double Choco Cookies", "category": "Soft Cookies", "unit": "pcs", "default_price": 22000},
+    {"code": "SF-012", "name": "Red Velvet Cookies", "category": "Soft Cookies", "unit": "pcs", "default_price": 22000, "menu_name": "Soft Cookies - Red Velvet"},
+    {"code": "SF-013", "name": "Classic Cookies", "category": "Soft Cookies", "unit": "pcs", "default_price": 22000, "menu_name": "Soft Cookies - Classic"},
+    {"code": "SF-014", "name": "Matcha Cookies", "category": "Soft Cookies", "unit": "pcs", "default_price": 22000, "menu_name": "Soft Cookies - Matcha"},
+    {"code": "SF-015", "name": "Double Choco Cookies", "category": "Soft Cookies", "unit": "pcs", "default_price": 22000, "menu_name": "Soft Cookies - Double Choco"},
     # 3. Cake Ready (13 varian aktif Des 2026)
-    {"code": "SF-016", "name": "Short Mini Cake - Belgian Choco (Short Gold)", "category": "Cake Ready", "parent_group": "Short Mini Cake", "unit": "pcs", "default_price": 110000, "is_seasonal_variant": True},
-    {"code": "SF-017", "name": "Short Mini Cake - Red Velvet (Crown Genevieve)", "category": "Cake Ready", "parent_group": "Short Mini Cake", "unit": "pcs", "default_price": 110000, "is_seasonal_variant": True},
-    {"code": "SF-018", "name": "Short Mini Cake - Fresh Strawberry Chantily", "category": "Cake Ready", "parent_group": "Short Mini Cake", "unit": "pcs", "default_price": 110000, "is_seasonal_variant": True},
-    {"code": "SF-019", "name": "Lunch Box Cake - Tiramisu Choco (Blue Desember)", "category": "Cake Ready", "parent_group": "Lunch Box Cake", "unit": "pcs", "default_price": 90000, "is_seasonal_variant": True},
-    {"code": "SF-020", "name": "Lunch Box Cake - Vanilla Cheese (Arunika)", "category": "Cake Ready", "parent_group": "Lunch Box Cake", "unit": "pcs", "default_price": 90000, "is_seasonal_variant": True},
-    {"code": "SF-021", "name": "Tall Mini Cake - Mocca Choco Crunchy (Champagne Beige)", "category": "Cake Ready", "parent_group": "Tall Mini Cake", "unit": "pcs", "default_price": 150000, "is_seasonal_variant": True},
-    {"code": "SF-022", "name": "Medium Cake - Fresh Choco Chantily (Choco Dream)", "category": "Cake Ready", "parent_group": "Medium Cake", "unit": "pcs", "default_price": 215000, "is_seasonal_variant": True},
-    {"code": "SF-023", "name": "Medium Cake - Strawberry Cheese (Pinky Garden)", "category": "Cake Ready", "parent_group": "Medium Cake", "unit": "pcs", "default_price": 215000, "is_seasonal_variant": True},
-    {"code": "SF-024", "name": "Bouquet Flower Cake - Tiramisu Choco (Violet Blossom)", "category": "Cake Ready", "parent_group": "Bouquet Flower Cake", "unit": "pcs", "default_price": 150000, "is_seasonal_variant": True},
-    {"code": "SF-025", "name": "Bouquet Flower Cake - Red Velvet (Pink Blossom)", "category": "Cake Ready", "parent_group": "Bouquet Flower Cake", "unit": "pcs", "default_price": 150000, "is_seasonal_variant": True},
-    {"code": "SF-026", "name": "Bogel Cake - Belgian Choco (Mini Gold)", "category": "Cake Ready", "parent_group": "Bogel Cake", "unit": "pcs", "default_price": 40000, "is_seasonal_variant": True},
-    {"code": "SF-027", "name": "Bogel Cake - Vanilla Cheese (Kencana)", "category": "Cake Ready", "parent_group": "Bogel Cake", "unit": "pcs", "default_price": 40000, "is_seasonal_variant": True},
-    {"code": "SF-028", "name": "Bogel Cake - Mocha Choco (Desy)", "category": "Cake Ready", "parent_group": "Bogel Cake", "unit": "pcs", "default_price": 40000, "is_seasonal_variant": True},
+    {"code": "SF-016", "name": "Short Mini Cake - Belgian Choco (Short Gold)", "category": "Cake Ready", "parent_group": "Short Mini Cake", "unit": "pcs", "default_price": 110000, "is_seasonal_variant": True, "menu_name": "Short Mini Cake - Belgian Choco"},
+    {"code": "SF-017", "name": "Short Mini Cake - Red Velvet (Crown Genevieve)", "category": "Cake Ready", "parent_group": "Short Mini Cake", "unit": "pcs", "default_price": 110000, "is_seasonal_variant": True, "menu_name": "Short Mini Cake - Red Velvet"},
+    {"code": "SF-018", "name": "Short Mini Cake - Fresh Strawberry Chantily", "category": "Cake Ready", "parent_group": "Short Mini Cake", "unit": "pcs", "default_price": 110000, "is_seasonal_variant": True, "menu_name": "Short Mini Cake - Strawberry Fresh Cream"},
+    {"code": "SF-019", "name": "Lunch Box Cake - Tiramisu Choco (Blue Desember)", "category": "Cake Ready", "parent_group": "Lunch Box Cake", "unit": "pcs", "default_price": 90000, "is_seasonal_variant": True, "menu_name": "Lunch Box Cake - Tiramisu Choco"},
+    {"code": "SF-020", "name": "Lunch Box Cake - Vanilla Cheese (Arunika)", "category": "Cake Ready", "parent_group": "Lunch Box Cake", "unit": "pcs", "default_price": 90000, "is_seasonal_variant": True, "menu_name": "Lunch Box Cake - Vanilla Cheese"},
+    {"code": "SF-021", "name": "Tall Mini Cake - Mocca Choco Crunchy (Champagne Beige)", "category": "Cake Ready", "parent_group": "Tall Mini Cake", "unit": "pcs", "default_price": 150000, "is_seasonal_variant": True, "menu_name": "Tall Cake - Mocca Choco"},
+    {"code": "SF-022", "name": "Medium Cake - Fresh Choco Chantily (Choco Dream)", "category": "Cake Ready", "parent_group": "Medium Cake", "unit": "pcs", "default_price": 215000, "is_seasonal_variant": True, "menu_name": "Medium Cake - Fresh Choco Chantily"},
+    {"code": "SF-023", "name": "Medium Cake - Strawberry Cheese (Pinky Garden)", "category": "Cake Ready", "parent_group": "Medium Cake", "unit": "pcs", "default_price": 215000, "is_seasonal_variant": True, "menu_name": "Medium Cake - Strawberry Cheese"},
+    {"code": "SF-024", "name": "Bouquet Flower Cake - Tiramisu Choco (Violet Blossom)", "category": "Cake Ready", "parent_group": "Bouquet Flower Cake", "unit": "pcs", "default_price": 150000, "is_seasonal_variant": True, "menu_name": "Bouquet Cake - Tiramisu Choco"},
+    {"code": "SF-025", "name": "Bouquet Flower Cake - Red Velvet (Pink Blossom)", "category": "Cake Ready", "parent_group": "Bouquet Flower Cake", "unit": "pcs", "default_price": 150000, "is_seasonal_variant": True, "menu_name": "Bouquet Cake - Red Velvet"},
+    {"code": "SF-026", "name": "Bogel Cake - Belgian Choco (Mini Gold)", "category": "Cake Ready", "parent_group": "Bogel Cake", "unit": "pcs", "default_price": 40000, "is_seasonal_variant": True, "menu_name": "Bogel Cake - Belgian Choco"},
+    {"code": "SF-027", "name": "Bogel Cake - Vanilla Cheese (Kencana)", "category": "Cake Ready", "parent_group": "Bogel Cake", "unit": "pcs", "default_price": 40000, "is_seasonal_variant": True, "menu_name": "Bogel Cake - Vanilla Cheese"},
+    {"code": "SF-028", "name": "Bogel Cake - Mocha Choco (Desy)", "category": "Cake Ready", "parent_group": "Bogel Cake", "unit": "pcs", "default_price": 40000, "is_seasonal_variant": True, "menu_name": "Bogel Cake - Mocca Choco"},
     # 4. Petite Cake (4)
-    {"code": "SF-029", "name": "Choco Berry", "category": "Petite Cake", "parent_group": "Petite Cake", "unit": "pcs", "default_price": 40000},
-    {"code": "SF-030", "name": "Strawberry Shortcake", "category": "Petite Cake", "parent_group": "Petite Cake", "unit": "pcs", "default_price": 40000},
-    {"code": "SF-031", "name": "Matcha Orange", "category": "Petite Cake", "parent_group": "Petite Cake", "unit": "pcs", "default_price": 40000},
-    {"code": "SF-032", "name": "Lychee Rose", "category": "Petite Cake", "parent_group": "Petite Cake", "unit": "pcs", "default_price": 40000},
+    {"code": "SF-029", "name": "Choco Berry", "category": "Petite Cake", "parent_group": "Petite Cake", "unit": "pcs", "default_price": 40000, "menu_name": "Petite - Choco Berry"},
+    {"code": "SF-030", "name": "Strawberry Shortcake", "category": "Petite Cake", "parent_group": "Petite Cake", "unit": "pcs", "default_price": 40000, "menu_name": "Petite - Strawberry Shortcake"},
+    {"code": "SF-031", "name": "Matcha Orange", "category": "Petite Cake", "parent_group": "Petite Cake", "unit": "pcs", "default_price": 40000, "menu_name": "Petite - Matcha Orange"},
+    {"code": "SF-032", "name": "Lychee Rose", "category": "Petite Cake", "parent_group": "Petite Cake", "unit": "pcs", "default_price": 40000, "menu_name": "Petite - Lychee Rose"},
     # 5. Fudgy Brownie (6)
-    {"code": "SF-033", "name": "Fudgy Brownie Dark Choco", "category": "Fudgy Brownie", "unit": "pcs", "default_price": 40000},
-    {"code": "SF-034", "name": "Fudgy Brownie Pistachio", "category": "Fudgy Brownie", "unit": "pcs", "default_price": 45000},
-    {"code": "SF-035", "name": "Fudgy Brownie Choco Cheese", "category": "Fudgy Brownie", "unit": "pcs", "default_price": 45000},
-    {"code": "SF-036", "name": "Fudgy Brownie Personal Dark Choco", "category": "Fudgy Brownie", "unit": "pcs", "default_price": 15000},
-    {"code": "SF-037", "name": "Fudgy Brownie Personal Pistachio", "category": "Fudgy Brownie", "unit": "pcs", "default_price": 18000},
-    {"code": "SF-038", "name": "Fudgy Brownie Personal Choco Cheese", "category": "Fudgy Brownie", "unit": "pcs", "default_price": 20000},
+    {"code": "SF-033", "name": "Fudgy Brownie Dark Choco", "category": "Fudgy Brownie", "unit": "pcs", "default_price": 40000, "menu_name": "Brownies - Dark Choco Reguler"},
+    {"code": "SF-034", "name": "Fudgy Brownie Pistachio", "category": "Fudgy Brownie", "unit": "pcs", "default_price": 45000, "menu_name": "Brownies - Pistachio Reguler"},
+    {"code": "SF-035", "name": "Fudgy Brownie Choco Cheese", "category": "Fudgy Brownie", "unit": "pcs", "default_price": 45000, "menu_name": "Brownies - Choco Cheese Reguler"},
+    {"code": "SF-036", "name": "Fudgy Brownie Personal Dark Choco", "category": "Fudgy Brownie", "unit": "pcs", "default_price": 15000, "menu_name": "Brownies - Dark Choco Personal"},
+    {"code": "SF-037", "name": "Fudgy Brownie Personal Pistachio", "category": "Fudgy Brownie", "unit": "pcs", "default_price": 18000, "menu_name": "Brownies - Pistachio Personal"},
+    {"code": "SF-038", "name": "Fudgy Brownie Personal Choco Cheese", "category": "Fudgy Brownie", "unit": "pcs", "default_price": 20000, "menu_name": "Brownies - Choco Cheese Personal"},
     # 6. Baked Cheese Cake (2)
-    {"code": "SF-039", "name": "Baked Cheese Reguler", "category": "Baked Cheese Cake", "unit": "pcs", "default_price": 110000},
-    {"code": "SF-040", "name": "Baked Cheese Personal", "category": "Baked Cheese Cake", "unit": "pcs", "default_price": 35000},
+    {"code": "SF-039", "name": "Baked Cheese Reguler", "category": "Baked Cheese Cake", "unit": "pcs", "default_price": 110000, "menu_name": "Baked Cheese - Regular"},
+    {"code": "SF-040", "name": "Baked Cheese Personal", "category": "Baked Cheese Cake", "unit": "pcs", "default_price": 35000, "menu_name": "Baked Cheese - Mini"},
     # 7. Mille Crepes (3, satuan slice)
-    {"code": "SF-041", "name": "Mille Crepes - Tiramisu", "category": "Mille Crepes", "unit": "slice", "default_price": 28000},
-    {"code": "SF-042", "name": "Mille Crepes - Matcha", "category": "Mille Crepes", "unit": "slice", "default_price": 28000},
-    {"code": "SF-043", "name": "Mille Crepes - Strawberry", "category": "Mille Crepes", "unit": "slice", "default_price": 28000},
+    {"code": "SF-041", "name": "Mille Crepes - Tiramisu", "category": "Mille Crepes", "unit": "slice", "default_price": 28000, "menu_name": "Mille Crepes - Tiramisu"},
+    {"code": "SF-042", "name": "Mille Crepes - Matcha", "category": "Mille Crepes", "unit": "slice", "default_price": 28000, "menu_name": "Mille Crepes - Matcha"},
+    {"code": "SF-043", "name": "Mille Crepes - Strawberry", "category": "Mille Crepes", "unit": "slice", "default_price": 28000, "menu_name": "Mille Crepes - Strawberry"},
     # 8. Dubai (4)
-    {"code": "SF-044", "name": "Dubai Chewy Regular", "category": "Dubai", "unit": "pcs", "default_price": 37000},
-    {"code": "SF-045", "name": "Dubai Chewy Milky", "category": "Dubai", "unit": "pcs", "default_price": 37000},
-    {"code": "SF-046", "name": "Dubai Cake", "category": "Dubai", "unit": "pcs", "default_price": 75000},
-    {"code": "SF-047", "name": "Dubai Mini", "category": "Dubai", "unit": "pcs", "default_price": 28000},
+    {"code": "SF-044", "name": "Dubai Chewy Regular", "category": "Dubai", "unit": "pcs", "default_price": 37000, "menu_name": "Petite - Dubai Chewy"},
+    {"code": "SF-045", "name": "Dubai Chewy Milky", "category": "Dubai", "unit": "pcs", "default_price": 37000, "menu_name": "Petite - Dubai Chewy White"},
+    {"code": "SF-046", "name": "Dubai Cake", "category": "Dubai", "unit": "pcs", "default_price": 75000, "menu_name": "Dubai - Dubai Cake"},
+    {"code": "SF-047", "name": "Dubai Mini", "category": "Dubai", "unit": "pcs", "default_price": 28000, "menu_name": "Petite - Petit Dubai"},
 )
 
 
@@ -119,7 +128,15 @@ def is_extreme_variance(expected_qty: Decimal, variance_qty: Decimal) -> bool:
     return abs_var >= Decimal("5") and abs_var > (Decimal("0.30") * base)
 
 
-def serialize_sku(sku: StorefrontSku) -> dict[str, Any]:
+def serialize_sku(
+    sku: StorefrontSku,
+    menu_names_by_id: dict[int, str] | None = None,
+) -> dict[str, Any]:
+    menu_name = (
+        menu_names_by_id.get(sku.menu_product_id)
+        if (menu_names_by_id and sku.menu_product_id)
+        else None
+    )
     return {
         "id": sku.id,
         "code": sku.code,
@@ -127,6 +144,9 @@ def serialize_sku(sku: StorefrontSku) -> dict[str, Any]:
         "category": sku.category,
         "parent_group": sku.parent_group,
         "unit": sku.unit,
+        "menu_product_id": sku.menu_product_id,
+        "parent_menu_id": sku.parent_menu_id,
+        "menu_product_name": menu_name,
         "is_seasonal_variant": bool(sku.is_seasonal_variant),
         "default_price": float(sku.default_price or 0),
         "is_active": bool(sku.is_active),
@@ -135,15 +155,242 @@ def serialize_sku(sku: StorefrontSku) -> dict[str, Any]:
     }
 
 
+DEFAULT_SKU_MENU_NAME_BY_CODE: dict[str, str] = {
+    spec["code"]: spec["menu_name"]
+    for spec in DEFAULT_STOREFRONT_SKUS
+    if spec.get("code") and spec.get("menu_name")
+}
+DEFAULT_SKU_MENU_NAME_BY_KEY: dict[str, str] = {
+    normalize_sku_key(spec["name"]): spec["menu_name"]
+    for spec in DEFAULT_STOREFRONT_SKUS
+    if spec.get("menu_name")
+}
+
+
+async def _load_menu_name_map(db: AsyncSession) -> dict[int, str]:
+    rows = (await db.execute(select(MenuProduct.id, MenuProduct.name))).all()
+    return {int(mid): str(mname) for mid, mname in rows}
+
+
+async def _resolve_or_create_menu_for_sku(
+    db: AsyncSession,
+    *,
+    sku_name: str,
+    sku_code: str | None,
+    category: str,
+    parent_group: str | None,
+    unit: str,
+    default_price: Decimal,
+    is_active: bool,
+    is_seasonal_variant: bool,
+    requested_menu_id: int | None = None,
+    requested_parent_menu_id: int | None = None,
+    exclude_sku_id: int | None = None,
+    menus_by_key: dict[str, MenuProduct] | None = None,
+    existing_anon_codes: set[str] | None = None,
+    claimed_active_menu_ids: set[int] | None = None,
+) -> tuple[MenuProduct, int | None]:
+    """Pastikan setiap StorefrontSku terhubung ke tepat 1 MenuProduct aktif di menu_products."""
+    if menus_by_key is None:
+        all_menus = (await db.execute(select(MenuProduct))).scalars().all()
+        menus_by_key = {normalize_sku_key(m.name): m for m in all_menus}
+    if existing_anon_codes is None:
+        existing_anon_codes = await get_existing_anonymous_codes(db)
+    if claimed_active_menu_ids is None:
+        stmt_claimed = select(StorefrontSku.menu_product_id).where(
+            StorefrontSku.menu_product_id.is_not(None),
+            StorefrontSku.is_active.is_(True),
+        )
+        if exclude_sku_id is not None:
+            stmt_claimed = stmt_claimed.where(StorefrontSku.id != exclude_sku_id)
+        claimed_active_menu_ids = {
+            int(mid) for mid in (await db.execute(stmt_claimed)).scalars().all() if mid is not None
+        }
+
+    parent_menu_id = requested_parent_menu_id
+    if parent_menu_id is not None:
+        parent_obj = await db.get(MenuProduct, parent_menu_id)
+        if not parent_obj:
+            raise HTTPException(status_code=404, detail="Parent MenuProduct tidak ditemukan.")
+
+    if requested_menu_id is not None:
+        target_menu = await db.get(MenuProduct, requested_menu_id)
+        if not target_menu:
+            raise HTTPException(status_code=404, detail="MenuProduct tujuan tidak ditemukan.")
+        if is_active and target_menu.id in claimed_active_menu_ids:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"MenuProduct '{target_menu.name}' sudah terhubung ke SKU etalase aktif lain.",
+            )
+        if is_active:
+            claimed_active_menu_ids.add(target_menu.id)
+        return target_menu, parent_menu_id or (target_menu.id if is_seasonal_variant else None)
+
+    norm_sku = normalize_sku_key(sku_name)
+    mapped_menu_name = (
+        DEFAULT_SKU_MENU_NAME_BY_CODE.get(sku_code or "")
+        or DEFAULT_SKU_MENU_NAME_BY_KEY.get(norm_sku)
+    )
+    candidate_menu: MenuProduct | None = None
+    if mapped_menu_name:
+        candidate_menu = menus_by_key.get(normalize_sku_key(mapped_menu_name))
+    if candidate_menu is None:
+        candidate_menu = menus_by_key.get(norm_sku)
+
+    if candidate_menu is not None:
+        if parent_menu_id is None and is_seasonal_variant:
+            parent_menu_id = candidate_menu.id
+        if not (is_active and candidate_menu.id in claimed_active_menu_ids):
+            if sku_code and not candidate_menu.sku:
+                candidate_menu.sku = sku_code
+            if float(candidate_menu.selling_price or 0) == 0 and default_price > 0:
+                candidate_menu.selling_price = float(default_price)
+            if is_active:
+                claimed_active_menu_ids.add(candidate_menu.id)
+            return candidate_menu, parent_menu_id
+
+    # Buat MenuProduct baru di tabel sentral menu_products agar relasi 1 data terjaga
+    new_menu_name = mapped_menu_name if (mapped_menu_name and normalize_sku_key(mapped_menu_name) not in menus_by_key) else sku_name
+    if normalize_sku_key(new_menu_name) in menus_by_key:
+        # Hindari tabrakan unique name jika nama varian perlu dibedakan
+        new_menu_name = sku_name
+
+    is_prepared_category = normalize_sku_key(category) == "produk 1/2 jadi"
+    target_item_type = "prepared" if is_prepared_category else "finished"
+    anon_code = generate_next_anonymous_code(existing_anon_codes, prefix=default_anon_prefix(target_item_type))
+    existing_anon_codes.add(anon_code)
+    new_menu = MenuProduct(
+        name=new_menu_name,
+        anonymous_name=anon_code,
+        sku=sku_code,
+        category=category,
+        product_group=parent_group or category,
+        unit=unit,
+        item_type=target_item_type,
+        is_sellable=not is_prepared_category,
+        batch_yield_qty=1.0,
+        batch_yield_unit=unit,
+        selling_price=float(default_price or 0),
+        hpp_mode="auto",
+        is_active=bool(is_active),
+    )
+    db.add(new_menu)
+    await db.flush()
+    menus_by_key[normalize_sku_key(new_menu.name)] = new_menu
+    if is_active:
+        claimed_active_menu_ids.add(new_menu.id)
+
+    # Jika berasal dari parent Cake Ready, wariskan link sub_menu base cake agar stok cake stock tetap terpotong
+    if parent_menu_id is not None:
+        sub_ings = (
+            await db.execute(
+                select(MenuIngredient).where(
+                    MenuIngredient.menu_id == parent_menu_id,
+                    MenuIngredient.sub_menu_id.is_not(None),
+                )
+            )
+        ).scalars().all()
+        for ing in sub_ings:
+            db.add(
+                MenuIngredient(
+                    menu_id=new_menu.id,
+                    sub_menu_id=ing.sub_menu_id,
+                    cost_group="ingredient",
+                    ingredient_name=ing.ingredient_name,
+                    qty=ing.qty,
+                    unit=ing.unit,
+                    yield_factor=ing.yield_factor,
+                )
+            )
+        await db.flush()
+
+    return new_menu, parent_menu_id
+
+
+async def reconcile_storefront_sku_menu_links(
+    db: AsyncSession, *, ensure_catalog: bool = True
+) -> dict[str, int]:
+    """
+    Rekonsiliasi seluruh StorefrontSku agar 100% terhubung ke MenuProduct di menu_products.
+    """
+    if ensure_catalog:
+        from app.services.production_catalog_service import sync_production_catalog
+
+        await sync_production_catalog(db)
+
+    skus = (
+        await db.execute(select(StorefrontSku).order_by(StorefrontSku.sort_order.asc(), StorefrontSku.id.asc()))
+    ).scalars().all()
+    if not skus:
+        return {"linked": 0, "total": 0}
+
+    all_menus = (await db.execute(select(MenuProduct))).scalars().all()
+    menus_by_key = {normalize_sku_key(m.name): m for m in all_menus}
+    existing_anon_codes = {m.anonymous_name for m in all_menus if m.anonymous_name}
+    claimed_active_menu_ids = {
+        int(s.menu_product_id)
+        for s in skus
+        if s.is_active and s.menu_product_id is not None
+    }
+
+    linked = 0
+    for sku in skus:
+        if sku.menu_product_id is not None:
+            continue
+        menu_obj, parent_id = await _resolve_or_create_menu_for_sku(
+            db,
+            sku_name=sku.name,
+            sku_code=sku.code,
+            category=sku.category,
+            parent_group=sku.parent_group,
+            unit=sku.unit,
+            default_price=_to_dec(sku.default_price),
+            is_active=bool(sku.is_active),
+            is_seasonal_variant=bool(sku.is_seasonal_variant),
+            exclude_sku_id=sku.id,
+            menus_by_key=menus_by_key,
+            existing_anon_codes=existing_anon_codes,
+            claimed_active_menu_ids=claimed_active_menu_ids,
+        )
+        sku.menu_product_id = menu_obj.id
+        if parent_id is not None and sku.parent_menu_id is None:
+            sku.parent_menu_id = parent_id
+        linked += 1
+
+    if linked > 0:
+        await db.flush()
+    return {"linked": linked, "total": len(skus)}
+
+
 async def ensure_default_storefront_skus(db: AsyncSession) -> dict[str, Any]:
     """
-    Seed 47 SKU baseline secara idempoten tanpa menimpa SKU yang sudah ada atau dinonaktifkan.
+    Seed 47 SKU baseline secara idempoten dan pastikan semua terhubung ke MenuProduct.
     """
+    from app.services.production_catalog_service import sync_production_catalog
+
+    await sync_production_catalog(db)
+
     existing_rows = (
         await db.execute(select(StorefrontSku.code, StorefrontSku.normalized_key))
     ).all()
     existing_codes = {code for code, _ in existing_rows if code}
     existing_keys = {key for _, key in existing_rows if key}
+
+    all_menus = (await db.execute(select(MenuProduct))).scalars().all()
+    menus_by_key = {normalize_sku_key(m.name): m for m in all_menus}
+    existing_anon_codes = {m.anonymous_name for m in all_menus if m.anonymous_name}
+    claimed_active_menu_ids = {
+        int(mid)
+        for mid in (
+            await db.execute(
+                select(StorefrontSku.menu_product_id).where(
+                    StorefrontSku.menu_product_id.is_not(None),
+                    StorefrontSku.is_active.is_(True),
+                )
+            )
+        ).scalars().all()
+        if mid is not None
+    }
 
     inserted = 0
     for idx, spec in enumerate(DEFAULT_STOREFRONT_SKUS, start=1):
@@ -152,6 +399,20 @@ async def ensure_default_storefront_skus(db: AsyncSession) -> dict[str, Any]:
         if code in existing_codes or norm_key in existing_keys:
             continue
 
+        menu_obj, parent_id = await _resolve_or_create_menu_for_sku(
+            db,
+            sku_name=spec["name"],
+            sku_code=code,
+            category=spec["category"],
+            parent_group=spec.get("parent_group"),
+            unit=spec["unit"],
+            default_price=_to_dec(spec.get("default_price", 0)),
+            is_active=True,
+            is_seasonal_variant=bool(spec.get("is_seasonal_variant", False)),
+            menus_by_key=menus_by_key,
+            existing_anon_codes=existing_anon_codes,
+            claimed_active_menu_ids=claimed_active_menu_ids,
+        )
         sku = StorefrontSku(
             code=code,
             name=spec["name"],
@@ -159,6 +420,8 @@ async def ensure_default_storefront_skus(db: AsyncSession) -> dict[str, Any]:
             category=spec["category"],
             parent_group=spec.get("parent_group"),
             unit=spec["unit"],
+            menu_product_id=menu_obj.id,
+            parent_menu_id=parent_id,
             is_seasonal_variant=bool(spec.get("is_seasonal_variant", False)),
             default_price=_to_dec(spec.get("default_price", 0)),
             is_active=True,
@@ -172,8 +435,11 @@ async def ensure_default_storefront_skus(db: AsyncSession) -> dict[str, Any]:
     if inserted > 0:
         await db.flush()
 
+    reconcile_res = await reconcile_storefront_sku_menu_links(db, ensure_catalog=False)
+
     return {
         "inserted": inserted,
+        "reconciled": reconcile_res["linked"],
         "total_defaults": len(DEFAULT_STOREFRONT_SKUS),
     }
 
@@ -181,25 +447,39 @@ async def ensure_default_storefront_skus(db: AsyncSession) -> dict[str, Any]:
 async def list_storefront_skus(
     db: AsyncSession, *, include_inactive: bool = True
 ) -> dict[str, Any]:
-    """Ambil daftar SKU etalase; auto-seed 47 baseline jika tabel masih kosong."""
+    """Ambil daftar SKU etalase; auto-seed 47 baseline & rekonsiliasi relasi MenuProduct."""
     total_cnt = int((await db.execute(select(func.count(StorefrontSku.id)))).scalar() or 0)
     if total_cnt == 0:
         await ensure_default_storefront_skus(db)
+    else:
+        unlinked_cnt = int(
+            (
+                await db.execute(
+                    select(func.count(StorefrontSku.id)).where(
+                        StorefrontSku.menu_product_id.is_(None)
+                    )
+                )
+            ).scalar()
+            or 0
+        )
+        if unlinked_cnt > 0:
+            await reconcile_storefront_sku_menu_links(db, ensure_catalog=True)
 
     stmt = select(StorefrontSku).order_by(StorefrontSku.sort_order.asc(), StorefrontSku.id.asc())
     if not include_inactive:
         stmt = stmt.where(StorefrontSku.is_active.is_(True))
     rows = (await db.execute(stmt)).scalars().all()
+    menu_names = await _load_menu_name_map(db)
     return {
         "categories": list(STOREFRONT_CATEGORIES),
-        "items": [serialize_sku(r) for r in rows],
+        "items": [serialize_sku(r, menu_names) for r in rows],
     }
 
 
 async def create_storefront_sku(
     db: AsyncSession, payload: dict[str, Any], *, actor: str = "system"
 ) -> dict[str, Any]:
-    """Tambah SKU etalase baru (mis. varian musiman Cake Ready atau produk baru)."""
+    """Tambah SKU etalase baru yang otomatis terhubung ke MenuProduct di menu_products."""
     name = re.sub(r"\s+", " ", str(payload.get("name") or "").strip())
     if not name:
         raise HTTPException(status_code=400, detail="Nama produk SKU tidak boleh kosong.")
@@ -220,16 +500,38 @@ async def create_storefront_sku(
             detail=f"SKU '{dup.name}' sudah terdaftar di katalog.",
         )
 
+    unit = str(payload.get("unit") or "pcs").strip() or "pcs"
+    code = payload.get("code") or None
+    default_price = _to_dec(payload.get("default_price", 0))
+    is_seasonal = bool(payload.get("is_seasonal_variant", category == "Cake Ready"))
+    parent_group = payload.get("parent_group") or None
+
+    menu_obj, parent_menu_id = await _resolve_or_create_menu_for_sku(
+        db,
+        sku_name=name,
+        sku_code=code,
+        category=category,
+        parent_group=parent_group,
+        unit=unit,
+        default_price=default_price,
+        is_active=True,
+        is_seasonal_variant=is_seasonal,
+        requested_menu_id=payload.get("menu_product_id"),
+        requested_parent_menu_id=payload.get("parent_menu_id"),
+    )
+
     max_order = int((await db.execute(select(func.coalesce(func.max(StorefrontSku.sort_order), 0)))).scalar() or 0)
     sku = StorefrontSku(
-        code=payload.get("code") or None,
+        code=code,
         name=name,
         normalized_key=norm_key,
         category=category,
-        parent_group=(payload.get("parent_group") or None),
-        unit=str(payload.get("unit") or "pcs").strip() or "pcs",
-        is_seasonal_variant=bool(payload.get("is_seasonal_variant", category == "Cake Ready")),
-        default_price=_to_dec(payload.get("default_price", 0)),
+        parent_group=parent_group,
+        unit=unit,
+        menu_product_id=menu_obj.id,
+        parent_menu_id=parent_menu_id,
+        is_seasonal_variant=is_seasonal,
+        default_price=default_price,
         is_active=True,
         sort_order=max_order + 1,
         notes=payload.get("notes"),
@@ -243,9 +545,14 @@ async def create_storefront_sku(
         actor=actor,
         entity_type="storefront_sku",
         entity_id=sku.id,
-        details={"name": sku.name, "category": sku.category, "unit": sku.unit},
+        details={
+            "name": sku.name,
+            "category": sku.category,
+            "unit": sku.unit,
+            "menu_product_id": sku.menu_product_id,
+        },
     )
-    return serialize_sku(sku)
+    return serialize_sku(sku, {menu_obj.id: menu_obj.name})
 
 
 async def toggle_storefront_sku_active(
@@ -255,7 +562,45 @@ async def toggle_storefront_sku_active(
     sku = await db.get(StorefrontSku, sku_id)
     if not sku:
         raise HTTPException(status_code=404, detail="SKU etalase tidak ditemukan.")
-    sku.is_active = not bool(sku.is_active)
+
+    next_active = not bool(sku.is_active)
+    if next_active:
+        if sku.menu_product_id is not None:
+            conflict = (
+                await db.execute(
+                    select(StorefrontSku).where(
+                        StorefrontSku.menu_product_id == sku.menu_product_id,
+                        StorefrontSku.is_active.is_(True),
+                        StorefrontSku.id != sku.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if conflict:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        f"Tidak dapat mengaktifkan '{sku.name}' karena produk masternya sudah dipakai "
+                        f"oleh SKU aktif '{conflict.name}'."
+                    ),
+                )
+        else:
+            menu_obj, parent_id = await _resolve_or_create_menu_for_sku(
+                db,
+                sku_name=sku.name,
+                sku_code=sku.code,
+                category=sku.category,
+                parent_group=sku.parent_group,
+                unit=sku.unit,
+                default_price=_to_dec(sku.default_price),
+                is_active=True,
+                is_seasonal_variant=bool(sku.is_seasonal_variant),
+                exclude_sku_id=sku.id,
+            )
+            sku.menu_product_id = menu_obj.id
+            if parent_id is not None and sku.parent_menu_id is None:
+                sku.parent_menu_id = parent_id
+
+    sku.is_active = next_active
     await db.flush()
     await record_expense_log(
         db,
@@ -266,7 +611,8 @@ async def toggle_storefront_sku_active(
         entity_id=sku.id,
         details={"name": sku.name, "is_active": sku.is_active},
     )
-    return serialize_sku(sku)
+    menu_names = await _load_menu_name_map(db)
+    return serialize_sku(sku, menu_names)
 
 
 async def _load_previous_physical_closings(
@@ -301,6 +647,76 @@ async def _load_previous_physical_closings(
     return closings
 
 
+async def get_production_in_by_menu_for_date(
+    db: AsyncSession, target_date: date
+) -> dict[int, Decimal]:
+    """Ambil total qty layak jual (qty_good) dari Catatan Produksi per menu_product_id pada tanggal target (termasuk produk 1/2 jadi bila terhubung)."""
+    stmt = (
+        select(
+            ProductionEntry.menu_product_id,
+            func.coalesce(func.sum(ProductionEntry.qty_good), 0),
+        )
+        .where(
+            ProductionEntry.production_date == target_date,
+            ProductionEntry.menu_product_id.is_not(None),
+        )
+        .group_by(ProductionEntry.menu_product_id)
+    )
+    rows = (await db.execute(stmt)).all()
+    return {int(mid): _to_dec(total) for mid, total in rows if mid is not None}
+
+
+async def sync_opname_in_qty_from_production(
+    db: AsyncSession, target_date: date
+) -> int:
+    """Sinkronkan kolom `in_qty` opname non-locked/non-backfill ketika data produksi tanggal target berubah."""
+    session = (
+        await db.execute(
+            select(StorefrontOpnameSession).where(
+                StorefrontOpnameSession.opname_date == target_date
+            )
+        )
+    ).scalar_one_or_none()
+    if (
+        session is None
+        or session.status not in ("draft", "submitted")
+        or session.is_historical_backfill
+    ):
+        return 0
+
+    lines = (
+        await db.execute(
+            select(StorefrontOpnameLine)
+            .options(selectinload(StorefrontOpnameLine.sku))
+            .where(StorefrontOpnameLine.session_id == session.id)
+        )
+    ).scalars().all()
+    if not lines:
+        return 0
+
+    prod_by_menu = await get_production_in_by_menu_for_date(db, target_date)
+    updated = 0
+    for ln in lines:
+        menu_id = ln.sku.menu_product_id if ln.sku else None
+        prod_in = prod_by_menu.get(int(menu_id), Decimal("0")) if menu_id else Decimal("0")
+        if _to_dec(ln.in_qty) != prod_in or _to_dec(ln.in_prefill_qty) != prod_in:
+            ln.in_qty = prod_in
+            ln.in_prefill_qty = prod_in
+            ln.expected_qty = (
+                _to_dec(ln.opening_qty)
+                + prod_in
+                - _to_dec(ln.return_qty)
+                - _to_dec(ln.out_qty)
+            )
+            if ln.closing_physical_qty is not None:
+                ln.variance_qty = _to_dec(ln.closing_physical_qty) - ln.expected_qty
+            updated += 1
+
+    if updated > 0:
+        await db.flush()
+    return updated
+
+
 def _build_line_payload(
     *,
     sku: StorefrontSku,
@@ -308,8 +724,14 @@ def _build_line_payload(
     has_prior_closing: bool,
     prior_closing_date: date | None,
     existing_line: StorefrontOpnameLine | None,
+    production_in_qty: Decimal = Decimal("0"),
+    lock_in_to_existing: bool = False,
+    menu_names_by_id: dict[int, str] | None = None,
 ) -> dict[str, Any]:
-    in_qty = _to_dec(existing_line.in_qty) if existing_line else Decimal("0")
+    if lock_in_to_existing and existing_line is not None:
+        in_qty = _to_dec(existing_line.in_qty)
+    else:
+        in_qty = production_in_qty
     return_qty = _to_dec(existing_line.return_qty) if existing_line else Decimal("0")
     out_qty = _to_dec(existing_line.out_qty) if existing_line else Decimal("0")
     closing_qty = (
@@ -324,6 +746,11 @@ def _build_line_payload(
     )
     expected_qty = effective_opening + in_qty - return_qty - out_qty
     variance_qty = (closing_qty - expected_qty) if closing_qty is not None else Decimal("0")
+    menu_name = (
+        menu_names_by_id.get(sku.menu_product_id)
+        if (menu_names_by_id and sku.menu_product_id)
+        else None
+    )
 
     return {
         "sku_id": sku.id,
@@ -332,12 +759,17 @@ def _build_line_payload(
         "category": sku.category,
         "parent_group": sku.parent_group,
         "unit": sku.unit,
+        "menu_product_id": sku.menu_product_id,
+        "parent_menu_id": sku.parent_menu_id,
+        "menu_product_name": menu_name,
         "default_price": float(sku.default_price or 0),
         "sort_order": sku.sort_order,
         "opening_qty": float(effective_opening),
         "has_prior_closing": has_prior_closing,
         "prior_closing_date": prior_closing_date.isoformat() if prior_closing_date else None,
         "in_qty": float(in_qty),
+        "production_in_qty": float(production_in_qty),
+        "in_matches_production": bool(in_qty == production_in_qty),
         "return_qty": float(return_qty),
         "return_reason": existing_line.return_reason if existing_line else None,
         "out_qty": float(out_qty),
@@ -358,7 +790,8 @@ def _build_line_payload(
 async def get_daily_opname(db: AsyncSession, opname_date: date) -> dict[str, Any]:
     """
     Muat lembar opname harian untuk tanggal tertentu:
-    - Auto-seed 47 SKU jika katalog kosong
+    - Auto-seed 47 SKU jika katalog kosong & pastikan semua terhubung ke MenuProduct
+    - Sinkronkan in_qty tiap produk dengan stock produksi (qty_good) tanggal tersebut
     - Hitung opening_qty dari closing fisik terakhir
     - Sertakan status sesi dan flag can_edit_past_check
     """
@@ -390,6 +823,11 @@ async def get_daily_opname(db: AsyncSession, opname_date: date) -> dict[str, Any
     ).scalar_one_or_none()
 
     prior_closings = await _load_previous_physical_closings(db, opname_date)
+    prod_by_menu = await get_production_in_by_menu_for_date(db, opname_date)
+    menu_names = await _load_menu_name_map(db)
+    lock_in_to_existing = bool(
+        session and (session.status == "locked" or session.is_historical_backfill)
+    )
 
     lines_by_sku: dict[int, StorefrontOpnameLine] = {}
     if session:
@@ -407,6 +845,7 @@ async def get_daily_opname(db: AsyncSession, opname_date: date) -> dict[str, Any
         prior = prior_closings.get(sku.id)
         opening_val = prior[0] if prior else Decimal("0")
         prior_date = prior[1] if prior else None
+        prod_in = prod_by_menu.get(int(sku.menu_product_id), Decimal("0")) if sku.menu_product_id else Decimal("0")
         merged_lines.append(
             _build_line_payload(
                 sku=sku,
@@ -414,6 +853,9 @@ async def get_daily_opname(db: AsyncSession, opname_date: date) -> dict[str, Any
                 has_prior_closing=prior is not None,
                 prior_closing_date=prior_date,
                 existing_line=lines_by_sku.get(sku.id),
+                production_in_qty=prod_in,
+                lock_in_to_existing=lock_in_to_existing,
+                menu_names_by_id=menu_names,
             )
         )
 
@@ -427,6 +869,7 @@ async def get_daily_opname(db: AsyncSession, opname_date: date) -> dict[str, Any
         prior = prior_closings.get(sku_id)
         opening_val = prior[0] if prior else Decimal("0")
         prior_date = prior[1] if prior else None
+        prod_in = prod_by_menu.get(int(sku_obj.menu_product_id), Decimal("0")) if sku_obj.menu_product_id else Decimal("0")
         merged_lines.append(
             _build_line_payload(
                 sku=sku_obj,
@@ -434,6 +877,9 @@ async def get_daily_opname(db: AsyncSession, opname_date: date) -> dict[str, Any
                 has_prior_closing=prior is not None,
                 prior_closing_date=prior_date,
                 existing_line=existing_ln,
+                production_in_qty=prod_in,
+                lock_in_to_existing=lock_in_to_existing,
+                menu_names_by_id=menu_names,
             )
         )
 
@@ -555,6 +1001,8 @@ async def submit_daily_opname(
         raise HTTPException(status_code=400, detail=f"SKU tidak ditemukan: {missing_skus}")
 
     prior_closings = await _load_previous_physical_closings(db, opname_date)
+    prod_by_menu = await get_production_in_by_menu_for_date(db, opname_date)
+    in_mismatches: list[str] = []
     anomalies_unconfirmed: list[str] = []
     computed_rows: list[dict[str, Any]] = []
 
@@ -567,7 +1015,13 @@ async def submit_daily_opname(
                 detail=f"Closing fisik untuk '{sku.name}' wajib diisi sebelum submit.",
             )
 
-        in_qty = _to_dec(item.get("in_qty", 0))
+        prod_in = (
+            prod_by_menu.get(int(sku.menu_product_id), Decimal("0"))
+            if sku.menu_product_id
+            else Decimal("0")
+        )
+        raw_in = item.get("in_qty")
+        in_qty = prod_in if raw_in is None else _to_dec(raw_in)
         return_qty = _to_dec(item.get("return_qty", 0))
         out_qty = _to_dec(item.get("out_qty", 0))
         closing_qty = _to_dec(item["closing_physical_qty"])
@@ -576,6 +1030,11 @@ async def submit_daily_opname(
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"Angka stok untuk '{sku.name}' tidak boleh negatif.",
+            )
+
+        if in_qty != prod_in:
+            in_mismatches.append(
+                f"{sku.name} (opname {in_qty:g} vs produksi {prod_in:g})"
             )
 
         prior = prior_closings.get(sku_id)
@@ -589,7 +1048,7 @@ async def submit_daily_opname(
                     detail=f"Saldo awal '{sku.name}' tidak boleh negatif.",
                 )
 
-        expected_qty = opening_qty + in_qty - return_qty - out_qty
+        expected_qty = opening_qty + prod_in - return_qty - out_qty
         variance_qty = closing_qty - expected_qty
         confirmed = bool(item.get("is_anomaly_confirmed", False))
         extreme = is_extreme_variance(expected_qty, variance_qty)
@@ -604,7 +1063,8 @@ async def submit_daily_opname(
             {
                 "sku": sku,
                 "opening_qty": opening_qty,
-                "in_qty": in_qty,
+                "in_qty": prod_in,
+                "in_prefill_qty": prod_in,
                 "return_qty": return_qty,
                 "return_reason": (item.get("return_reason") or "").strip() or None,
                 "out_qty": out_qty,
@@ -614,6 +1074,14 @@ async def submit_daily_opname(
                 "is_anomaly_confirmed": confirmed if extreme else False,
                 "notes": (item.get("notes") or "").strip() or None,
             }
+        )
+
+    if in_mismatches:
+        preview = "; ".join(in_mismatches[:5])
+        extra = f" (+{len(in_mismatches) - 5} item lain)" if len(in_mismatches) > 5 else ""
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Stock masuk opname harus sama dengan stock produksi: {preview}{extra}.",
         )
 
     if anomalies_unconfirmed:
@@ -674,6 +1142,7 @@ async def submit_daily_opname(
 
         ln.opening_qty = row["opening_qty"]
         ln.in_qty = row["in_qty"]
+        ln.in_prefill_qty = row["in_prefill_qty"]
         ln.return_qty = row["return_qty"]
         ln.return_reason = row["return_reason"]
         ln.out_qty = row["out_qty"]

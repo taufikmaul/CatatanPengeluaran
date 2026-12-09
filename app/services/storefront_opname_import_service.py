@@ -21,6 +21,7 @@ from app.models.storefront_opname import (
 )
 from app.services.expense_service import record_expense_log
 from app.services.storefront_opname_service import (
+    _resolve_or_create_menu_for_sku,
     list_storefront_skus,
     normalize_sku_key,
 )
@@ -538,6 +539,17 @@ async def import_storefront_opname_file(
                 if create_missing_skus:
                     if not dry_run:
                         max_sort += 1
+                        menu_obj, parent_menu_id = await _resolve_or_create_menu_for_sku(
+                            db,
+                            sku_name=entry["canonical_name"],
+                            sku_code=None,
+                            category=entry["category"],
+                            parent_group=entry["parent_group"],
+                            unit=entry["unit"],
+                            default_price=Decimal("0"),
+                            is_active=False,
+                            is_seasonal_variant=bool(entry["is_seasonal_variant"]),
+                        )
                         sku_obj = StorefrontSku(
                             code=None,
                             name=entry["canonical_name"],
@@ -545,6 +557,8 @@ async def import_storefront_opname_file(
                             category=entry["category"],
                             parent_group=entry["parent_group"],
                             unit=entry["unit"],
+                            menu_product_id=menu_obj.id,
+                            parent_menu_id=parent_menu_id,
                             is_seasonal_variant=entry["is_seasonal_variant"],
                             default_price=Decimal("0"),
                             is_active=False,

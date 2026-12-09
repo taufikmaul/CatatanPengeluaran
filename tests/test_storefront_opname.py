@@ -7,10 +7,12 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.models.expense_log import ExpenseLog
+from app.models.menu_product import MenuProduct
 from app.models.storefront_opname import (
     StorefrontOpnameLine,
     StorefrontOpnameSession,
@@ -21,11 +23,20 @@ from app.services.dashboard_auth_service import (
     SESSION_COOKIE_NAME,
     create_session_token,
 )
+from app.services.production_catalog_service import list_production_catalog
+from app.services.production_service import (
+    create_production_batch,
+    delete_production_entry,
+    get_base_cake_stock_status,
+    update_production_entry,
+)
 from app.services.storefront_opname_service import (
     DEFAULT_STOREFRONT_SKUS,
+    create_storefront_sku,
     ensure_default_storefront_skus,
     get_daily_opname,
     list_opname_history,
+    reconcile_storefront_sku_menu_links,
     submit_daily_opname,
 )
 
@@ -128,10 +139,29 @@ async def test_carryover_uses_physical_closing_and_isolates_variance(db):
     assert d1_line["expected_qty"] == 76.0
     assert d1_line["variance_qty"] == -6.0
 
+    # Catat produksi Belgian Choco = 5 pcs pada hari 2 agar stok masuk opname cocok dengan produksi
+    await create_production_batch(
+        db,
+        {
+            "production_date": d2,
+            "entries": [
+                {
+                    "stream_type": "batch_pastry",
+                    "menu_product_id": belgian.menu_product_id,
+                    "qty_good": 5,
+                    "qty_reject": 0,
+                }
+            ],
+        },
+        actor="test:baker",
+    )
+
     # Hari 2: opening wajib mengambil closing fisik hari 1 (70), bukan expected (76)
     daily_d2 = await get_daily_opname(db, d2)
     d2_line = next(ln for ln in daily_d2["lines"] if ln["sku_id"] == belgian.id)
     assert d2_line["opening_qty"] == 70.0
+    assert d2_line["in_qty"] == 5.0
+    assert d2_line["production_in_qty"] == 5.0
     assert d2_line["has_prior_closing"] is True
     assert d2_line["prior_closing_date"] == d1.isoformat()
     assert d2_line["closing_physical_qty"] is None
@@ -366,6 +396,22 @@ async def test_opname_telegram_closing_summary_and_reminder_scheduler(client, db
     # 2. Submit opname via API -> kirim ringkasan berisi item retur & selisih
     send_mock.reset_mock()
     today_jkt = datetime.now(ZoneInfo("Asia/Jakarta")).date()
+    await create_production_batch(
+        db,
+        {
+            "production_date": today_jkt,
+            "entries": [
+                {
+                    "stream_type": "batch_pastry",
+                    "menu_product_id": belgian.menu_product_id,
+                    "qty_good": 5,
+                    "qty_reject": 0,
+                }
+            ],
+        },
+        actor="test:baker",
+    )
+    await db.commit()
     admin_cookies = {SESSION_COOKIE_NAME: create_session_token("admin")}
     resp = await client.post(
         "/api/v1/opname-etalase/daily/submit",
@@ -432,4 +478,305 @@ async def test_opname_telegram_closing_summary_and_reminder_scheduler(client, db
     )
     assert resp2.status_code == 200
     assert resp2.json()["telegram_sent"] is False
+
+
+async def test_all_products_unified_in_menu_products_and_1to1_link(db):
+    await ensure_default_storefront_skus(db)
+    skus = (await db.execute(select(StorefrontSku).order_by(StorefrontSku.sort_order))).scalars().all()
+    assert len(skus) == 47
+
+    # Semua 47 SKU harus terhubung 1-ke-1 ke MenuProduct di tabel sentral menu_products
+    menu_ids = [s.menu_product_id for s in skus]
+    assert all(mid is not None for mid in menu_ids)
+    assert len(set(menu_ids)) == 47
+
+    linked_menus = (
+        await db.execute(select(MenuProduct).where(MenuProduct.id.in_(menu_ids)))
+    ).scalars().all()
+    assert len(linked_menus) == 47
+
+    # Rekonsiliasi ulang bila ada SKU lama tanpa menu_product_id
+    orphan_sku = StorefrontSku(
+        code="SF-TEST-ORPHAN",
+        name="Orphan Pastry Test",
+        normalized_key="orphan pastry test",
+        category="Dubai",
+        unit="pcs",
+        default_price=Decimal("30000"),
+        is_active=True,
+        sort_order=999,
+    )
+    db.add(orphan_sku)
+    await db.flush()
+    assert orphan_sku.menu_product_id is None
+
+    rec = await reconcile_storefront_sku_menu_links(db, ensure_catalog=False)
+    assert rec["linked"] == 1
+    assert orphan_sku.menu_product_id is not None
+
+    # Membuat SKU baru tanpa menu_product_id otomatis membuat & menghubungkan MenuProduct
+    created = await create_storefront_sku(
+        db,
+        {
+            "name": "Pistachio Croissant Special",
+            "category": "Dubai",
+            "unit": "pcs",
+            "default_price": 35000,
+        },
+        actor="test:admin",
+    )
+    assert created["menu_product_id"] is not None
+    assert created["menu_product_name"] == "Pistachio Croissant Special"
+
+    # Tidak boleh ada 2 SKU aktif memakai menu_product_id yang sama
+    with pytest.raises(HTTPException) as exc_dup_menu:
+        await create_storefront_sku(
+            db,
+            {
+                "name": "Pistachio Croissant Duplicate Link",
+                "category": "Dubai",
+                "unit": "pcs",
+                "menu_product_id": created["menu_product_id"],
+            },
+            actor="test:admin",
+        )
+    assert exc_dup_menu.value.status_code == 409
+
+    # Katalog produksi mengekspos relasi storefront_sku
+    prod_cat = await list_production_catalog(db)
+    by_menu = {it["id"]: it for it in prod_cat["items"]}
+    assert by_menu[created["menu_product_id"]]["storefront_sku_id"] == created["id"]
+
+
+async def test_opname_in_qty_must_match_production_qty_and_auto_sync(client, db):
+    await ensure_default_storefront_skus(db)
+    belgian = (
+        await db.execute(select(StorefrontSku).where(StorefrontSku.name == "Belgian Choco"))
+    ).scalar_one()
+    mille_tiramisu = (
+        await db.execute(select(StorefrontSku).where(StorefrontSku.name == "Mille Crepes - Tiramisu"))
+    ).scalar_one()
+    medium_choco = (
+        await db.execute(
+            select(StorefrontSku).where(
+                StorefrontSku.name == "Medium Cake - Fresh Choco Chantily (Choco Dream)"
+            )
+        )
+    ).scalar_one()
+
+    target_date = date(2026, 12, 8)
+    # Catat produksi: Belgian Choco (good=10, reject=2), Mille Crepes - Tiramisu (good=6),
+    # dan input pakai nama SKU etalase untuk Medium Cake (good=3, reject=1)
+    batch_res = await create_production_batch(
+        db,
+        {
+            "production_date": target_date,
+            "entries": [
+                {
+                    "stream_type": "batch_pastry",
+                    "menu_product_id": belgian.menu_product_id,
+                    "qty_good": 10,
+                    "qty_reject": 2,
+                    "reject_reason": "Gosong",
+                },
+                {
+                    "stream_type": "batch_pastry",
+                    "menu_product_id": mille_tiramisu.menu_product_id,
+                    "qty_good": 6,
+                    "qty_reject": 0,
+                },
+                {
+                    "stream_type": "cake_ready",
+                    "product_name_snapshot": medium_choco.name,
+                    "qty_good": 3,
+                    "qty_reject": 1,
+                    "reject_reason": "Rusak Dekorasi",
+                },
+            ],
+        },
+        actor="test:baker",
+    )
+    await db.commit()
+
+    belgian_entry_id = batch_res["batch"]["entries"][0]["id"]
+    # Input nama etalase tetap tersambung ke MenuProduct kanonik
+    assert batch_res["batch"]["entries"][2]["menu_product_id"] == medium_choco.menu_product_id
+
+    # 1. get_daily_opname otomatis menyamakan in_qty dengan qty_good produksi (reject tidak ikut masuk)
+    daily = await get_daily_opname(db, target_date)
+    by_sku = {ln["sku_id"]: ln for ln in daily["lines"]}
+    assert by_sku[belgian.id]["in_qty"] == 10.0
+    assert by_sku[belgian.id]["production_in_qty"] == 10.0
+    assert by_sku[belgian.id]["in_matches_production"] is True
+    assert by_sku[mille_tiramisu.id]["in_qty"] == 6.0
+    assert by_sku[medium_choco.id]["in_qty"] == 3.0
+
+    # 2. Submit opname dengan in_qty berbeda dari produksi -> ditolak HTTP 422
+    admin_cookies = {SESSION_COOKIE_NAME: create_session_token("admin")}
+    r_mismatch = await client.post(
+        "/api/v1/opname-etalase/daily/submit",
+        json={
+            "opname_date": target_date.isoformat(),
+            "lines": [
+                {
+                    "sku_id": belgian.id,
+                    "in_qty": 8,
+                    "out_qty": 2,
+                    "closing_physical_qty": 6,
+                }
+            ],
+        },
+        cookies=admin_cookies,
+    )
+    assert r_mismatch.status_code == 422
+    assert "harus sama dengan stock produksi" in r_mismatch.json()["detail"].lower()
+
+    # 3. Submit opname tanpa mengirim in_qty (otomatis ambil dari produksi) -> berhasil
+    r_ok = await client.post(
+        "/api/v1/opname-etalase/daily/submit",
+        json={
+            "opname_date": target_date.isoformat(),
+            "lines": [
+                {
+                    "sku_id": belgian.id,
+                    "out_qty": 4,
+                    "closing_physical_qty": 6,
+                }
+            ],
+        },
+        cookies=admin_cookies,
+    )
+    assert r_ok.status_code == 200
+    saved_belgian = next(ln for ln in r_ok.json()["lines"] if ln["sku_id"] == belgian.id)
+    assert saved_belgian["in_qty"] == 10.0
+    assert saved_belgian["expected_qty"] == 6.0
+    assert saved_belgian["variance_qty"] == 0.0
+
+    # 4. Update produksi (10 -> 14) otomatis menyinkronkan in_qty & variance opname hari tersebut
+    await update_production_entry(db, belgian_entry_id, {"qty_good": 14}, actor="test:baker")
+    await db.commit()
+
+    daily_after_edit = await get_daily_opname(db, target_date)
+    after_edit_line = next(ln for ln in daily_after_edit["lines"] if ln["sku_id"] == belgian.id)
+    assert after_edit_line["in_qty"] == 14.0
+    assert after_edit_line["expected_qty"] == 10.0  # 0 + 14 - 4
+    assert after_edit_line["variance_qty"] == -4.0  # fisik 6 - expected 10
+
+    # 5. Hapus entry produksi -> in_qty kembali ke 0 otomatis
+    await delete_production_entry(db, belgian_entry_id, actor="test:baker")
+    await db.commit()
+
+    daily_after_del = await get_daily_opname(db, target_date)
+    after_del_line = next(ln for ln in daily_after_del["lines"] if ln["sku_id"] == belgian.id)
+    assert after_del_line["in_qty"] == 0.0
+    assert after_del_line["production_in_qty"] == 0.0
+
+
+async def test_prepared_half_finished_product_unified_and_opname_synced(client, db):
+    await ensure_default_storefront_skus(db)
+
+    # 1. Buat SKU opname untuk produk 1/2 jadi yang terhubung ke Cake Stock Coklat - 12 cm pendek (prepared)
+    base_coklat_12 = (
+        await db.execute(
+            select(MenuProduct).where(MenuProduct.name == "Cake Stock Coklat - 12 cm pendek")
+        )
+    ).scalar_one()
+    assert base_coklat_12.item_type == "prepared"
+
+    sku_base = await create_storefront_sku(
+        db,
+        {
+            "name": "Base Cake Coklat 12cm Pendek",
+            "category": "Produk 1/2 Jadi",
+            "unit": "pcs",
+            "menu_product_id": base_coklat_12.id,
+        },
+        actor="test:admin",
+    )
+    assert sku_base["menu_product_id"] == base_coklat_12.id
+
+    # 2. Buat SKU baru kategori Produk 1/2 Jadi tanpa menu_product_id -> otomatis buat MenuProduct item_type=prepared
+    sku_ganache = await create_storefront_sku(
+        db,
+        {
+            "name": "Ganache Coklat Batch",
+            "category": "Produk 1/2 Jadi",
+            "unit": "pcs",
+        },
+        actor="test:admin",
+    )
+    ganache_menu = await db.get(MenuProduct, sku_ganache["menu_product_id"])
+    assert ganache_menu is not None
+    assert ganache_menu.item_type == "prepared"
+    assert ganache_menu.is_sellable is False
+
+    # 3. Catat produksi cake_stock (1/2 jadi): good=12, reject=2
+    target_date = date(2026, 12, 9)
+    await create_production_batch(
+        db,
+        {
+            "production_date": target_date,
+            "entries": [
+                {
+                    "stream_type": "cake_stock",
+                    "menu_product_id": base_coklat_12.id,
+                    "qty_good": 12,
+                    "qty_reject": 2,
+                    "reject_reason": "Bantat",
+                }
+            ],
+        },
+        actor="test:baker",
+    )
+    await db.commit()
+
+    # Saldo BaseCakeStockView (produced_qty) == 12
+    base_status = await get_base_cake_stock_status(db)
+    base_item = next(it for it in base_status["items"] if it["base_menu_product_id"] == base_coklat_12.id)
+    assert base_item["produced_qty"] == 12.0
+
+    # Opname harian in_qty == 12 dan menolak mismatch
+    daily = await get_daily_opname(db, target_date)
+    op_line = next(ln for ln in daily["lines"] if ln["sku_id"] == sku_base["id"])
+    assert op_line["in_qty"] == 12.0
+    assert op_line["production_in_qty"] == 12.0
+
+    admin_cookies = {SESSION_COOKIE_NAME: create_session_token("admin")}
+    r_bad = await client.post(
+        "/api/v1/opname-etalase/daily/submit",
+        json={
+            "opname_date": target_date.isoformat(),
+            "lines": [
+                {
+                    "sku_id": sku_base["id"],
+                    "in_qty": 9,
+                    "out_qty": 2,
+                    "closing_physical_qty": 10,
+                }
+            ],
+        },
+        cookies=admin_cookies,
+    )
+    assert r_bad.status_code == 422
+
+    r_ok = await client.post(
+        "/api/v1/opname-etalase/daily/submit",
+        json={
+            "opname_date": target_date.isoformat(),
+            "lines": [
+                {
+                    "sku_id": sku_base["id"],
+                    "out_qty": 2,
+                    "closing_physical_qty": 10,
+                }
+            ],
+        },
+        cookies=admin_cookies,
+    )
+    assert r_ok.status_code == 200
+    saved = next(ln for ln in r_ok.json()["lines"] if ln["sku_id"] == sku_base["id"])
+    assert saved["in_qty"] == 12.0
+    assert saved["expected_qty"] == 10.0
+
+
 

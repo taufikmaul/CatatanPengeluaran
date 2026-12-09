@@ -82,6 +82,7 @@ CAKE_READY_SKUS: list[tuple[str, str]] = [
     ("Lunch Box Cake", "Mocca Choco"),
     ("Lunch Box Cake", "Blackforest"),
     ("Medium Cake", "Choco Berry"),
+    ("Medium Cake", "Fresh Choco Chantily"),
     ("Medium Cake", "Tiramisu Choco"),
     ("Medium Cake", "Red Velvet"),
     ("Medium Cake", "Strawberry Cheese"),
@@ -129,19 +130,25 @@ BATCH_PASTRY_SPEC: list[dict[str, str | None]] = [
     {"category": "Soft Cookies", "name": "Soft Cookies - Red Velvet", "flavor": "Red Velvet", "size": "Regular"},
     # Fudgy Brownie
     {"category": "Brownies", "name": "Brownies - Choco Cheese Reguler", "flavor": "Choco Cheese", "size": "Reguler"},
+    {"category": "Brownies", "name": "Brownies - Pistachio Reguler", "flavor": "Pistachio", "size": "Reguler"},
     {"category": "Brownies", "name": "Brownies - Brownies Dubai Reguler", "flavor": "Brownies Dubai", "size": "Reguler"},
     {"category": "Brownies", "name": "Brownies - Choco Lotus Reguler", "flavor": "Choco Lotus", "size": "Reguler"},
     {"category": "Brownies", "name": "Brownies - Dark Choco Reguler", "flavor": "Dark Choco", "size": "Reguler"},
     {"category": "Brownies", "name": "Brownies - Lotus Cheese Reguler", "flavor": "Lotus Cheese", "size": "Reguler"},
     {"category": "Brownies", "name": "Brownies - Dark Choco Personal", "flavor": "Dark Choco", "size": "Personal"},
     {"category": "Brownies", "name": "Brownies - Choco Cheese Personal", "flavor": "Choco Cheese", "size": "Personal"},
+    {"category": "Brownies", "name": "Brownies - Pistachio Personal", "flavor": "Pistachio", "size": "Personal"},
     {"category": "Brownies", "name": "Brownies - Brownies Dubai Personal", "flavor": "Brownies Dubai", "size": "Personal"},
     {"category": "Brownies", "name": "Brownies - Choco Lotus Personal", "flavor": "Choco Lotus", "size": "Personal"},
     {"category": "Brownies", "name": "Brownies - Lotus Cheese Personal", "flavor": "Lotus Cheese", "size": "Personal"},
     # Baked Cheese
     {"category": "Baked Cheese", "name": "Baked Cheese - Mini", "flavor": "Baked Cheese", "size": "Mini"},
     {"category": "Baked Cheese", "name": "Baked Cheese - Regular", "flavor": "Baked Cheese", "size": "Regular"},
-    # Petite
+    # Mille Crepes
+    {"category": "Mille Crepes", "name": "Mille Crepes - Tiramisu", "flavor": "Tiramisu", "size": "Slice", "unit": "slice"},
+    {"category": "Mille Crepes", "name": "Mille Crepes - Matcha", "flavor": "Matcha", "size": "Slice", "unit": "slice"},
+    {"category": "Mille Crepes", "name": "Mille Crepes - Strawberry", "flavor": "Strawberry", "size": "Slice", "unit": "slice"},
+    # Petite & Dubai
     {"category": "Petite", "name": "Petite - Matcha Orange", "flavor": "Matcha Orange", "size": "Regular"},
     {"category": "Petite", "name": "Petite - Lychee Rose", "flavor": "Lychee Rose", "size": "Regular"},
     {"category": "Petite", "name": "Petite - Choco Berry", "flavor": "Choco Berry", "size": "Regular"},
@@ -155,6 +162,7 @@ BATCH_PASTRY_SPEC: list[dict[str, str | None]] = [
     },
     {"category": "Petite", "name": "Petite - Dubai Chewy", "flavor": "Dubai Chewy", "size": "Regular"},
     {"category": "Petite", "name": "Petite - Dubai Chewy White", "flavor": "Dubai Chewy White", "size": "Regular"},
+    {"category": "Dubai", "name": "Dubai - Dubai Cake", "flavor": "Dubai Cake", "size": "Regular"},
 ]
 
 CUSTOM_CAKE_FLAVORS: list[str] = [
@@ -391,7 +399,7 @@ async def sync_production_catalog(
         if sub_menu:
             await _attach_sub_menu_if_missing(parent, sub_menu, qty=1.0)
 
-    # 3. Batch Pastry (Dessert Box, Soft Cookies, Brownies, Baked Cheese, Petite)
+    # 3. Batch Pastry (Dessert Box, Soft Cookies, Brownies, Baked Cheese, Mille Crepes, Petite, Dubai)
     for item in BATCH_PASTRY_SPEC:
         parent = await _get_or_create_menu(
             name=str(item["name"]),
@@ -401,6 +409,7 @@ async def sync_production_catalog(
             is_sellable=True,
             base_flavor=item.get("flavor"),
             cake_size=item.get("size"),
+            unit=str(item.get("unit") or "Pcs"),
         )
         sub_name = item.get("sub_menu_name")
         if sub_name:
@@ -460,11 +469,15 @@ async def sync_production_catalog(
                 await _seed_custom(custom_flavor, sz, target)
 
     await db.flush()
+    from app.services.storefront_opname_service import reconcile_storefront_sku_menu_links
+
+    reconcile_res = await reconcile_storefront_sku_menu_links(db, ensure_catalog=False)
     return {
         "created_menus": created_menus,
         "existing_menus": existing_count,
         "linked_base_ingredients": linked_base_ingredients,
         "created_custom_mappings": created_custom_mappings,
+        "reconciled_storefront_skus": reconcile_res["linked"],
     }
 
 
@@ -567,26 +580,43 @@ async def delete_custom_mapping(db: AsyncSession, mapping_id: int) -> bool:
 
 async def list_production_catalog(db: AsyncSession) -> dict[str, Any]:
     """Ambil katalog ringan produk produksi (tanpa data harga/HPP sensitif) untuk form input."""
+    from app.models.storefront_opname import StorefrontSku
+
     res = await db.execute(
         select(MenuProduct)
         .where(MenuProduct.is_active.is_(True))
         .order_by(MenuProduct.category.asc(), MenuProduct.name.asc())
     )
     menus = res.scalars().all()
-    items = [
-        {
-            "id": m.id,
-            "name": m.name,
-            "category": m.category,
-            "product_group": m.product_group,
-            "item_type": m.item_type,
-            "base_flavor": m.base_flavor,
-            "cake_size": m.cake_size,
-            "unit": m.unit,
-            "has_base_sub_menu": any(ing.sub_menu_id is not None for ing in (m.ingredients or [])),
-        }
-        for m in menus
-    ]
+    sku_rows = (
+        await db.execute(
+            select(StorefrontSku).where(
+                StorefrontSku.menu_product_id.is_not(None),
+                StorefrontSku.is_active.is_(True),
+            )
+        )
+    ).scalars().all()
+    sku_by_menu_id = {int(s.menu_product_id): s for s in sku_rows if s.menu_product_id is not None}
+
+    items = []
+    for m in menus:
+        linked_sku = sku_by_menu_id.get(m.id)
+        items.append(
+            {
+                "id": m.id,
+                "name": m.name,
+                "category": m.category,
+                "product_group": m.product_group,
+                "item_type": m.item_type,
+                "base_flavor": m.base_flavor,
+                "cake_size": m.cake_size,
+                "unit": m.unit,
+                "has_base_sub_menu": any(ing.sub_menu_id is not None for ing in (m.ingredients or [])),
+                "storefront_sku_id": linked_sku.id if linked_sku else None,
+                "storefront_sku_code": linked_sku.code if linked_sku else None,
+                "storefront_sku_name": linked_sku.name if linked_sku else None,
+            }
+        )
     mappings = await list_custom_mappings(db, active_only=True)
     return {
         "items": items,

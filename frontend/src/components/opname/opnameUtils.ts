@@ -254,7 +254,6 @@ export function hasMeaningfulOpnameDraft(draft: OpnameLocalDraft | null): boolea
   return Object.values(draft.lines).some(
     (patch) =>
       patch.closing_physical_qty !== null ||
-      (patch.in_qty || 0) > 0 ||
       (patch.return_qty || 0) > 0 ||
       (patch.out_qty || 0) > 0 ||
       (patch.return_reason || "").trim() !== "" ||

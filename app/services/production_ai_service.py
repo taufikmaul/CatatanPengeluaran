@@ -346,7 +346,8 @@ def _match_menu_candidate(
             m
             for m in menus
             if m.item_type == "finished"
-            and normalize_token(m.category) in ("dessert box", "soft cookies", "brownies", "baked cheese", "petite")
+            and normalize_token(m.category)
+            in ("dessert box", "soft cookies", "brownies", "baked cheese", "mille crepes", "petite", "dubai")
         ]
     else:
         candidates = []
@@ -405,6 +406,24 @@ async def match_and_validate_production_items(
     """
     menus_by_id = await _load_menus_with_ingredients(db)
     active_menus = [m for m in menus_by_id.values() if m.is_active]
+    from app.models.storefront_opname import StorefrontSku
+
+    sku_rows = (
+        await db.execute(
+            select(StorefrontSku).where(
+                StorefrontSku.is_active.is_(True),
+                StorefrontSku.menu_product_id.is_not(None),
+            )
+        )
+    ).scalars().all()
+    sku_menu_by_name: dict[str, MenuProduct] = {}
+    for s in sku_rows:
+        m_linked = menus_by_id.get(int(s.menu_product_id)) if s.menu_product_id else None
+        if m_linked:
+            sku_menu_by_name.setdefault(normalize_token(s.name), m_linked)
+            if s.code:
+                sku_menu_by_name.setdefault(normalize_token(s.code), m_linked)
+
     custom_map = await _load_custom_mapping_lookup(db)
     balances = await _get_base_stock_balances(db)
 
@@ -441,6 +460,8 @@ async def match_and_validate_production_items(
             continue
 
         matched_menu = _match_menu_candidate(raw, active_menus)
+        if not matched_menu and stream != "custom":
+            matched_menu = sku_menu_by_name.get(normalize_token(raw.get("product_name")))
         flavor = (raw.get("flavor") or "").strip() or None
         size_label = normalize_size_label(raw.get("size_label")) if raw.get("size_label") else None
 

@@ -143,10 +143,10 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
     setIsResetDialogOpen(false);
   }, [opnameDate, defaultActorName]);
 
-  // Hydrate state from server response when date or session revision changes
+  // Hydrate state from server response when date, session revision, or production sync changes
   useEffect(() => {
     if (!data || data.opname_date !== opnameDate) return;
-    const hydrationKey = `${data.opname_date}::${data.session?.id || 0}::${data.session?.status || "none"}::${data.session?.submitted_at || "none"}::${data.lines.length}`;
+    const hydrationKey = `${data.opname_date}::${data.session?.id || 0}::${data.session?.status || "none"}::${data.session?.submitted_at || "none"}::${data.lines.length}::${data.summary.total_in}`;
     if (hydratedKeyRef.current === hydrationKey) return;
 
     const initialMap: Record<number, OpnameDraftLinePatch> = {};
@@ -202,7 +202,12 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
       for (const [skuIdStr, patch] of Object.entries(pendingLocalDraft.lines)) {
         const skuId = Number(skuIdStr);
         if (merged[skuId]) {
-          merged[skuId] = { ...merged[skuId], ...patch };
+          merged[skuId] = {
+            ...merged[skuId],
+            ...patch,
+            // Masuk (in_qty) selalu mengikuti data produksi terbaru dari server
+            in_qty: merged[skuId].in_qty,
+          };
         }
       }
       return merged;
@@ -263,7 +268,7 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
       const patch = draftLines[ln.sku_id];
       const opening =
         !ln.has_prior_closing && patch?.opening_qty !== undefined ? patch.opening_qty : ln.opening_qty;
-      const inQty = patch ? patch.in_qty : ln.in_qty;
+      const inQty = ln.in_qty;
       const returnQty = patch ? patch.return_qty : ln.return_qty;
       const returnReason = patch ? patch.return_reason : ln.return_reason || "";
       const outQty = patch ? patch.out_qty : ln.out_qty;
@@ -460,7 +465,6 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
   const canResetForm = !isReadOnly && !hasSavedSubmission;
   const hasResettableValues =
     liveSummary.counted > 0 ||
-    liveSummary.totalIn > 0 ||
     liveSummary.totalReturn > 0 ||
     liveSummary.totalOut > 0 ||
     sessionNotes.trim() !== "" ||
@@ -472,7 +476,7 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
     for (const ln of data.lines) {
       cleanMap[ln.sku_id] = {
         ...(!ln.has_prior_closing ? { opening_qty: 0 } : {}),
-        in_qty: 0,
+        in_qty: ln.in_qty,
         return_qty: 0,
         return_reason: "",
         out_qty: 0,
@@ -1272,20 +1276,30 @@ export const StorefrontOpnameDailyView: React.FC<StorefrontOpnameDailyViewProps>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div className="space-y-1">
-                        <label
-                          htmlFor={`in-${sku.sku_id}`}
-                          className={cn("text-[11px] font-semibold block", catTheme.titleClass)}
-                        >
-                          Masuk (Tambah Stok)
-                        </label>
-                        <QtyStepperInput
+                        <div className="flex items-center justify-between gap-1">
+                          <span className={cn("text-[11px] font-semibold block", catTheme.titleClass)}>
+                            Masuk (Dari Produksi)
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--signal-cleared-soft)] border border-[var(--signal-cleared-border)] text-[var(--signal-cleared)]">
+                            <Lock className="w-2.5 h-2.5" />
+                            Sinkron
+                          </span>
+                        </div>
+                        <div
                           id={`in-${sku.sku_id}`}
-                          ariaLabel={`Masuk ${sku.name}`}
-                          value={row.in_qty}
-                          allowDecimal={allowDec}
-                          disabled={isReadOnly}
-                          onChange={(val) => patchLine(sku.sku_id, { in_qty: val ?? 0 })}
-                        />
+                          aria-label={`Masuk ${sku.name} dari produksi`}
+                          className={cn(
+                            "min-h-[44px] px-3 rounded-xl border flex items-center justify-between bg-[var(--ledger-surface)]/80",
+                            catTheme.borderClass
+                          )}
+                        >
+                          <span className="text-sm font-bold font-mono tabular-nums text-[var(--ledger-ink)]">
+                            +{formatOpnameQty(row.in_qty)} {sku.unit}
+                          </span>
+                          <span className={cn("text-[11px]", catTheme.metaClass)}>
+                            Produksi: {formatOpnameQty(sku.production_in_qty)}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="space-y-1">

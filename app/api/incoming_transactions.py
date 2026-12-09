@@ -59,7 +59,9 @@ router = APIRouter(
 
 
 async def _load_menu_product_lookup(db: AsyncSession) -> dict[str, dict[str, int]]:
-    """Bangun indeks lookup MenuProduct berdasarkan SKU dan nama ternormalisasi."""
+    """Bangun indeks lookup MenuProduct berdasarkan SKU, nama MenuProduct, dan StorefrontSku."""
+    from app.models.storefront_opname import StorefrontSku
+
     res = await db.execute(select(MenuProduct).where(MenuProduct.is_active.is_(True)))
     by_sku: dict[str, int] = {}
     by_name: dict[str, int] = {}
@@ -70,6 +72,23 @@ async def _load_menu_product_lookup(db: AsyncSession) -> dict[str, dict[str, int
             by_name[m.name.strip().lower()] = m.id
         if m.anonymous_name and m.anonymous_name.strip():
             by_name.setdefault(m.anonymous_name.strip().lower(), m.id)
+
+    sku_rows = (
+        await db.execute(
+            select(StorefrontSku).where(
+                StorefrontSku.is_active.is_(True),
+                StorefrontSku.menu_product_id.is_not(None),
+            )
+        )
+    ).scalars().all()
+    for s in sku_rows:
+        if s.menu_product_id is None:
+            continue
+        if s.code and s.code.strip():
+            by_sku.setdefault(s.code.strip().lower(), int(s.menu_product_id))
+        if s.name and s.name.strip():
+            by_name.setdefault(s.name.strip().lower(), int(s.menu_product_id))
+
     return {"by_sku": by_sku, "by_name": by_name}
 
 

@@ -310,6 +310,21 @@ async def create_production_batch(
 
     menus_by_id = await _load_menus_with_ingredients(db)
     menus_by_name = {normalize_token(m.name): m for m in menus_by_id.values()}
+    from app.models.storefront_opname import StorefrontSku
+
+    sku_rows = (
+        await db.execute(
+            select(StorefrontSku).where(StorefrontSku.menu_product_id.is_not(None))
+        )
+    ).scalars().all()
+    menu_by_sku_key: dict[str, MenuProduct] = {}
+    for s in sku_rows:
+        m_linked = menus_by_id.get(int(s.menu_product_id)) if s.menu_product_id else None
+        if m_linked:
+            menu_by_sku_key.setdefault(normalize_token(s.name), m_linked)
+            if s.code:
+                menu_by_sku_key.setdefault(normalize_token(s.code), m_linked)
+
     custom_map = await _load_custom_mapping_lookup(db)
     running_balances = await _get_base_stock_balances(db)
 
@@ -339,7 +354,8 @@ async def create_production_batch(
         menu_obj = menus_by_id.get(int(menu_id)) if menu_id is not None else None
         product_name = (item.get("product_name_snapshot") or item.get("product_name") or "").strip()
         if not menu_obj and product_name:
-            menu_obj = menus_by_name.get(normalize_token(product_name))
+            norm_p = normalize_token(product_name)
+            menu_obj = menus_by_name.get(norm_p) or menu_by_sku_key.get(norm_p)
 
         if menu_obj:
             menu_id = menu_obj.id
@@ -447,6 +463,11 @@ async def create_production_batch(
             )
 
     await db.flush()
+    if not is_historical_backfill:
+        from app.services.storefront_opname_service import sync_opname_in_qty_from_production
+
+        await sync_opname_in_qty_from_production(db, prod_date)
+
     await record_expense_log(
         db,
         expense_id=None,
@@ -503,6 +524,7 @@ async def update_production_entry(
     is_historical_backfill = bool(batch.is_historical_backfill) if batch else False
 
     before_snapshot = serialize_production_entry(entry)
+    old_prod_date = entry.production_date
 
     candidate = {
         "stream_type": payload.get("stream_type", entry.stream_type),
@@ -613,6 +635,12 @@ async def update_production_entry(
         },
     )
     await db.flush()
+    if not is_historical_backfill:
+        from app.services.storefront_opname_service import sync_opname_in_qty_from_production
+
+        await sync_opname_in_qty_from_production(db, entry.production_date)
+        if old_prod_date != entry.production_date:
+            await sync_opname_in_qty_from_production(db, old_prod_date)
 
     return {
         "entry": serialize_production_entry(entry),
@@ -629,12 +657,19 @@ async def delete_production_entry(
     actor: str = "system",
 ) -> bool:
     """Hapus baris produksi (otomatis menghapus mutasi ledger via cascade) dengan audit trail."""
-    entry = await db.get(ProductionEntry, entry_id)
+    res = await db.execute(
+        select(ProductionEntry)
+        .options(selectinload(ProductionEntry.batch))
+        .where(ProductionEntry.id == entry_id)
+    )
+    entry = res.scalar_one_or_none()
     if not entry:
         return False
 
     snap = serialize_production_entry(entry)
     batch_id = entry.batch_id
+    prod_date = entry.production_date
+    is_historical_backfill = bool(entry.batch.is_historical_backfill) if entry.batch else False
 
     await record_expense_log(
         db,
@@ -665,6 +700,11 @@ async def delete_production_entry(
         if batch:
             await db.delete(batch)
             await db.flush()
+
+    if not is_historical_backfill:
+        from app.services.storefront_opname_service import sync_opname_in_qty_from_production
+
+        await sync_opname_in_qty_from_production(db, prod_date)
 
     return True
 

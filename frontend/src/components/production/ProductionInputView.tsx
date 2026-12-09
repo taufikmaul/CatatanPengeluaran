@@ -189,7 +189,7 @@ export const ProductionInputView: React.FC<ProductionInputViewProps> = ({
         if (bf.toLowerCase() !== flavorFilter.toLowerCase()) return false;
       }
       if (q) {
-        const hay = `${it.name} ${it.category} ${it.base_flavor || ""} ${it.cake_size || ""}`.toLowerCase();
+        const hay = `${it.name} ${it.category} ${it.base_flavor || ""} ${it.cake_size || ""} ${it.storefront_sku_name || ""} ${it.storefront_sku_code || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -434,6 +434,8 @@ export const ProductionInputView: React.FC<ProductionInputViewProps> = ({
       queryClient.invalidateQueries({ queryKey: ["production-entries"] });
       queryClient.invalidateQueries({ queryKey: ["base-cake-stock"] });
       queryClient.invalidateQueries({ queryKey: ["production-dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["storefront-opname-daily"] });
+      queryClient.invalidateQueries({ queryKey: ["storefront-opname-dashboard"] });
       if (res.deficit_items && res.deficit_items.length > 0) {
         toast.warning(
           `Batch tersimpan (${res.batch.entry_count} item), namun ${res.deficit_items.length} varian Cake Stock menjadi minus/defisit.`
@@ -467,6 +469,8 @@ export const ProductionInputView: React.FC<ProductionInputViewProps> = ({
       queryClient.invalidateQueries({ queryKey: ["production-entries"] });
       queryClient.invalidateQueries({ queryKey: ["base-cake-stock"] });
       queryClient.invalidateQueries({ queryKey: ["production-dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["storefront-opname-daily"] });
+      queryClient.invalidateQueries({ queryKey: ["storefront-opname-dashboard"] });
       toast.success("Catatan produksi diperbarui.");
       setEditingEntry(null);
     },
@@ -481,6 +485,8 @@ export const ProductionInputView: React.FC<ProductionInputViewProps> = ({
       queryClient.invalidateQueries({ queryKey: ["production-entries"] });
       queryClient.invalidateQueries({ queryKey: ["base-cake-stock"] });
       queryClient.invalidateQueries({ queryKey: ["production-dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["storefront-opname-daily"] });
+      queryClient.invalidateQueries({ queryKey: ["storefront-opname-dashboard"] });
       toast.success("Baris produksi dihapus dan mutasi Cake Stock dikembalikan.");
     },
     onError: (err: any) => {
@@ -1093,6 +1099,9 @@ export const ProductionInputView: React.FC<ProductionInputViewProps> = ({
                             <div className="text-[11px] text-[var(--ledger-muted)] truncate">
                               {item.category}
                               {item.cake_size ? ` · ${item.cake_size}` : ""}
+                              {item.storefront_sku_name && item.storefront_sku_name !== item.name
+                                ? ` · Etalase: ${item.storefront_sku_name}`
+                                : ""}
                             </div>
                           </div>
                           <Button

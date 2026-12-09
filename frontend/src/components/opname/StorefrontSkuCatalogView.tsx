@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createStorefrontSku, getStorefrontSkus, toggleStorefrontSku } from "@/lib/api";
+import { createStorefrontSku, getProductionCatalog, getStorefrontSkus, toggleStorefrontSku } from "@/lib/api";
 import type { StorefrontSkuCreatePayload, StorefrontSkuItem } from "@/types";
 import { formatRupiah } from "@/lib/formatters";
 import {
@@ -55,6 +55,7 @@ export const StorefrontSkuCatalogView: React.FC<StorefrontSkuCatalogViewProps> =
   const [newUnit, setNewUnit] = useState<"pcs" | "slice" | "box">("pcs");
   const [newDefaultPrice, setNewDefaultPrice] = useState("");
   const [newIsSeasonal, setNewIsSeasonal] = useState(false);
+  const [newMenuProductId, setNewMenuProductId] = useState<string>("");
   const [newNotes, setNewNotes] = useState("");
 
   const { data, isLoading, isError, error, refetch } = useQuery({
@@ -62,6 +63,16 @@ export const StorefrontSkuCatalogView: React.FC<StorefrontSkuCatalogViewProps> =
     queryFn: () => getStorefrontSkus(includeInactive),
     placeholderData: keepPreviousData,
   });
+
+  const { data: prodCatalog } = useQuery({
+    queryKey: ["production-catalog"],
+    queryFn: () => getProductionCatalog(),
+    enabled: canManageSkus && isAddOpen,
+  });
+
+  const linkableMenus = useMemo(() => {
+    return prodCatalog?.items || [];
+  }, [prodCatalog?.items]);
 
   const categories = useMemo(() => data?.categories || [], [data?.categories]);
   const items = useMemo(() => data?.items || [], [data?.items]);
@@ -90,8 +101,10 @@ export const StorefrontSkuCatalogView: React.FC<StorefrontSkuCatalogViewProps> =
       setNewDefaultPrice("");
       setNewNotes("");
       setNewIsSeasonal(false);
+      setNewMenuProductId("");
       queryClient.invalidateQueries({ queryKey: ["storefront-skus"] });
       queryClient.invalidateQueries({ queryKey: ["storefront-opname-daily"] });
+      queryClient.invalidateQueries({ queryKey: ["production-catalog"] });
     },
     onError: (err) => {
       toast.error(extractOpnameErrorMessage(err, "Gagal menambahkan SKU etalase."));
@@ -122,12 +135,14 @@ export const StorefrontSkuCatalogView: React.FC<StorefrontSkuCatalogViewProps> =
       return;
     }
     const priceNum = Number(newDefaultPrice || 0);
+    const parsedMenuId = newMenuProductId ? Number(newMenuProductId) : null;
     createMutation.mutate({
       name: cleanedName,
       code: newCode.trim() || null,
       category: newCategory || categories[0] || "Cake Ready",
       parent_group: newParentGroup.trim() || null,
       unit: newUnit,
+      menu_product_id: parsedMenuId && Number.isFinite(parsedMenuId) ? parsedMenuId : null,
       default_price: Number.isFinite(priceNum) && priceNum >= 0 ? priceNum : 0,
       is_seasonal_variant: newIsSeasonal,
       notes: newNotes.trim() || null,
@@ -335,6 +350,12 @@ export const StorefrontSkuCatalogView: React.FC<StorefrontSkuCatalogViewProps> =
                     {sku.name}
                   </p>
 
+                  {sku.menu_product_name && (
+                    <p className={cn("text-[11px] truncate", catTheme.metaClass)}>
+                      Master Produksi: <span className="font-semibold">{sku.menu_product_name}</span>
+                    </p>
+                  )}
+
                   <div className={cn("flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px]", catTheme.metaClass)}>
                     <span className="font-mono tabular-nums">
                       {sku.default_price > 0 ? formatRupiah(sku.default_price) : "Tanpa harga"}
@@ -437,6 +458,7 @@ export const StorefrontSkuCatalogView: React.FC<StorefrontSkuCatalogViewProps> =
                         "Baked Cheese Cake",
                         "Mille Crepes",
                         "Dubai",
+                        "Produk 1/2 Jadi",
                       ]
                   ).map((c) => (
                     <option key={c} value={c}>
@@ -507,6 +529,25 @@ export const StorefrontSkuCatalogView: React.FC<StorefrontSkuCatalogViewProps> =
                 placeholder="Mis. Cake Ready 24cm"
                 className="h-11 rounded-xl"
               />
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="sku-menu-link" className="text-xs font-semibold text-[var(--ledger-ink)]">
+                Relasi Produk Master / Produksi
+              </label>
+              <select
+                id="sku-menu-link"
+                value={newMenuProductId}
+                onChange={(e) => setNewMenuProductId(e.target.value)}
+                className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)]"
+              >
+                <option value="">Otomatis buat &amp; hubungkan Produk Master baru</option>
+                {linkableMenus.map((m) => (
+                  <option key={m.id} value={String(m.id)}>
+                    {m.name} ({m.category} · {m.item_type === "prepared" ? "1/2 Jadi" : "Produk Jadi"})
+                  </option>
+                ))}
+              </select>
             </div>
 
             <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ledger-hairline)] bg-[var(--ledger-canvas)] p-3 cursor-pointer">

@@ -3115,6 +3115,9 @@ export interface ProductionCatalogItem {
   cake_size?: string | null;
   unit: string;
   has_base_sub_menu: boolean;
+  storefront_sku_id?: number | null;
+  storefront_sku_code?: string | null;
+  storefront_sku_name?: string | null;
 }
 
 export interface CustomCakeBaseMapping {
@@ -3386,6 +3389,9 @@ export interface StorefrontSkuItem {
   category: string;
   parent_group: string | null;
   unit: "pcs" | "slice" | "box" | string;
+  menu_product_id?: number | null;
+  parent_menu_id?: number | null;
+  menu_product_name?: string | null;
   is_seasonal_variant: boolean;
   default_price: number;
   is_active: boolean;
@@ -3405,6 +3411,8 @@ export interface StorefrontSkuCreatePayload {
   category: string;
   parent_group?: string | null;
   unit: "pcs" | "slice" | "box";
+  menu_product_id?: number | null;
+  parent_menu_id?: number | null;
   is_seasonal_variant?: boolean;
   default_price?: number;
   notes?: string | null;
@@ -3428,12 +3436,17 @@ export interface StorefrontOpnameLineItem {
   category: string;
   parent_group: string | null;
   unit: string;
+  menu_product_id?: number | null;
+  parent_menu_id?: number | null;
+  menu_product_name?: string | null;
   default_price: number;
   sort_order: number;
   opening_qty: number;
   has_prior_closing: boolean;
   prior_closing_date: string | null;
   in_qty: number;
+  production_in_qty: number;
+  in_matches_production: boolean;
   return_qty: number;
   return_reason: string | null;
   out_qty: number;

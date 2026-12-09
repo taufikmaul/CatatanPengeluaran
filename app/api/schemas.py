@@ -1864,6 +1864,8 @@ class StorefrontSkuCreate(BaseModel):
     category: str = Field(..., min_length=1, max_length=100)
     parent_group: str | None = Field(None, max_length=100)
     unit: str = Field("pcs", pattern="^(pcs|slice|box)$")
+    menu_product_id: int | None = None
+    parent_menu_id: int | None = None
     is_seasonal_variant: bool = False
     default_price: float = Field(0.0, ge=0)
     notes: str | None = None
@@ -1872,7 +1874,7 @@ class StorefrontSkuCreate(BaseModel):
 class StorefrontOpnameLineSubmit(BaseModel):
     sku_id: int
     opening_qty: float | None = Field(None, ge=0)
-    in_qty: float = Field(0.0, ge=0)
+    in_qty: float | None = Field(None, ge=0)
     return_qty: float = Field(0.0, ge=0)
     return_reason: str | None = Field(None, max_length=120)
     out_qty: float = Field(0.0, ge=0)
