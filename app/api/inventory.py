@@ -6,11 +6,12 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_role, require_admin_role, require_roles
+from app.api.deps import get_current_role, require_admin_role, require_roles, validate_upload_file
 from app.database.connection import get_db
 from app.services.accounting_extras_helper import (
     compute_period_accounting_deltas,
@@ -19,11 +20,16 @@ from app.services.accounting_extras_helper import (
 from app.services.inventory_service import (
     create_opening_balance,
     create_reorder_draft_pr,
+    export_opname_template_file,
     get_hpp_recipe_vs_actual_report,
     get_item_ledger_detail,
     get_reorder_and_expiry_alerts,
     list_inventory_stock_overview,
     list_material_opname_sessions,
+    list_opname_division_templates,
+    parse_opname_template_upload,
+    reset_opname_division_templates,
+    save_opname_division_templates,
     send_daily_inventory_telegram_alert,
     set_inventory_accounting_mode,
     submit_material_opname_session,
@@ -34,6 +40,7 @@ router = APIRouter(prefix="/inventory", tags=["inventory"])
 
 ALL_INVENTORY_ROLES = Depends(require_roles("admin", "admin_input", "warehouse", "purchasing", "staff"))
 WAREHOUSE_ADMIN_ROLES = Depends(require_roles("admin", "admin_input", "warehouse"))
+OPNAME_ROLES = Depends(require_roles("admin", "admin_input", "warehouse", "staff"))
 CONFIG_STOCK_ROLES = Depends(require_roles("admin", "purchasing", "warehouse"))
 REORDER_ROLES = Depends(require_roles("admin", "admin_input", "purchasing", "warehouse"))
 ALERT_TRIGGER_ROLES = Depends(require_roles("admin", "purchasing", "warehouse"))
@@ -128,6 +135,19 @@ class NotifyTelegramAlertsRequest(BaseModel):
 class AccountingModeRequest(BaseModel):
     mode: str
     cutover_date: Optional[date] = None
+
+
+class OpnameDivisionTemplateIn(BaseModel):
+    id: Optional[str] = None
+    name: str
+    default_staff: str = ""
+    schedule_hint: str = "Mingguan"
+    categories: list[str] = Field(default_factory=list)
+    description: str = ""
+
+
+class OpnameTemplatesUpdatePayload(BaseModel):
+    templates: list[OpnameDivisionTemplateIn]
 
 
 @router.get("/summary", dependencies=[ALL_INVENTORY_ROLES])
@@ -246,7 +266,79 @@ async def api_create_opening_balance(
     return {"ok": True, **res}
 
 
-@router.get("/opname-sessions", dependencies=[WAREHOUSE_ADMIN_ROLES])
+@router.get("/opname-templates", dependencies=[ALL_INVENTORY_ROLES])
+async def api_list_opname_division_templates(db: AsyncSession = Depends(get_db)):
+    templates = await list_opname_division_templates(db)
+    return {"ok": True, "templates": templates}
+
+
+@router.put("/opname-templates", dependencies=[CONFIG_STOCK_ROLES])
+async def api_update_opname_division_templates(
+    payload: OpnameTemplatesUpdatePayload,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    actor = f"dashboard:{get_current_role(request)}"
+    templates = await save_opname_division_templates(
+        db,
+        [t.model_dump() for t in payload.templates],
+        actor=actor,
+    )
+    await db.commit()
+    return {"ok": True, "templates": templates}
+
+
+@router.post("/opname-templates/reset", dependencies=[CONFIG_STOCK_ROLES])
+async def api_reset_opname_division_templates(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    actor = f"dashboard:{get_current_role(request)}"
+    templates = await reset_opname_division_templates(db, actor=actor)
+    await db.commit()
+    return {"ok": True, "templates": templates}
+
+
+@router.get("/opname-templates/export", dependencies=[OPNAME_ROLES])
+async def api_export_opname_division_template(
+    template_id: str = Query("gudang_semua"),
+    format: str = Query("xlsx"),
+    blind_mode: bool = Query(True),
+    opname_date: Optional[date] = Query(None),
+    staff_name: Optional[str] = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    file_bytes, media_type, filename = await export_opname_template_file(
+        db,
+        template_id=template_id,
+        fmt=format,
+        blind_mode=blind_mode,
+        opname_date=opname_date,
+        staff_name=staff_name,
+    )
+    return Response(
+        content=file_bytes,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/opname-templates/import-parse", dependencies=[OPNAME_ROLES])
+async def api_parse_opname_template_upload(
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+):
+    content = await file.read()
+    validate_upload_file(content, file.filename, (".xlsx", ".csv"), file.content_type)
+    parsed = await parse_opname_template_upload(
+        db,
+        content=content,
+        filename=file.filename or "opname.xlsx",
+    )
+    return {"ok": True, **parsed}
+
+
+@router.get("/opname-sessions", dependencies=[OPNAME_ROLES])
 async def api_list_material_opname_sessions(
     request: Request,
     limit: int = Query(50, ge=1, le=200),
@@ -259,13 +351,19 @@ async def api_list_material_opname_sessions(
     return {"ok": True, "can_view_financial": can_view_fin, "sessions": sessions}
 
 
-@router.post("/opname-sessions", status_code=status.HTTP_201_CREATED, dependencies=[WAREHOUSE_ADMIN_ROLES])
+@router.post("/opname-sessions", status_code=status.HTTP_201_CREATED, dependencies=[OPNAME_ROLES])
 async def api_create_material_opname_session(
     payload: MaterialOpnameSessionCreate,
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    actor = f"dashboard:{get_current_role(request)}"
+    role = get_current_role(request)
+    if payload.sync_to_accounting_opname and role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Sinkronisasi ke Stock Opname Akuntansi hanya dapat dilakukan oleh Owner/Admin.",
+        )
+    actor = f"dashboard:{role}"
     session = await submit_material_opname_session(db, payload.model_dump(), actor=actor)
     await db.commit()
     if not _can_view_financial_values(request):

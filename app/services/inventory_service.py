@@ -4,12 +4,19 @@ penerimaan hybrid, backflush BOM produksi, opname per item, FEFO lot, reorder, d
 """
 from __future__ import annotations
 
+import csv
+import io
 import json
 import logging
 import math
+import re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
+
+import openpyxl
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 
 from fastapi import HTTPException
 from sqlalchemy import and_, case, func, or_, select
@@ -44,6 +51,58 @@ logger = logging.getLogger(__name__)
 NON_STOCKED_EXPENSE_CATEGORIES = {"tukar cash", "ongkir", "asset", "maintenance"}
 OPEN_PR_STATUSES = ("DRAFT", "PENDING", "APPROVED", "PARTIAL_ORDERED", "ORDERED")
 DEFAULT_EXPIRY_ALERT_DAYS = 7
+OPNAME_TEMPLATES_SETTING_KEY = "inventory_opname_division_templates"
+
+DEFAULT_OPNAME_DIVISION_TEMPLATES: list[dict[str, Any]] = [
+    {
+        "id": "dapur_baker",
+        "name": "Dapur & Baker",
+        "default_staff": "Staf Dapur / Baker",
+        "schedule_hint": "Mingguan",
+        "categories": ["Bahan Kue"],
+        "description": "Tepung, mentega, telur, cokelat, gula, dan bahan adonan kue",
+    },
+    {
+        "id": "dekorasi_topper",
+        "name": "Dekorasi Kue & Topper",
+        "default_staff": "Staf Dekorasi",
+        "schedule_hint": "Dua Mingguan",
+        "categories": ["Topper & Mainan"],
+        "description": "Topper ulang tahun, lilin, ornamen, figurin, dan aksesoris hias kue",
+    },
+    {
+        "id": "barista_minuman",
+        "name": "Barista & Minuman",
+        "default_staff": "Staf Barista",
+        "schedule_hint": "Mingguan",
+        "categories": ["Bahan Minuman"],
+        "description": "Kopi, susu cair, sirup, bubuk minuman, dan bahan area bar",
+    },
+    {
+        "id": "packing_kasir",
+        "name": "Packing & Kasir Toko",
+        "default_staff": "Staf Packing / Kasir",
+        "schedule_hint": "Mingguan",
+        "categories": ["Kemasan"],
+        "description": "Box kue, mika, alas kue, pita, kantong belanja, dan stiker kemasan",
+    },
+    {
+        "id": "operasional_kebersihan",
+        "name": "Operasional & Kebersihan",
+        "default_staff": "Staf Operasional",
+        "schedule_hint": "Bulanan",
+        "categories": ["Operasional", "Kebersihan", "Kantor"],
+        "description": "Sabun, tisu, plastik sampah, alat tulis kantor, dan perlengkapan harian",
+    },
+    {
+        "id": "gudang_semua",
+        "name": "Gudang Utama (Semua Bahan)",
+        "default_staff": "Staf Gudang",
+        "schedule_hint": "Bulanan",
+        "categories": [],
+        "description": "Seluruh bahan baku dan perlengkapan gudang berstatus stok aktif",
+    },
+]
 
 _DISPLAY_UNIT_MAP = {
     "gram": "Gram",
@@ -1820,11 +1879,56 @@ async def list_inventory_stock_overview(
         stmt = stmt.where(MasterItem.is_stocked.is_(True))
     if category and category.strip().lower() not in ("", "all"):
         stmt = stmt.where(func.lower(MasterItem.category) == category.strip().lower())
-    if search and search.strip():
-        q = f"%{search.strip().lower()}%"
-        stmt = stmt.where(or_(func.lower(MasterItem.item_name).like(q), func.lower(MasterItem.aliases).like(q)))
 
-    masters = list((await db.execute(stmt)).scalars().all())
+    all_masters = list((await db.execute(stmt)).scalars().all())
+    all_mids = [m.id for m in all_masters]
+
+    lot_codes_map: dict[int, list[str]] = {}
+    if all_mids:
+        lot_code_res = await db.execute(
+            select(InventoryLot.master_item_id, InventoryLot.lot_code)
+            .where(
+                InventoryLot.master_item_id.in_(all_mids),
+                InventoryLot.is_active.is_(True),
+                InventoryLot.qty_remaining > 0,
+            )
+            .order_by(InventoryLot.expired_date.asc().nulls_last(), InventoryLot.received_date.asc(), InventoryLot.id.asc())
+        )
+        for mid, l_code in lot_code_res.all():
+            codes = lot_codes_map.setdefault(int(mid), [])
+            if l_code and len(codes) < 10 and l_code not in codes:
+                codes.append(str(l_code))
+
+    tokens = [t for t in (search or "").strip().lower().split() if t]
+    if tokens:
+        masters: list[MasterItem] = []
+        for mi in all_masters:
+            sup_clean = "" if (mi.default_supplier or "").strip() in ("", "-") else (mi.default_supplier or "").strip()
+            pkg_tokens = [
+                f"{p.label or ''} {p.purchase_unit or ''} {p.retail_unit or ''} {p.keywords or ''}"
+                for p in (mi.packagings or [])
+                if p.is_active
+            ]
+            haystack = " ".join(
+                [
+                    f"#{mi.id}",
+                    str(mi.id),
+                    mi.item_name or "",
+                    mi.aliases or "",
+                    mi.category or "",
+                    sup_clean,
+                    mi.satuan_beli or "",
+                    mi.satuan_ecer or "",
+                    get_canonical_base_unit(mi),
+                    *pkg_tokens,
+                    *lot_codes_map.get(mi.id, []),
+                ]
+            ).lower()
+            if all(tok in haystack for tok in tokens):
+                masters.append(mi)
+    else:
+        masters = all_masters
+
     mids = [m.id for m in masters]
 
     agg_map: dict[int, tuple[Decimal, Decimal]] = {}
@@ -1928,11 +2032,18 @@ async def list_inventory_stock_overview(
         if only_low_stock and not is_low:
             continue
 
+        sup_clean = "" if (mi.default_supplier or "").strip() in ("", "-") else (mi.default_supplier or "").strip()
+        pkg_summary = ", ".join(p.label for p in (mi.packagings or []) if p.is_active and p.label)
+
         items.append(
             {
                 "master_item_id": mi.id,
                 "item_name": mi.item_name,
                 "category": mi.category,
+                "aliases": (mi.aliases or "").strip(),
+                "default_supplier": sup_clean,
+                "packaging_summary": pkg_summary,
+                "active_lot_codes": lot_codes_map.get(mi.id, []),
                 "is_stocked": bool(getattr(mi, "is_stocked", True)),
                 "base_unit": get_canonical_base_unit(mi),
                 "satuan_beli": mi.satuan_beli,
@@ -2100,3 +2211,527 @@ async def set_inventory_accounting_mode(
     )
     await db.flush()
     return await get_inventory_accounting_config(db)
+
+
+def _slugify_template_id(raw: str, index: int) -> str:
+    cleaned = re.sub(r"[^a-z0-9_]+", "_", (raw or "").strip().lower()).strip("_")
+    return cleaned[:48] if cleaned else f"divisi_{index + 1}"
+
+
+def _sanitize_excel_sheet_title(raw: str, used: set[str]) -> str:
+    cleaned = re.sub(r"[:\\/?*\[\]]", "-", (raw or "Divisi").strip())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip() or "Divisi"
+    base = cleaned[:28].rstrip()
+    candidate = base
+    suffix = 2
+    while candidate.lower() in used:
+        tag = f"-{suffix}"
+        candidate = f"{base[: 31 - len(tag)].rstrip()}{tag}"
+        suffix += 1
+    used.add(candidate.lower())
+    return candidate
+
+
+def _normalize_template_entry(raw: dict[str, Any], index: int, seen_ids: set[str]) -> dict[str, Any]:
+    name = str(raw.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail=f"Nama divisi template baris ke-{index + 1} wajib diisi.")
+    base_id = _slugify_template_id(str(raw.get("id") or name), index)
+    tid = base_id
+    seq = 2
+    while tid in seen_ids:
+        tid = f"{base_id[:42]}_{seq}"
+        seq += 1
+    seen_ids.add(tid)
+
+    raw_cats = raw.get("categories") or []
+    cats: list[str] = []
+    seen_cats: set[str] = set()
+    for c in raw_cats:
+        cs = str(c or "").strip()
+        if cs and cs.lower() not in seen_cats:
+            seen_cats.add(cs.lower())
+            cats.append(cs)
+
+    return {
+        "id": tid,
+        "name": name[:80],
+        "default_staff": (str(raw.get("default_staff") or "").strip() or f"Staf {name}")[:80],
+        "schedule_hint": (str(raw.get("schedule_hint") or "").strip() or "Mingguan")[:40],
+        "categories": cats,
+        "description": str(raw.get("description") or "").strip()[:240],
+    }
+
+
+async def list_opname_division_templates(db: AsyncSession) -> list[dict[str, Any]]:
+    """Ambil daftar template opname per divisi beserta jumlah bahan aktif pada tiap divisi."""
+    raw_templates = DEFAULT_OPNAME_DIVISION_TEMPLATES
+    setting_row = await db.get(SystemSetting, OPNAME_TEMPLATES_SETTING_KEY)
+    if setting_row and (setting_row.value or "").strip():
+        try:
+            parsed = json.loads(setting_row.value)
+            if isinstance(parsed, list) and parsed:
+                raw_templates = parsed
+        except Exception:
+            logger.warning("Gagal membaca JSON template opname divisi, memakai default.")
+
+    cat_counts_res = await db.execute(
+        select(func.lower(MasterItem.category), func.count(MasterItem.id))
+        .where(MasterItem.is_stocked.is_(True))
+        .group_by(func.lower(MasterItem.category))
+    )
+    cat_counts: dict[str, int] = {
+        str(cat or "").strip().lower(): int(cnt or 0) for cat, cnt in cat_counts_res.all()
+    }
+    total_stocked = sum(cat_counts.values())
+
+    seen_ids: set[str] = set()
+    result: list[dict[str, Any]] = []
+    for idx, entry in enumerate(raw_templates):
+        if not isinstance(entry, dict) or not str(entry.get("name") or "").strip():
+            continue
+        norm = _normalize_template_entry(entry, idx, seen_ids)
+        cats = norm["categories"]
+        if not cats:
+            item_count = total_stocked
+        else:
+            item_count = sum(cat_counts.get(c.lower(), 0) for c in cats)
+        result.append(
+            {
+                **norm,
+                "item_count": item_count,
+                "is_all_stocked": len(cats) == 0,
+            }
+        )
+    return result
+
+
+async def save_opname_division_templates(
+    db: AsyncSession,
+    templates: list[dict[str, Any]],
+    *,
+    actor: str = "admin",
+) -> list[dict[str, Any]]:
+    """Simpan konfigurasi template opname per divisi ke system_settings."""
+    if not templates:
+        raise HTTPException(status_code=400, detail="Minimal satu template divisi harus tersedia.")
+
+    seen_ids: set[str] = set()
+    normalized = [
+        _normalize_template_entry(dict(entry), idx, seen_ids)
+        for idx, entry in enumerate(templates)
+    ]
+
+    now = _utcnow_naive()
+    serialized = json.dumps(normalized, ensure_ascii=False)
+    row = await db.get(SystemSetting, OPNAME_TEMPLATES_SETTING_KEY)
+    if row:
+        row.value = serialized
+        row.updated_at = now
+    else:
+        db.add(SystemSetting(key=OPNAME_TEMPLATES_SETTING_KEY, value=serialized, created_at=now, updated_at=now))
+
+    await record_expense_log(
+        db,
+        expense_id=None,
+        entity_type="system_setting",
+        entity_id=None,
+        action="OPNAME_TEMPLATES_UPDATE",
+        actor=actor,
+        details={"template_count": len(normalized), "ids": [t["id"] for t in normalized]},
+    )
+    await db.flush()
+    return await list_opname_division_templates(db)
+
+
+async def reset_opname_division_templates(
+    db: AsyncSession,
+    *,
+    actor: str = "admin",
+) -> list[dict[str, Any]]:
+    """Kembalikan daftar template opname divisi ke preset bawaan."""
+    return await save_opname_division_templates(db, DEFAULT_OPNAME_DIVISION_TEMPLATES, actor=actor)
+
+
+async def export_opname_template_file(
+    db: AsyncSession,
+    *,
+    template_id: str = "gudang_semua",
+    fmt: str = "xlsx",
+    blind_mode: bool = True,
+    opname_date: date | None = None,
+    staff_name: str | None = None,
+) -> tuple[bytes, str, str]:
+    """Ekspor lembar hitung opname per divisi (.xlsx multi-sheet/single atau .csv UTF-8 BOM)."""
+    fmt_clean = (fmt or "xlsx").strip().lower()
+    if fmt_clean not in ("xlsx", "csv"):
+        raise HTTPException(status_code=400, detail="Format ekspor harus 'xlsx' atau 'csv'.")
+
+    eff_date = opname_date or date.today()
+    templates = await list_opname_division_templates(db)
+    overview = await list_inventory_stock_overview(db, only_stocked=True)
+    all_items = overview["items"]
+
+    sections: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+    if template_id == "all_divisions":
+        specific_templates = [t for t in templates if t.get("categories")]
+        assigned_cats: set[str] = set()
+        target_templates = specific_templates if specific_templates else templates
+        for tpl in target_templates:
+            cat_set = {c.lower() for c in (tpl.get("categories") or [])}
+            assigned_cats.update(cat_set)
+            matched = [
+                it for it in all_items if (not cat_set or (it.get("category") or "").strip().lower() in cat_set)
+            ]
+            sections.append((tpl, matched))
+        if specific_templates:
+            leftover = [
+                it for it in all_items if (it.get("category") or "").strip().lower() not in assigned_cats
+            ]
+            if leftover:
+                sections.append(
+                    (
+                        {
+                            "id": "lainnya",
+                            "name": "Kategori Lainnya",
+                            "default_staff": "Staf Gudang",
+                            "schedule_hint": "Bulanan",
+                            "categories": [],
+                        },
+                        leftover,
+                    )
+                )
+    else:
+        tpl = next((t for t in templates if t["id"] == template_id), None)
+        if not tpl:
+            raise HTTPException(status_code=404, detail=f"Template divisi '{template_id}' tidak ditemukan.")
+        cat_set = {c.lower() for c in (tpl.get("categories") or [])}
+        matched = [
+            it for it in all_items if (not cat_set or (it.get("category") or "").strip().lower() in cat_set)
+        ]
+        sections.append((tpl, matched))
+
+    headers = [
+        "ID Item",
+        "Divisi",
+        "Kategori",
+        "Nama Bahan Baku",
+        "Alias",
+        "Satuan Hitung",
+        "Satuan Beli",
+        "Saldo Sistem",
+        "Qty Fisik",
+        "Catatan Fisik",
+    ]
+    safe_slug = re.sub(r"[^a-z0-9_-]+", "_", template_id.lower()).strip("_") or "opname"
+
+    if fmt_clean == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(headers)
+        for tpl, matched in sections:
+            for it in matched:
+                sys_val: Any = "-" if blind_mode else round(float(it["qty_base"]), 4)
+                writer.writerow(
+                    [
+                        it["master_item_id"],
+                        tpl["name"],
+                        it["category"],
+                        it["item_name"],
+                        it.get("aliases") or "",
+                        it["base_unit"],
+                        it["satuan_beli"],
+                        sys_val,
+                        "",
+                        "",
+                    ]
+                )
+        payload_bytes = ("\ufeff" + buf.getvalue()).encode("utf-8")
+        filename = f"template_opname_{safe_slug}_{eff_date.isoformat()}.csv"
+        return payload_bytes, "text/csv; charset=utf-8", filename
+
+    wb = openpyxl.Workbook()
+    default_ws = wb.active
+    used_titles: set[str] = set()
+
+    header_fill = PatternFill(start_color="0F6B4E", end_color="0F6B4E", fill_type="solid")
+    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    title_font = Font(name="Calibri", size=13, bold=True, color="181C24")
+    meta_font = Font(name="Calibri", size=10, color="575D6B")
+    body_font = Font(name="Calibri", size=10, color="181C24")
+    editable_fill = PatternFill(start_color="FFFDF0", end_color="FFFDF0", fill_type="solid")
+    thin_side = Side(style="thin", color="D5CFC2")
+    cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+
+    created_sheets = 0
+    for tpl, matched in sections:
+        ws_title = _sanitize_excel_sheet_title(tpl["name"], used_titles)
+        ws = default_ws if created_sheets == 0 else wb.create_sheet(title=ws_title)
+        ws.title = ws_title
+        created_sheets += 1
+
+        pic_name = (staff_name or "").strip() or tpl.get("default_staff") or "-"
+        ws["A1"] = "LEMBAR HITUNG OPNAME STOK BAHAN BAKU - CATATAN KERJA"
+        ws["A1"].font = title_font
+        ws["A2"] = f"Divisi: {tpl['name']} | Tanggal Opname: {eff_date.isoformat()} | Petugas / Staff: {pic_name}"
+        ws["A2"].font = meta_font
+        ws["A3"] = (
+            "Petunjuk: Isi angka hasil hitung fisik pada kolom 'Qty Fisik'. "
+            "Kosongkan baris yang tidak dihitung, atau isi 0 jika stok fisik habis."
+        )
+        ws["A3"].font = meta_font
+
+        header_row_idx = 5
+        for col_idx, col_name in enumerate(headers, start=1):
+            c = ws.cell(row=header_row_idx, column=col_idx, value=col_name)
+            c.fill = header_fill
+            c.font = header_font
+            c.border = cell_border
+            c.alignment = Alignment(
+                horizontal="right" if col_name in ("Saldo Sistem", "Qty Fisik") else "left",
+                vertical="center",
+            )
+
+        for row_offset, it in enumerate(matched, start=1):
+            r_idx = header_row_idx + row_offset
+            sys_val_cell: Any = "-" if blind_mode else round(float(it["qty_base"]), 4)
+            row_vals = [
+                it["master_item_id"],
+                tpl["name"],
+                it["category"],
+                it["item_name"],
+                it.get("aliases") or "",
+                it["base_unit"],
+                it["satuan_beli"],
+                sys_val_cell,
+                "",
+                "",
+            ]
+            for col_idx, val in enumerate(row_vals, start=1):
+                c = ws.cell(row=r_idx, column=col_idx, value=val)
+                c.font = body_font
+                c.border = cell_border
+                if col_idx in (9, 10):
+                    c.fill = editable_fill
+                if col_idx in (8, 9):
+                    c.alignment = Alignment(horizontal="right", vertical="center")
+                else:
+                    c.alignment = Alignment(horizontal="left", vertical="center")
+
+        ws.freeze_panes = "A6"
+        col_widths = [10, 24, 18, 36, 22, 14, 14, 14, 14, 28]
+        for idx, width in enumerate(col_widths, start=1):
+            ws.column_dimensions[get_column_letter(idx)].width = width
+
+    out = io.BytesIO()
+    wb.save(out)
+    filename = f"template_opname_{safe_slug}_{eff_date.isoformat()}.xlsx"
+    return (
+        out.getvalue(),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename,
+    )
+
+
+def _parse_numeric_cell(raw: Any) -> float | None:
+    if raw is None:
+        return None
+    if isinstance(raw, (int, float)):
+        if math.isnan(float(raw)):
+            return None
+        return float(raw)
+    txt = str(raw).strip()
+    if not txt or txt in ("-", "N/A", "na"):
+        return None
+    # Tangani format desimal koma Indonesia atau pemisah ribuan
+    cleaned = re.sub(r"\s+", "", txt)
+    if "," in cleaned and "." in cleaned:
+        if cleaned.rfind(",") > cleaned.rfind("."):
+            cleaned = cleaned.replace(".", "").replace(",", ".")
+        else:
+            cleaned = cleaned.replace(",", "")
+    elif "," in cleaned:
+        parts = cleaned.split(",")
+        if len(parts) == 2 and len(parts[1]) <= 4:
+            cleaned = cleaned.replace(",", ".")
+        else:
+            cleaned = cleaned.replace(",", "")
+    try:
+        return float(cleaned)
+    except ValueError:
+        return None
+
+
+async def parse_opname_template_upload(
+    db: AsyncSession,
+    *,
+    content: bytes,
+    filename: str,
+) -> dict[str, Any]:
+    """Parse file Excel (.xlsx) atau CSV hasil opname fisik divisi menjadi daftar baris siap Review & Simpan."""
+    clean_name = (filename or "").strip().lower()
+    raw_tables: list[tuple[str, list[list[Any]]]] = []
+
+    if clean_name.endswith(".xlsx"):
+        try:
+            wb = openpyxl.load_workbook(io.BytesIO(content), data_only=True)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"File Excel tidak dapat dibaca: {exc}")
+        for ws in wb.worksheets:
+            rows = [list(r) for r in ws.iter_rows(values_only=True)]
+            if rows:
+                raw_tables.append((ws.title, rows))
+    elif clean_name.endswith(".csv"):
+        try:
+            text = content.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = content.decode("latin-1", errors="replace")
+        delim = ","
+        first_lines = "\n".join(text.splitlines()[:5])
+        if ";" in first_lines and first_lines.count(";") >= first_lines.count(","):
+            delim = ";"
+        reader = csv.reader(io.StringIO(text), delimiter=delim)
+        rows = list(reader)
+        if rows:
+            raw_tables.append(("CSV", rows))
+    else:
+        raise HTTPException(status_code=400, detail="Format file harus .xlsx atau .csv.")
+
+    all_masters_res = await db.execute(select(MasterItem).options(selectinload(MasterItem.packagings)))
+    all_masters = list(all_masters_res.scalars().all())
+    by_id: dict[int, MasterItem] = {m.id: m for m in all_masters}
+    by_name: dict[str, MasterItem] = {m.item_name.strip().lower(): m for m in all_masters if m.item_name}
+
+    id_aliases = {"id item", "master_item_id", "kode item", "id"}
+    name_aliases = {"nama bahan baku", "nama bahan", "item_name", "nama item", "bahan"}
+    qty_aliases = {"qty fisik", "fisik", "physical_qty", "jumlah fisik", "hasil hitung"}
+    unit_aliases = {"satuan hitung", "satuan", "unit", "satuan dasar"}
+    notes_aliases = {"catatan fisik", "catatan", "notes", "keterangan"}
+
+    def _find_col(col_map: dict[str, int], aliases: set[str]) -> int | None:
+        for alias in aliases:
+            if alias in col_map:
+                return col_map[alias]
+        return None
+
+    deduped_lines: dict[int, dict[str, Any]] = {}
+    skipped_blank_count = 0
+    unmatched_rows: list[dict[str, Any]] = []
+    errors: list[str] = []
+    found_valid_header = False
+
+    for sheet_name, rows in raw_tables:
+        header_idx: int | None = None
+        col_map: dict[str, int] = {}
+        for r_idx, row in enumerate(rows[:20]):
+            normalized = {
+                str(cell).strip().lower(): c_idx
+                for c_idx, cell in enumerate(row)
+                if cell is not None and str(cell).strip()
+            }
+            has_qty = any(a in normalized for a in qty_aliases)
+            has_identity = any(a in normalized for a in id_aliases | name_aliases)
+            if has_qty and has_identity:
+                header_idx = r_idx
+                col_map = normalized
+                found_valid_header = True
+                break
+
+        if header_idx is None:
+            continue
+
+        c_id = _find_col(col_map, id_aliases)
+        c_name = _find_col(col_map, name_aliases)
+        c_qty = _find_col(col_map, qty_aliases)
+        c_unit = _find_col(col_map, unit_aliases)
+        c_notes = _find_col(col_map, notes_aliases)
+
+        for r_idx, row in enumerate(rows[header_idx + 1 :], start=header_idx + 2):
+            def _cell(ci: int | None) -> Any:
+                if ci is None or ci >= len(row):
+                    return None
+                return row[ci]
+
+            raw_id = _cell(c_id)
+            raw_name = str(_cell(c_name) or "").strip()
+            raw_qty = _cell(c_qty)
+
+            if raw_id is None and not raw_name and (raw_qty is None or str(raw_qty).strip() == ""):
+                continue
+
+            if raw_qty is None or str(raw_qty).strip() == "":
+                skipped_blank_count += 1
+                continue
+
+            qty_val = _parse_numeric_cell(raw_qty)
+            if qty_val is None:
+                errors.append(f"Sheet '{sheet_name}' baris {r_idx}: Qty Fisik '{raw_qty}' bukan angka valid.")
+                continue
+            if qty_val < 0:
+                errors.append(f"Sheet '{sheet_name}' baris {r_idx}: Qty Fisik tidak boleh negatif ({qty_val}).")
+                continue
+
+            mi: MasterItem | None = None
+            if raw_id is not None and str(raw_id).strip() != "":
+                try:
+                    mi = by_id.get(int(float(str(raw_id).strip())))
+                except ValueError:
+                    mi = None
+            if mi is None and raw_name:
+                mi = by_name.get(raw_name.lower())
+
+            if mi is None:
+                unmatched_rows.append(
+                    {
+                        "sheet": sheet_name,
+                        "row": r_idx,
+                        "raw_id": str(raw_id or ""),
+                        "item_name": raw_name or "-",
+                    }
+                )
+                continue
+
+            pos = await get_item_stock_position(db, mi.id)
+            base_unit = pos["base_unit"]
+            raw_unit = str(_cell(c_unit) or "").strip() or base_unit
+            if qty_val == 0:
+                phys_base = Decimal("0")
+            else:
+                phys_base, base_unit, warn = convert_qty_to_master_base(mi, qty_val, raw_unit)
+                if phys_base is None:
+                    errors.append(f"Sheet '{sheet_name}' baris {r_idx} ({mi.item_name}): {warn or 'gagal konversi satuan'}.")
+                    continue
+
+            expected_qty = pos["qty_base"]
+            avg_cost = pos["avg_cost_base"]
+            variance_qty = (phys_base - expected_qty).quantize(Decimal("0.0001"))
+            variance_val = (variance_qty * avg_cost).quantize(Decimal("0.01"))
+            is_anom = is_material_extreme_variance(expected_qty, phys_base, variance_qty, variance_val)
+            notes_val = str(_cell(c_notes) or "").strip()
+
+            deduped_lines[mi.id] = {
+                "master_item_id": mi.id,
+                "item_name": mi.item_name,
+                "category": mi.category,
+                "base_unit": base_unit,
+                "expected_qty": float(expected_qty),
+                "physical_qty": float(phys_base),
+                "variance_qty": float(variance_qty),
+                "is_anomaly": bool(is_anom),
+                "notes": notes_val,
+            }
+
+    if not found_valid_header:
+        raise HTTPException(
+            status_code=400,
+            detail="Header kolom 'Nama Bahan Baku' / 'ID Item' dan 'Qty Fisik' tidak ditemukan pada file.",
+        )
+
+    parsed_lines = list(deduped_lines.values())
+    return {
+        "parsed_lines": parsed_lines,
+        "matched_count": len(parsed_lines),
+        "skipped_blank_count": skipped_blank_count,
+        "unmatched_rows": unmatched_rows,
+        "errors": errors,
+    }

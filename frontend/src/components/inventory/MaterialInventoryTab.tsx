@@ -1,31 +1,45 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Boxes,
   CheckCircle2,
   ClipboardCheck,
+  Download,
+  FileSpreadsheet,
   History,
   Layers,
   Plus,
+  Printer,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Settings2,
   ShoppingCart,
+  SlidersHorizontal,
+  Trash2,
+  Upload,
+  Users,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   createInventoryOpeningBalance,
   createInventoryReorderDraft,
+  downloadInventoryOpnameTemplate,
   getInventoryAlerts,
   getInventoryHppComparison,
   getInventoryItemLedger,
   getInventoryItems,
+  getInventoryOpnameTemplates,
   getInventorySummary,
   getMaterialOpnameSessions,
+  parseInventoryOpnameUpload,
+  resetInventoryOpnameTemplates,
   setInventoryAccountingMode,
   submitMaterialOpnameSession,
   triggerInventoryTelegramAlert,
+  updateInventoryOpnameTemplates,
   updateInventoryStockConfig,
 } from "@/lib/api";
 import { formatDateId, formatRupiah } from "@/lib/formatters";
@@ -55,7 +69,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import type { InventoryStockItem } from "@/types";
+import type {
+  InventoryStockItem,
+  OpnameDivisionTemplate,
+  ParsedOpnameUploadResponse,
+} from "@/types";
 
 export interface MaterialInventoryTabProps {
   userRole?: string | null;
@@ -93,6 +111,32 @@ function getTodayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
+function matchesInventoryQuery(
+  query: string,
+  parts: Array<string | number | null | undefined>
+): boolean {
+  const tokens = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return true;
+  const haystack = parts
+    .filter((p) => p !== null && p !== undefined && p !== "")
+    .map((p) => String(p).toLowerCase())
+    .join(" ");
+  return tokens.every((tok) => haystack.includes(tok));
+}
+
+function escapePrintHtml(raw: string): string {
+  return String(raw || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function InventoryLoadingBlock({ title, description }: { title: string; description: string }) {
   return (
     <div className="py-10 px-4 text-center space-y-2.5 rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)]">
@@ -118,17 +162,28 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
 }) => {
   const queryClient = useQueryClient();
   const isOwner = !userRole || userRole === "admin";
-  const canOpname = isOwner || userRole === "admin_input" || userRole === "warehouse";
+  const canOpname =
+    isOwner || userRole === "admin_input" || userRole === "warehouse" || userRole === "staff";
+  const canOpeningBalance = isOwner || userRole === "admin_input" || userRole === "warehouse";
   const canConfigStock = isOwner || userRole === "purchasing" || userRole === "warehouse";
-  const canReorder = isOwner || userRole === "admin_input" || userRole === "purchasing" || userRole === "warehouse";
+  const canReorder =
+    isOwner || userRole === "admin_input" || userRole === "purchasing" || userRole === "warehouse";
 
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [subTab, setSubTab] = useState<InventorySubTab>("stok");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("q") || "";
+    } catch {
+      return "";
+    }
+  });
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "low_stock" | "deficit" | "expiring">("all");
   const [includeUnstocked, setIncludeUnstocked] = useState(false);
 
   const [ledgerItemId, setLedgerItemId] = useState<number | null>(null);
+  const [ledgerSearch, setLedgerSearch] = useState("");
   const [openingTargetItem, setOpeningTargetItem] = useState<InventoryStockItem | null>(null);
   const [openingQty, setOpeningQty] = useState("");
   const [openingUnit, setOpeningUnit] = useState("");
@@ -141,18 +196,54 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
   const [configIsStocked, setConfigIsStocked] = useState(true);
   const [configMinStock, setConfigMinStock] = useState("");
 
+  const [activeTemplateId, setActiveTemplateId] = useState<string>("dapur_baker");
+  const [opnameCountFilter, setOpnameCountFilter] = useState<"all" | "uncounted" | "counted" | "variance">("all");
+  const [blindMode, setBlindMode] = useState<boolean>(true);
   const [opnameDate, setOpnameDate] = useState(getTodayIso());
-  const [opnameTitle, setOpnameTitle] = useState("Opname Fisik Bahan Baku");
-  const [opnameActor, setOpnameActor] = useState(defaultActorName);
+  const [opnameTitle, setOpnameTitle] = useState("Opname Dapur & Baker");
+  const [opnameActor, setOpnameActor] = useState(
+    userRole === "staff" ? "Staf Dapur / Baker" : defaultActorName
+  );
   const [opnameNotes, setOpnameNotes] = useState("");
   const [syncAccountingOpname, setSyncAccountingOpname] = useState(false);
   const [opnameCounts, setOpnameCounts] = useState<Record<number, string>>({});
+  const [opnameLineNotes, setOpnameLineNotes] = useState<Record<number, string>>({});
   const [opnameAnomConfirmed, setOpnameAnomConfirmed] = useState<Record<number, boolean>>({});
+
+  const [printSheetOpen, setPrintSheetOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importPreview, setImportPreview] = useState<ParsedOpnameUploadResponse | null>(null);
+  const [manageTemplatesOpen, setManageTemplatesOpen] = useState(false);
+  const [draftTemplates, setDraftTemplates] = useState<OpnameDivisionTemplate[]>([]);
+  const [isDownloadingTemplate, setIsDownloadingTemplate] = useState<string | null>(null);
 
   const [hppMonth, setHppMonth] = useState(defaultMonth);
   const [hppYear, setHppYear] = useState(defaultYear);
   const [confirmModeTarget, setConfirmModeTarget] = useState<"parallel" | "ledger" | null>(null);
   const [cutoverDateInput, setCutoverDateInput] = useState(getTodayIso());
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (searchInputRef.current) {
+        e.preventDefault();
+        searchInputRef.current.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const summaryQuery = useQuery({
     queryKey: ["inventory-summary"],
@@ -160,12 +251,9 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
   });
 
   const itemsQuery = useQuery({
-    queryKey: ["inventory-items", search, categoryFilter, statusFilter, includeUnstocked],
+    queryKey: ["inventory-items", includeUnstocked],
     queryFn: () =>
       getInventoryItems({
-        search: search.trim() || undefined,
-        category: categoryFilter !== "all" ? categoryFilter : undefined,
-        status_filter: statusFilter !== "all" ? statusFilter : undefined,
         only_stocked: !includeUnstocked,
       }),
   });
@@ -174,6 +262,12 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
     queryKey: ["inventory-item-ledger", ledgerItemId],
     queryFn: () => getInventoryItemLedger(ledgerItemId!, 100),
     enabled: ledgerItemId !== null,
+  });
+
+  const opnameTemplatesQuery = useQuery({
+    queryKey: ["inventory-opname-templates"],
+    queryFn: getInventoryOpnameTemplates,
+    enabled: canOpname && subTab === "opname",
   });
 
   const opnameSessionsQuery = useQuery({
@@ -198,6 +292,7 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
     queryClient.invalidateQueries({ queryKey: ["inventory-items"] });
     queryClient.invalidateQueries({ queryKey: ["inventory-item-ledger"] });
     queryClient.invalidateQueries({ queryKey: ["inventory-alerts"] });
+    queryClient.invalidateQueries({ queryKey: ["inventory-opname-templates"] });
     queryClient.invalidateQueries({ queryKey: ["inventory-opname-sessions"] });
     queryClient.invalidateQueries({ queryKey: ["inventory-hpp-comparison"] });
     queryClient.invalidateQueries({ queryKey: ["master-items"] });
@@ -243,12 +338,52 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
         `Sesi opname #${res.session.id} tersimpan (${res.session.line_count} item diperiksa).`
       );
       setOpnameCounts({});
+      setOpnameLineNotes({});
       setOpnameAnomConfirmed({});
       setOpnameNotes("");
       invalidateAllInventory();
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.detail || "Gagal menyimpan sesi opname bahan.");
+    },
+  });
+
+  const parseUploadMutation = useMutation({
+    mutationFn: parseInventoryOpnameUpload,
+    onSuccess: (res) => {
+      setImportPreview(res);
+      if (res.matched_count > 0) {
+        toast.success(`${res.matched_count} item berhasil dibaca dari file opname.`);
+      } else {
+        toast.warning("Tidak ada baris dengan Qty Fisik terisi yang cocok dengan master bahan.");
+      }
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.detail || "Gagal membaca file opname.");
+    },
+  });
+
+  const saveTemplatesMutation = useMutation({
+    mutationFn: updateInventoryOpnameTemplates,
+    onSuccess: () => {
+      toast.success("Template opname divisi berhasil disimpan.");
+      setManageTemplatesOpen(false);
+      queryClient.invalidateQueries({ queryKey: ["inventory-opname-templates"] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.detail || "Gagal menyimpan template divisi.");
+    },
+  });
+
+  const resetTemplatesMutation = useMutation({
+    mutationFn: resetInventoryOpnameTemplates,
+    onSuccess: (res) => {
+      toast.success("Template divisi dikembalikan ke preset bawaan.");
+      setDraftTemplates(res.templates);
+      queryClient.invalidateQueries({ queryKey: ["inventory-opname-templates"] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.detail || "Gagal mereset template divisi.");
     },
   });
 
@@ -305,19 +440,48 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
 
   const summary = summaryQuery.data?.summary ?? itemsQuery.data?.summary;
   const canViewFin = summaryQuery.data?.can_view_financial ?? itemsQuery.data?.can_view_financial ?? false;
-  const items = itemsQuery.data?.items ?? [];
+  const allItems = itemsQuery.data?.items ?? [];
   const alertsData = alertsQuery.data;
+  const opnameTemplates = opnameTemplatesQuery.data?.templates ?? [];
+
+  const activeTemplate = useMemo(() => {
+    if (opnameTemplates.length === 0) return null;
+    return opnameTemplates.find((t) => t.id === activeTemplateId) || opnameTemplates[0];
+  }, [opnameTemplates, activeTemplateId]);
 
   const availableCategories = useMemo(() => {
     const set = new Set<string>(categories);
-    for (const it of items) {
+    for (const it of allItems) {
       if (it.category) set.add(it.category);
     }
     return Array.from(set).sort();
-  }, [categories, items]);
+  }, [categories, allItems]);
 
-  const opnameEntries = useMemo(() => {
-    return items
+  const items = useMemo(() => {
+    return allItems.filter((it) => {
+      if (categoryFilter !== "all" && it.category.toLowerCase() !== categoryFilter.toLowerCase()) {
+        return false;
+      }
+      if (statusFilter === "low_stock" && !it.is_low_stock) return false;
+      if (statusFilter === "deficit" && !it.is_deficit) return false;
+      if (statusFilter === "expiring" && !it.is_expiring_soon) return false;
+      return matchesInventoryQuery(search, [
+        `#${it.master_item_id}`,
+        it.master_item_id,
+        it.item_name,
+        it.aliases,
+        it.category,
+        it.default_supplier,
+        it.base_unit,
+        it.satuan_beli,
+        it.packaging_summary,
+        ...(it.active_lot_codes || []),
+      ]);
+    });
+  }, [allItems, categoryFilter, statusFilter, search]);
+
+  const allStockedOpnameEntries = useMemo(() => {
+    return allItems
       .filter((it) => it.is_stocked)
       .map((it) => {
         const raw = opnameCounts[it.master_item_id];
@@ -336,14 +500,74 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
           phys: validPhys ? phys : 0,
           variance,
           isAnomaly,
+          lineNote: opnameLineNotes[it.master_item_id] ?? "",
         };
       });
-  }, [items, opnameCounts]);
+  }, [allItems, opnameCounts, opnameLineNotes]);
+
+  const divisionOpnameEntries = useMemo(() => {
+    if (!activeTemplate || activeTemplate.is_all_stocked || activeTemplate.categories.length === 0) {
+      return allStockedOpnameEntries;
+    }
+    const catSet = new Set(activeTemplate.categories.map((c) => c.trim().toLowerCase()));
+    return allStockedOpnameEntries.filter((e) =>
+      catSet.has((e.item.category || "").trim().toLowerCase())
+    );
+  }, [allStockedOpnameEntries, activeTemplate]);
+
+  const visibleOpnameEntries = useMemo(() => {
+    return divisionOpnameEntries.filter((entry) => {
+      if (opnameCountFilter === "uncounted" && entry.hasVal) return false;
+      if (opnameCountFilter === "counted" && !entry.hasVal) return false;
+      if (opnameCountFilter === "variance" && (!entry.hasVal || Math.abs(entry.variance) < 0.001)) {
+        return false;
+      }
+      return matchesInventoryQuery(search, [
+        `#${entry.item.master_item_id}`,
+        entry.item.item_name,
+        entry.item.aliases,
+        entry.item.category,
+        entry.item.default_supplier,
+        entry.item.base_unit,
+        entry.item.satuan_beli,
+      ]);
+    });
+  }, [divisionOpnameEntries, opnameCountFilter, search]);
 
   const countedOpnameLines = useMemo(
-    () => opnameEntries.filter((e) => e.hasVal),
-    [opnameEntries]
+    () => allStockedOpnameEntries.filter((e) => e.hasVal),
+    [allStockedOpnameEntries]
   );
+
+  const divisionCountedCount = useMemo(
+    () => divisionOpnameEntries.filter((e) => e.hasVal).length,
+    [divisionOpnameEntries]
+  );
+
+  const filteredLowStockItems = useMemo(() => {
+    const rows = alertsData?.low_stock_items ?? [];
+    return rows.filter((it) =>
+      matchesInventoryQuery(search, [
+        it.item_name,
+        it.category,
+        it.default_supplier,
+        it.base_unit,
+        it.order_unit,
+      ])
+    );
+  }, [alertsData, search]);
+
+  const filteredExpiringLots = useMemo(() => {
+    const rows = alertsData?.expiring_lots ?? [];
+    return rows.filter((lt) =>
+      matchesInventoryQuery(search, [lt.item_name, lt.lot_code, lt.base_unit])
+    );
+  }, [alertsData, search]);
+
+  const filteredHppItems = useMemo(() => {
+    const rows = hppQuery.data?.items ?? [];
+    return rows.filter((r) => matchesInventoryQuery(search, [r.item_name, r.base_unit]));
+  }, [hppQuery.data, search]);
 
   const openOpeningDialog = (item: InventoryStockItem) => {
     setOpeningTargetItem(item);
@@ -359,6 +583,149 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
     setConfigTargetItem(item);
     setConfigIsStocked(item.is_stocked);
     setConfigMinStock(item.min_stock !== null ? String(item.min_stock) : "");
+  };
+
+  const handleSelectDivisionTemplate = (tpl: OpnameDivisionTemplate) => {
+    setActiveTemplateId(tpl.id);
+    setOpnameTitle(`Opname ${tpl.name}`);
+    setOpnameActor(tpl.default_staff || defaultActorName);
+  };
+
+  const handleDownloadTemplate = async (
+    tplId: string,
+    fmt: "xlsx" | "csv"
+  ) => {
+    const key = `${tplId}:${fmt}`;
+    setIsDownloadingTemplate(key);
+    try {
+      await downloadInventoryOpnameTemplate({
+        template_id: tplId,
+        format: fmt,
+        blind_mode: blindMode,
+        opname_date: opnameDate,
+        staff_name: opnameActor.trim() || activeTemplate?.default_staff || defaultActorName,
+      });
+      toast.success(
+        fmt === "csv"
+          ? "Template CSV divisi berhasil diunduh."
+          : "Template Excel opname divisi berhasil diunduh."
+      );
+    } catch {
+      toast.error("Gagal mengunduh template opname divisi.");
+    } finally {
+      setIsDownloadingTemplate(null);
+    }
+  };
+
+  const handleApplyImportedCounts = () => {
+    if (!importPreview || importPreview.parsed_lines.length === 0) return;
+    setOpnameCounts((prev) => {
+      const next = { ...prev };
+      for (const ln of importPreview.parsed_lines) {
+        next[ln.master_item_id] = String(ln.physical_qty);
+      }
+      return next;
+    });
+    setOpnameLineNotes((prev) => {
+      const next = { ...prev };
+      for (const ln of importPreview.parsed_lines) {
+        if (ln.notes) next[ln.master_item_id] = ln.notes;
+      }
+      return next;
+    });
+    toast.success(
+      `${importPreview.parsed_lines.length} angka fisik dimasukkan ke formulir. Periksa selisih lalu klik Simpan Opname.`
+    );
+    setImportModalOpen(false);
+    setImportFile(null);
+    setImportPreview(null);
+  };
+
+  const handlePrintOpnameSheet = () => {
+    const divName = activeTemplate?.name || "Gudang Utama";
+    const picName = opnameActor.trim() || activeTemplate?.default_staff || defaultActorName;
+    const rowsHtml = divisionOpnameEntries
+      .map((entry, idx) => {
+        const it = entry.item;
+        const sysCol = blindMode
+          ? ""
+          : `<td style="text-align:right;font-family:monospace;">${escapePrintHtml(fmtQty(it.qty_base))}</td>`;
+        const filledQty = entry.hasVal ? escapePrintHtml(fmtQty(entry.phys)) : "";
+        const filledNote = escapePrintHtml(entry.lineNote || "");
+        return `<tr>
+          <td style="text-align:center;">${idx + 1}</td>
+          <td>${escapePrintHtml(it.category)}</td>
+          <td><strong>${escapePrintHtml(it.item_name)}</strong>${it.aliases ? `<br/><small style="color:#555;">${escapePrintHtml(it.aliases)}</small>` : ""}</td>
+          <td style="text-align:center;">${escapePrintHtml(it.base_unit)}</td>
+          ${sysCol}
+          <td style="text-align:right;font-family:monospace;">${filledQty}</td>
+          <td>${filledNote}</td>
+        </tr>`;
+      })
+      .join("");
+
+    const sysHeader = blindMode ? "" : `<th style="width:90px;text-align:right;">Saldo Sistem</th>`;
+    const html = `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <title>Lembar Hitung Opname - ${escapePrintHtml(divName)}</title>
+  <style>
+    @page { size: A4; margin: 14mm; }
+    body { font-family: Arial, sans-serif; color: #181C24; font-size: 11px; line-height: 1.4; }
+    h1 { font-size: 16px; margin: 0 0 4px 0; }
+    .meta { margin-bottom: 10px; color: #444; font-size: 11px; }
+    .note { background: #F7F4ED; border: 1px solid #D5CFC2; padding: 6px 10px; margin-bottom: 10px; font-size: 10.5px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 18px; }
+    th, td { border: 1px solid #999; padding: 5px 6px; vertical-align: middle; }
+    th { background: #0F6B4E; color: #fff; text-align: left; font-size: 10.5px; }
+    .signs { display: flex; justify-content: space-between; margin-top: 24px; gap: 24px; }
+    .sign-box { width: 45%; text-align: center; }
+    .sign-line { margin-top: 48px; border-top: 1px solid #333; padding-top: 4px; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1>LEMBAR HITUNG OPNAME FISIK BAHAN BAKU</h1>
+  <div class="meta">
+    <strong>Divisi:</strong> ${escapePrintHtml(divName)} &nbsp;|&nbsp;
+    <strong>Tanggal:</strong> ${escapePrintHtml(opnameDate)} &nbsp;|&nbsp;
+    <strong>Petugas:</strong> ${escapePrintHtml(picName)} &nbsp;|&nbsp;
+    <strong>Total Item:</strong> ${divisionOpnameEntries.length}
+  </div>
+  <div class="note">
+    Petunjuk: Tulis angka hasil hitung fisik di kolom Qty Fisik. Kosongkan baris yang tidak dihitung, atau isi angka 0 bila stok habis.
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:32px;text-align:center;">No</th>
+        <th style="width:110px;">Kategori</th>
+        <th>Nama Bahan Baku</th>
+        <th style="width:70px;text-align:center;">Satuan</th>
+        ${sysHeader}
+        <th style="width:95px;text-align:right;">Qty Fisik</th>
+        <th style="width:140px;">Catatan</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+  <div class="signs">
+    <div class="sign-box">Dihitung Oleh (Staff Divisi)<div class="sign-line">${escapePrintHtml(picName)}</div></div>
+    <div class="sign-box">Diperiksa Oleh (Gudang / Owner)<div class="sign-line">Nama &amp; Tanda Tangan</div></div>
+  </div>
+</body>
+</html>`;
+
+    const win = window.open("", "_blank", "width=900,height=720");
+    if (!win) {
+      toast.error("Pop-up cetak diblokir browser. Gunakan Unduh Excel (.xlsx) untuk mencetak.");
+      return;
+    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+    win.focus();
+    setTimeout(() => win.print(), 250);
   };
 
   const handleOpnameSubmit = (e: React.FormEvent) => {
@@ -379,21 +746,23 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
     submitOpnameMutation.mutate({
       opname_date: opnameDate,
       title: opnameTitle.trim() || "Opname Fisik Bahan Baku",
+      category_filter: activeTemplate?.categories.join(", ") || undefined,
       performed_by: opnameActor.trim() || defaultActorName,
       notes: opnameNotes.trim() || undefined,
-      sync_to_accounting_opname: syncAccountingOpname,
+      sync_to_accounting_opname: isOwner ? syncAccountingOpname : false,
       lines: countedOpnameLines.map((l) => ({
         master_item_id: l.item.master_item_id,
         physical_qty: l.phys,
         unit: l.item.base_unit,
         is_anomaly_confirmed: Boolean(opnameAnomConfirmed[l.item.master_item_id]),
+        notes: l.lineNote.trim() || undefined,
       })),
     });
   };
 
   const statusTabs = [
     { value: "stok" as InventorySubTab, label: "Saldo & Kartu Stok", count: items.length },
-    ...(canOpname ? [{ value: "opname" as InventorySubTab, label: "Opname Fisik Bahan" }] : []),
+    ...(canOpname ? [{ value: "opname" as InventorySubTab, label: "Opname Divisi & Staff" }] : []),
     {
       value: "alerts" as InventorySubTab,
       label: "Reorder & Kedaluwarsa",
@@ -405,6 +774,24 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
 
   const totalAlertsCount =
     (alertsData?.low_stock_items.length || 0) + (alertsData?.expiring_lots.length || 0);
+
+  const searchPlaceholder =
+    subTab === "stok"
+      ? "Cari bahan baku, alias, kategori, supplier, satuan, atau kode lot (tekan /)"
+      : subTab === "opname"
+      ? "Cari bahan di template divisi ini untuk isi qty fisik..."
+      : subTab === "alerts"
+      ? "Cari item menipis atau kode lot kedaluwarsa..."
+      : "Cari bahan pada tabel perbandingan HPP...";
+
+  const searchCounterLabel =
+    subTab === "stok"
+      ? `Menampilkan ${items.length} dari ${allItems.length} bahan`
+      : subTab === "opname"
+      ? `Menampilkan ${visibleOpnameEntries.length} dari ${divisionOpnameEntries.length} bahan divisi · ${divisionCountedCount} diisi`
+      : subTab === "alerts"
+      ? `${filteredLowStockItems.length} reorder · ${filteredExpiringLots.length} lot exp`
+      : `${filteredHppItems.length} bahan`;
 
   return (
     <div className="space-y-4">
@@ -478,22 +865,52 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
         </div>
       </div>
 
+      <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-3">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ledger-muted)]" />
+            <Input
+              ref={searchInputRef}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && search) {
+                  e.preventDefault();
+                  setSearch("");
+                }
+              }}
+              placeholder={searchPlaceholder}
+              aria-label="Cari bahan baku lintas modul stok"
+              className="pl-9 pr-16 min-h-[44px] sm:min-h-[38px] bg-[var(--ledger-canvas)] border-[var(--ledger-hairline)]"
+            />
+            <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+              {search ? (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label="Hapus kata kunci pencarian"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--ledger-muted)] hover:bg-[var(--ledger-recessed)] hover:text-[var(--ledger-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <kbd className="hidden sm:inline-flex h-5 items-center rounded border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] px-1.5 font-mono-ledger text-[10px] font-semibold text-[var(--ledger-muted)]">
+                  /
+                </kbd>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 text-[11px] font-mono-ledger tabular-nums text-[var(--ledger-muted)] px-1">
+            <span>{searchCounterLabel}</span>
+          </div>
+        </div>
+      </div>
+
       {subTab === "stok" && (
         <section className="space-y-3" aria-label="Daftar saldo bahan baku">
           <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-3">
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12 md:items-center">
-              <div className="relative md:col-span-5">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ledger-muted)]" />
-                <Input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Cari nama bahan baku atau alias..."
-                  aria-label="Cari bahan baku"
-                  className="pl-9 min-h-[44px] sm:min-h-[38px] bg-[var(--ledger-canvas)] border-[var(--ledger-hairline)]"
-                />
-              </div>
-
-              <div className="md:col-span-3">
+              <div className="md:col-span-5">
                 <Select value={categoryFilter} onValueChange={setCategoryFilter}>
                   <SelectTrigger className="min-h-[44px] sm:min-h-[38px] bg-[var(--ledger-canvas)] border-[var(--ledger-hairline)]">
                     <SelectValue placeholder="Semua kategori" />
@@ -509,7 +926,7 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
                 </Select>
               </div>
 
-              <div className="md:col-span-2">
+              <div className="md:col-span-4">
                 <Select
                   value={statusFilter}
                   onValueChange={(v) => setStatusFilter(v as typeof statusFilter)}
@@ -526,14 +943,14 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
                 </Select>
               </div>
 
-              <label className="flex items-center gap-2 text-xs text-[var(--ledger-muted)] md:col-span-2 cursor-pointer min-h-[44px] sm:min-h-[38px] px-1">
+              <label className="flex items-center gap-2 text-xs text-[var(--ledger-muted)] md:col-span-3 cursor-pointer min-h-[44px] sm:min-h-[38px] px-1">
                 <input
                   type="checkbox"
                   checked={includeUnstocked}
                   onChange={(e) => setIncludeUnstocked(e.target.checked)}
                   className="h-4 w-4 rounded border-[var(--ledger-hairline)] accent-[var(--brand-accent)]"
                 />
-                <span>Tampilkan non-stok</span>
+                <span>Tampilkan item non-stok</span>
               </label>
             </div>
           </div>
@@ -618,6 +1035,8 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
                           </div>
                           <div className="text-[11px] text-[var(--ledger-muted)]">
                             {item.category} · Beli: {item.satuan_beli}
+                            {item.default_supplier ? ` · ${item.default_supplier}` : ""}
+                            {item.aliases ? ` · Alias: ${item.aliases}` : ""}
                           </div>
                         </td>
                         <td className="px-3 py-2.5 text-right font-mono-ledger tabular-nums font-semibold">
@@ -675,7 +1094,7 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
                               <History className="h-3.5 w-3.5" />
                               <span>Kartu</span>
                             </Button>
-                            {canOpname && item.is_stocked && (
+                            {canOpeningBalance && item.is_stocked && (
                               <Button
                                 type="button"
                                 variant="outline"
@@ -775,7 +1194,7 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
                       >
                         Kartu Stok
                       </Button>
-                      {canOpname && item.is_stocked && (
+                      {canOpeningBalance && item.is_stocked && (
                         <Button
                           type="button"
                           variant="outline"
@@ -805,7 +1224,224 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
       )}
 
       {subTab === "opname" && canOpname && (
-        <section className="space-y-4" aria-label="Opname fisik bahan baku per item">
+        <section className="space-y-4" aria-label="Opname fisik bahan baku per divisi dan staff">
+          <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-4 space-y-3.5">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <Users className="h-4 w-4 text-[var(--brand-accent-ink)]" />
+                  <h2 className="text-sm font-bold text-[var(--ledger-ink)]">
+                    Template Opname per Divisi &amp; Staff
+                  </h2>
+                </div>
+                <p className="text-xs text-[var(--ledger-muted)]">
+                  Pilih area divisi untuk memfilter bahan opname, unduh lembar hitung Excel/CSV, atau cetak formulir lapangan.
+                </p>
+              </div>
+              {canConfigStock && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setDraftTemplates(
+                      opnameTemplates.map((t) => ({
+                        ...t,
+                        categories: [...t.categories],
+                      }))
+                    );
+                    setManageTemplatesOpen(true);
+                  }}
+                  className="min-h-[44px] sm:min-h-[36px] gap-1.5 border-[var(--ledger-hairline)] bg-[var(--ledger-canvas)] text-[var(--ledger-ink)]"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>Atur Template Divisi</span>
+                </Button>
+              )}
+            </div>
+
+            {opnameTemplatesQuery.isLoading ? (
+              <InventoryLoadingBlock
+                title="Memuat template opname divisi..."
+                description="Menghitung cakupan item bahan baku untuk masing-masing divisi."
+              />
+            ) : opnameTemplatesQuery.isError ? (
+              <LedgerStateBlock
+                variant="error"
+                title="Gagal memuat template divisi"
+                description="Periksa koneksi server lalu muat ulang."
+                actions={
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => opnameTemplatesQuery.refetch()}
+                    className="min-h-[44px]"
+                  >
+                    Coba Lagi
+                  </Button>
+                }
+              />
+            ) : opnameTemplates.length === 0 ? (
+              <LedgerStateBlock
+                variant="empty"
+                title="Belum ada template divisi"
+                description="Tambahkan template divisi terlebih dahulu."
+              />
+            ) : (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {opnameTemplates.map((tpl) => {
+                  const isActive = activeTemplate?.id === tpl.id;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => handleSelectDivisionTemplate(tpl)}
+                      className={cn(
+                        "text-left rounded-xl border p-3 transition-colors space-y-2 min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)]",
+                        isActive
+                          ? "border-[var(--brand-accent)] bg-[var(--brand-soft)]"
+                          : "border-[color:var(--ledger-hairline)] bg-[var(--ledger-canvas)] hover:bg-[var(--ledger-recessed)]/60"
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div
+                            className={cn(
+                              "text-xs font-bold truncate",
+                              isActive ? "text-[var(--brand-soft-ink)]" : "text-[var(--ledger-ink)]"
+                            )}
+                          >
+                            {tpl.name}
+                          </div>
+                          <div className="text-[11px] text-[var(--ledger-muted)] truncate">
+                            PIC: {tpl.default_staff} · {tpl.schedule_hint}
+                          </div>
+                        </div>
+                        <Badge
+                          variant={isActive ? "default" : "outline"}
+                          className={cn(
+                            "shrink-0 text-[10px] font-mono-ledger tabular-nums",
+                            isActive
+                              ? "bg-[var(--brand-accent)] text-white border-0"
+                              : "border-[var(--ledger-hairline)] text-[var(--ledger-muted)]"
+                          )}
+                        >
+                          {tpl.item_count} item
+                        </Badge>
+                      </div>
+                      <p className="text-[11px] text-[var(--ledger-muted)] line-clamp-2">
+                        {tpl.description || (tpl.is_all_stocked ? "Seluruh item stok aktif" : tpl.categories.join(", "))}
+                      </p>
+                      <div className="flex flex-wrap gap-1">
+                        {tpl.is_all_stocked ? (
+                          <span className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-[var(--ledger-surface)] border border-[color:var(--ledger-hairline)] text-[var(--ledger-muted)]">
+                            Semua Kategori Stok
+                          </span>
+                        ) : (
+                          tpl.categories.map((cat) => (
+                            <span
+                              key={cat}
+                              className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-[var(--ledger-surface)] border border-[color:var(--ledger-hairline)] text-[var(--ledger-ink)]"
+                            >
+                              {cat}
+                            </span>
+                          ))
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="pt-2 border-t border-[color:var(--ledger-hairline)] flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <label className="inline-flex items-center gap-2 text-xs text-[var(--ledger-ink)] cursor-pointer min-h-[44px] sm:min-h-[36px]">
+                <input
+                  type="checkbox"
+                  checked={blindMode}
+                  onChange={(e) => setBlindMode(e.target.checked)}
+                  className="h-4 w-4 rounded border-[var(--ledger-hairline)] accent-[var(--brand-accent)]"
+                />
+                <span>
+                  Blind Opname (sembunyikan saldo sistem pada file unduhan &amp; cetak lapangan)
+                </span>
+              </label>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={!activeTemplate || isDownloadingTemplate !== null}
+                  onClick={() =>
+                    activeTemplate && handleDownloadTemplate(activeTemplate.id, "xlsx")
+                  }
+                  className="min-h-[44px] sm:min-h-[36px] gap-1.5 border-[var(--ledger-hairline)] bg-[var(--ledger-surface)]"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-[var(--brand-accent-ink)]" />
+                  <span>
+                    {isDownloadingTemplate === `${activeTemplate?.id}:xlsx`
+                      ? "Mengunduh..."
+                      : "Unduh Excel Divisi (.xlsx)"}
+                  </span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isDownloadingTemplate !== null}
+                  onClick={() => handleDownloadTemplate("all_divisions", "xlsx")}
+                  className="min-h-[44px] sm:min-h-[36px] gap-1.5 border-[var(--ledger-hairline)] bg-[var(--ledger-surface)]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>
+                    {isDownloadingTemplate === "all_divisions:xlsx"
+                      ? "Menyiapkan..."
+                      : "Semua Divisi (.xlsx)"}
+                  </span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={!activeTemplate || isDownloadingTemplate !== null}
+                  onClick={() =>
+                    activeTemplate && handleDownloadTemplate(activeTemplate.id, "csv")
+                  }
+                  className="min-h-[44px] sm:min-h-[36px] gap-1.5 border-[var(--ledger-hairline)] bg-[var(--ledger-surface)]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>CSV (.csv)</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={divisionOpnameEntries.length === 0}
+                  onClick={() => setPrintSheetOpen(true)}
+                  className="min-h-[44px] sm:min-h-[36px] gap-1.5 border-[var(--ledger-hairline)] bg-[var(--ledger-surface)]"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>Cetak Lembar</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setImportFile(null);
+                    setImportPreview(null);
+                    setImportModalOpen(true);
+                  }}
+                  className="min-h-[44px] sm:min-h-[36px] gap-1.5 bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>Impor Hasil Opname (.xlsx/.csv)</span>
+                </Button>
+              </div>
+            </div>
+          </div>
+
           <form
             onSubmit={handleOpnameSubmit}
             className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-4 space-y-4"
@@ -813,24 +1449,41 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-[color:var(--ledger-hairline)] pb-3">
               <div>
                 <h2 className="text-sm font-bold text-[var(--ledger-ink)]">
-                  Form Hitung Fisik Bahan Per Item
+                  Form Hitung Fisik: {activeTemplate?.name || "Semua Bahan"}
                 </h2>
                 <p className="text-xs text-[var(--ledger-muted)]">
-                  Isi item yang dihitung fisik; item kosong tidak diubah. Selisih otomatis menjadi mutasi koreksi opname.
+                  Menampilkan {divisionOpnameEntries.length} bahan pada divisi ini ({divisionCountedCount} sudah diisi). Total siap simpan lintas divisi: {countedOpnameLines.length} item.
                 </p>
               </div>
-              <Button
-                type="submit"
-                disabled={submitOpnameMutation.isPending || countedOpnameLines.length === 0}
-                className="min-h-[44px] bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white gap-1.5"
-              >
-                <ClipboardCheck className="h-4 w-4" />
-                <span>
-                  {submitOpnameMutation.isPending
-                    ? "Menyimpan..."
-                    : `Simpan Opname (${countedOpnameLines.length} item)`}
-                </span>
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {countedOpnameLines.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setOpnameCounts({});
+                      setOpnameLineNotes({});
+                      setOpnameAnomConfirmed({});
+                      toast.info("Angka hitung fisik sementara dikosongkan.");
+                    }}
+                    className="min-h-[44px] text-xs border-[var(--ledger-hairline)]"
+                  >
+                    Reset Angka
+                  </Button>
+                )}
+                <Button
+                  type="submit"
+                  disabled={submitOpnameMutation.isPending || countedOpnameLines.length === 0}
+                  className="min-h-[44px] bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white gap-1.5"
+                >
+                  <ClipboardCheck className="h-4 w-4" />
+                  <span>
+                    {submitOpnameMutation.isPending
+                      ? "Menyimpan..."
+                      : `Simpan Opname (${countedOpnameLines.length} item)`}
+                  </span>
+                </Button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -860,7 +1513,7 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
               </div>
               <div className="space-y-1">
                 <Label htmlFor="mat-opname-actor" className="text-xs">
-                  Petugas Hitung
+                  Petugas Hitung / Divisi
                 </Label>
                 <Input
                   id="mat-opname-actor"
@@ -884,47 +1537,102 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
               </div>
             </div>
 
-            {isOwner && (
-              <label className="inline-flex items-center gap-2 text-xs text-[var(--ledger-muted)] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={syncAccountingOpname}
-                  onChange={(e) => setSyncAccountingOpname(e.target.checked)}
-                  className="h-4 w-4 rounded border-[var(--ledger-hairline)] accent-[var(--brand-accent)]"
-                />
-                <span>
-                  Catat juga nilai total hasil opname ke Stock Opname Akuntansi (InventoryOpname)
-                </span>
-              </label>
-            )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter status pengisian opname">
+                {(
+                  [
+                    { id: "all", label: `Semua (${divisionOpnameEntries.length})` },
+                    {
+                      id: "uncounted",
+                      label: `Belum Diisi (${divisionOpnameEntries.length - divisionCountedCount})`,
+                    },
+                    { id: "counted", label: `Sudah Diisi (${divisionCountedCount})` },
+                    {
+                      id: "variance",
+                      label: `Berselisih (${divisionOpnameEntries.filter((e) => e.hasVal && Math.abs(e.variance) >= 0.001).length})`,
+                    },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setOpnameCountFilter(f.id)}
+                    className={cn(
+                      "min-h-[36px] px-2.5 rounded-lg text-xs font-semibold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)]",
+                      opnameCountFilter === f.id
+                        ? "bg-[var(--brand-accent)] text-white border-[var(--brand-accent)]"
+                        : "bg-[var(--ledger-canvas)] text-[var(--ledger-muted)] border-[var(--ledger-hairline)] hover:text-[var(--ledger-ink)]"
+                    )}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              {isOwner && (
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--ledger-muted)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={syncAccountingOpname}
+                    onChange={(e) => setSyncAccountingOpname(e.target.checked)}
+                    className="h-4 w-4 rounded border-[var(--ledger-hairline)] accent-[var(--brand-accent)]"
+                  />
+                  <span>
+                    Catat juga nilai total hasil opname ke Stock Opname Akuntansi (InventoryOpname)
+                  </span>
+                </label>
+              )}
+            </div>
 
             {itemsQuery.isLoading ? (
               <InventoryLoadingBlock
                 title="Memuat daftar bahan opname..."
-                description="Menyiapkan saldo teoritis masing-masing bahan baku."
+                description="Menyiapkan daftar bahan baku sesuai template divisi terpilih."
               />
-            ) : opnameEntries.length === 0 ? (
+            ) : visibleOpnameEntries.length === 0 ? (
               <LedgerStateBlock
                 variant="empty"
-                title="Tidak ada bahan berstatus stok aktif"
-                description="Aktifkan pelacakan stok pada item bahan terlebih dahulu."
+                title="Tidak ada bahan pada filter opname saat ini"
+                description="Atur ulang kata kunci pencarian atau pilih filter pengisian 'Semua'."
+                actions={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSearch("");
+                      setOpnameCountFilter("all");
+                    }}
+                    className="min-h-[44px]"
+                  >
+                    Tampilkan Semua Item Divisi
+                  </Button>
+                }
               />
             ) : (
               <div className="space-y-2">
-                {opnameEntries.map(({ item, raw, hasVal, variance, isAnomaly }) => (
+                {visibleOpnameEntries.map(({ item, raw, hasVal, variance, isAnomaly, lineNote }) => (
                   <div
                     key={item.master_item_id}
                     className="rounded-lg border border-[color:var(--ledger-hairline)] bg-[var(--ledger-canvas)] p-3 flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="font-semibold text-xs sm:text-sm text-[var(--ledger-ink)]">
-                        {item.item_name}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-xs sm:text-sm text-[var(--ledger-ink)]">
+                          {item.item_name}
+                        </span>
+                        <Badge variant="outline" className="text-[10px] border-[var(--ledger-hairline)]">
+                          {item.category}
+                        </Badge>
                       </div>
                       <div className="text-xs text-[var(--ledger-muted)] font-mono-ledger tabular-nums">
-                        Teoritis sistem: {fmtQty(item.qty_base)} {item.base_unit}
+                        {blindMode && !isOwner
+                          ? `Satuan hitung: ${item.base_unit}`
+                          : `Teoritis sistem: ${fmtQty(item.qty_base)} ${item.base_unit}`}
+                        {item.aliases ? ` · Alias: ${item.aliases}` : ""}
                       </div>
                       {isAnomaly && (
-                        <label className="mt-1.5 inline-flex items-center gap-2 text-xs font-medium text-[var(--signal-unpaid)] cursor-pointer">
+                        <label className="mt-1 inline-flex items-center gap-2 text-xs font-medium text-[var(--signal-unpaid)] cursor-pointer">
                           <input
                             type="checkbox"
                             checked={Boolean(opnameAnomConfirmed[item.master_item_id])}
@@ -938,6 +1646,20 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
                           />
                           <span>Konfirmasi selisih ekstrem (&gt;= 50% atau &gt;= 5x sistem)</span>
                         </label>
+                      )}
+                      {hasVal && (
+                        <Input
+                          value={lineNote}
+                          onChange={(e) =>
+                            setOpnameLineNotes((prev) => ({
+                              ...prev,
+                              [item.master_item_id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Catatan baris ini (opsional, misal kemasan rusak / sisa buka)"
+                          aria-label={`Catatan opname ${item.item_name}`}
+                          className="h-8 text-xs bg-[var(--ledger-surface)] border-[var(--ledger-hairline)] max-w-md"
+                        />
                       )}
                     </div>
 
@@ -1131,14 +1853,18 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
               <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-bold text-[var(--ledger-ink)]">
-                    Item Di Bawah Batas Minimum ({alertsData?.low_stock_items.length || 0})
+                    Item Di Bawah Batas Minimum ({filteredLowStockItems.length})
                   </h3>
                 </div>
-                {(alertsData?.low_stock_items.length || 0) === 0 ? (
-                  <p className="text-xs text-[var(--ledger-muted)]">Semua item masih memenuhi batas stok minimum.</p>
+                {filteredLowStockItems.length === 0 ? (
+                  <p className="text-xs text-[var(--ledger-muted)]">
+                    {search.trim()
+                      ? "Tidak ada item di bawah batas minimum yang cocok dengan kata kunci pencarian."
+                      : "Semua item masih memenuhi batas stok minimum."}
+                  </p>
                 ) : (
                   <div className="divide-y divide-[color:var(--ledger-hairline)]">
-                    {alertsData!.low_stock_items.map((it) => (
+                    {filteredLowStockItems.map((it) => (
                       <div key={it.master_item_id} className="py-2.5 flex items-center justify-between gap-2">
                         <div>
                           <div className="text-xs font-semibold text-[var(--ledger-ink)]">{it.item_name}</div>
@@ -1164,15 +1890,17 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
 
               <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-4 space-y-3">
                 <h3 className="text-sm font-bold text-[var(--ledger-ink)]">
-                  Lot Mendekati / Lewat Kedaluwarsa ({alertsData?.expiring_lots.length || 0})
+                  Lot Mendekati / Lewat Kedaluwarsa ({filteredExpiringLots.length})
                 </h3>
-                {(alertsData?.expiring_lots.length || 0) === 0 ? (
+                {filteredExpiringLots.length === 0 ? (
                   <p className="text-xs text-[var(--ledger-muted)]">
-                    Tidak ada lot dengan tanggal kedaluwarsa dalam 7 hari ke depan.
+                    {search.trim()
+                      ? "Tidak ada lot kedaluwarsa yang cocok dengan kata kunci pencarian."
+                      : "Tidak ada lot dengan tanggal kedaluwarsa dalam 7 hari ke depan."}
                   </p>
                 ) : (
                   <div className="divide-y divide-[color:var(--ledger-hairline)]">
-                    {alertsData!.expiring_lots.map((lt) => (
+                    {filteredExpiringLots.map((lt) => (
                       <div key={lt.lot_id} className="py-2.5 flex items-center justify-between gap-2">
                         <div>
                           <div className="text-xs font-semibold text-[var(--ledger-ink)]">
@@ -1331,11 +2059,19 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
                   </div>
                 </div>
 
-                {hppQuery.data.items.length === 0 ? (
+                {filteredHppItems.length === 0 ? (
                   <LedgerStateBlock
                     variant="empty"
-                    title="Belum ada pemakaian produksi pada periode ini"
-                    description="Catat produksi dengan menu beresep untuk membandingkan biaya teoritis terhadap aktual."
+                    title={
+                      search.trim()
+                        ? "Tidak ada bahan HPP yang cocok dengan pencarian"
+                        : "Belum ada pemakaian produksi pada periode ini"
+                    }
+                    description={
+                      search.trim()
+                        ? "Kosongkan pencarian untuk menampilkan seluruh rincian bahan periode ini."
+                        : "Catat produksi dengan menu beresep untuk membandingkan biaya teoritis terhadap aktual."
+                    }
                   />
                 ) : (
                   <div className="overflow-x-auto">
@@ -1351,7 +2087,7 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[color:var(--ledger-hairline)]">
-                        {hppQuery.data.items.map((r) => (
+                        {filteredHppItems.map((r) => (
                           <tr key={r.master_item_id}>
                             <td className="px-3 py-2 font-medium text-[var(--ledger-ink)]">{r.item_name}</td>
                             <td className="px-3 py-2 text-right font-mono-ledger tabular-nums">
@@ -1383,7 +2119,15 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
       )}
 
       {/* Dialog Kartu Stok & Lot FEFO */}
-      <Dialog open={ledgerItemId !== null} onOpenChange={(o) => !o && setLedgerItemId(null)}>
+      <Dialog
+        open={ledgerItemId !== null}
+        onOpenChange={(o) => {
+          if (!o) {
+            setLedgerItemId(null);
+            setLedgerSearch("");
+          }
+        }}
+      >
         <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto bg-[var(--ledger-surface)] border-[var(--ledger-hairline)]">
           <DialogHeader>
             <DialogTitle className="text-[var(--ledger-ink)]">
@@ -1432,69 +2176,110 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
                 </div>
               </div>
 
-              {ledgerQuery.data.lots.length > 0 && (
-                <div className="space-y-1.5">
-                  <div className="font-semibold text-[var(--ledger-ink)]">Antrean Lot Aktif (FEFO)</div>
-                  <div className="divide-y divide-[color:var(--ledger-hairline)] rounded-lg border border-[color:var(--ledger-hairline)]">
-                    {ledgerQuery.data.lots.map((lt) => (
-                      <div key={lt.id} className="px-3 py-2 flex items-center justify-between gap-2">
-                        <div>
-                          <span className="font-mono-ledger font-semibold">{lt.lot_code}</span>
-                          <span className="text-[var(--ledger-muted)]">
-                            {" "}
-                            · Masuk {formatDateId(lt.received_date)}
-                            {lt.expired_date ? ` · Exp ${formatDateId(lt.expired_date)}` : " · Tanpa tgl exp"}
-                          </span>
-                        </div>
-                        <div className="font-mono-ledger tabular-nums font-semibold">
-                          {fmtQty(lt.qty_remaining)} / {fmtQty(lt.qty_initial)} {lt.base_unit}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+              {(ledgerQuery.data.movements.length > 5 || ledgerQuery.data.lots.length > 5) && (
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ledger-muted)]" />
+                  <Input
+                    value={ledgerSearch}
+                    onChange={(e) => setLedgerSearch(e.target.value)}
+                    placeholder="Filter mutasi atau kode lot di kartu stok ini..."
+                    aria-label="Filter riwayat kartu stok"
+                    className="pl-8 h-9 text-xs bg-[var(--ledger-canvas)] border-[var(--ledger-hairline)]"
+                  />
                 </div>
               )}
 
-              <div className="space-y-1.5">
-                <div className="font-semibold text-[var(--ledger-ink)]">Mutasi Ledger Terbaru</div>
-                {ledgerQuery.data.movements.length === 0 ? (
-                  <p className="text-[var(--ledger-muted)]">Belum ada catatan mutasi untuk bahan ini.</p>
-                ) : (
-                  <div className="divide-y divide-[color:var(--ledger-hairline)] rounded-lg border border-[color:var(--ledger-hairline)]">
-                    {ledgerQuery.data.movements.map((mv) => (
-                      <div key={mv.id} className="px-3 py-2 flex flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between">
-                        <div>
-                          <div className="font-medium text-[var(--ledger-ink)]">
-                            {MOVEMENT_LABEL_MAP[mv.movement_type] || mv.movement_type} · {formatDateId(mv.movement_date)}
-                          </div>
-                          <div className="text-[11px] text-[var(--ledger-muted)]">{mv.notes}</div>
-                        </div>
-                        <div className="text-right font-mono-ledger tabular-nums shrink-0">
-                          <div
-                            className={cn(
-                              "font-semibold",
-                              mv.qty_base > 0
-                                ? "text-[var(--brand-accent-ink)]"
-                                : mv.qty_base < 0
-                                ? "text-[var(--signal-unpaid)]"
-                                : "text-[var(--ledger-muted)]"
-                            )}
-                          >
-                            {mv.qty_base > 0 ? "+" : ""}
-                            {fmtQty(mv.qty_base)} {mv.base_unit}
-                          </div>
-                          {canViewFin && (
-                            <div className="text-[11px] text-[var(--ledger-muted)]">
-                              {mv.value_delta >= 0 ? "+" : ""}
-                              {formatRupiah(mv.value_delta)}
+              {(() => {
+                const filteredLots = ledgerQuery.data!.lots.filter((lt) =>
+                  matchesInventoryQuery(ledgerSearch, [
+                    lt.lot_code,
+                    lt.received_date,
+                    lt.expired_date,
+                    lt.source_ref_type,
+                  ])
+                );
+                const filteredMvs = ledgerQuery.data!.movements.filter((mv) =>
+                  matchesInventoryQuery(ledgerSearch, [
+                    mv.movement_type,
+                    MOVEMENT_LABEL_MAP[mv.movement_type],
+                    mv.movement_date,
+                    mv.notes,
+                    mv.actor,
+                    mv.ref_type,
+                  ])
+                );
+                return (
+                  <>
+                    {filteredLots.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="font-semibold text-[var(--ledger-ink)]">Antrean Lot Aktif (FEFO)</div>
+                        <div className="divide-y divide-[color:var(--ledger-hairline)] rounded-lg border border-[color:var(--ledger-hairline)]">
+                          {filteredLots.map((lt) => (
+                            <div key={lt.id} className="px-3 py-2 flex items-center justify-between gap-2">
+                              <div>
+                                <span className="font-mono-ledger font-semibold">{lt.lot_code}</span>
+                                <span className="text-[var(--ledger-muted)]">
+                                  {" "}
+                                  · Masuk {formatDateId(lt.received_date)}
+                                  {lt.expired_date ? ` · Exp ${formatDateId(lt.expired_date)}` : " · Tanpa tgl exp"}
+                                </span>
+                              </div>
+                              <div className="font-mono-ledger tabular-nums font-semibold">
+                                {fmtQty(lt.qty_remaining)} / {fmtQty(lt.qty_initial)} {lt.base_unit}
+                              </div>
                             </div>
-                          )}
+                          ))}
                         </div>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                    )}
+
+                    <div className="space-y-1.5">
+                      <div className="font-semibold text-[var(--ledger-ink)]">Mutasi Ledger Terbaru</div>
+                      {filteredMvs.length === 0 ? (
+                        <p className="text-[var(--ledger-muted)]">
+                          {ledgerSearch.trim()
+                            ? "Tidak ada mutasi yang cocok dengan kata kunci."
+                            : "Belum ada catatan mutasi untuk bahan ini."}
+                        </p>
+                      ) : (
+                        <div className="divide-y divide-[color:var(--ledger-hairline)] rounded-lg border border-[color:var(--ledger-hairline)]">
+                          {filteredMvs.map((mv) => (
+                            <div key={mv.id} className="px-3 py-2 flex flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between">
+                              <div>
+                                <div className="font-medium text-[var(--ledger-ink)]">
+                                  {MOVEMENT_LABEL_MAP[mv.movement_type] || mv.movement_type} · {formatDateId(mv.movement_date)}
+                                </div>
+                                <div className="text-[11px] text-[var(--ledger-muted)]">{mv.notes}</div>
+                              </div>
+                              <div className="text-right font-mono-ledger tabular-nums shrink-0">
+                                <div
+                                  className={cn(
+                                    "font-semibold",
+                                    mv.qty_base > 0
+                                      ? "text-[var(--brand-accent-ink)]"
+                                      : mv.qty_base < 0
+                                      ? "text-[var(--signal-unpaid)]"
+                                      : "text-[var(--ledger-muted)]"
+                                  )}
+                                >
+                                  {mv.qty_base > 0 ? "+" : ""}
+                                  {fmtQty(mv.qty_base)} {mv.base_unit}
+                                </div>
+                                {canViewFin && (
+                                  <div className="text-[11px] text-[var(--ledger-muted)]">
+                                    {mv.value_delta >= 0 ? "+" : ""}
+                                    {formatRupiah(mv.value_delta)}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           ) : null}
         </DialogContent>
@@ -1748,6 +2533,376 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
                 ? "Aktifkan Mode Ledger"
                 : "Kembalikan ke Paralel"}
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog Preview Cetak Lembar Hitung Opname Divisi */}
+      <Dialog open={printSheetOpen} onOpenChange={setPrintSheetOpen}>
+        <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto bg-[var(--ledger-surface)] border-[var(--ledger-hairline)]">
+          <DialogHeader>
+            <DialogTitle className="text-[var(--ledger-ink)]">
+              Preview Cetak Lembar Hitung: {activeTemplate?.name || "Gudang"}
+            </DialogTitle>
+            <DialogDescription>
+              Tanggal {formatDateId(opnameDate)} · Petugas {opnameActor || defaultActorName} ·{" "}
+              {blindMode ? "Mode Blind (saldo sistem disembunyikan)" : "Saldo sistem ditampilkan"}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="overflow-x-auto rounded-lg border border-[color:var(--ledger-hairline)]">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[color:var(--ledger-hairline)] bg-[var(--ledger-recessed)] text-[var(--ledger-muted)]">
+                  <th className="px-2.5 py-2 font-semibold w-10 text-center">No</th>
+                  <th className="px-2.5 py-2 font-semibold">Kategori</th>
+                  <th className="px-2.5 py-2 font-semibold">Nama Bahan Baku</th>
+                  <th className="px-2.5 py-2 font-semibold text-center">Satuan</th>
+                  {!blindMode && <th className="px-2.5 py-2 font-semibold text-right">Saldo Sistem</th>}
+                  <th className="px-2.5 py-2 font-semibold text-right">Qty Fisik</th>
+                  <th className="px-2.5 py-2 font-semibold">Catatan</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[color:var(--ledger-hairline)]">
+                {divisionOpnameEntries.map(({ item, hasVal, phys, lineNote }, idx) => (
+                  <tr key={item.master_item_id}>
+                    <td className="px-2.5 py-1.5 text-center font-mono-ledger tabular-nums text-[var(--ledger-muted)]">
+                      {idx + 1}
+                    </td>
+                    <td className="px-2.5 py-1.5 text-[var(--ledger-muted)]">{item.category}</td>
+                    <td className="px-2.5 py-1.5 font-medium text-[var(--ledger-ink)]">{item.item_name}</td>
+                    <td className="px-2.5 py-1.5 text-center">{item.base_unit}</td>
+                    {!blindMode && (
+                      <td className="px-2.5 py-1.5 text-right font-mono-ledger tabular-nums">
+                        {fmtQty(item.qty_base)}
+                      </td>
+                    )}
+                    <td className="px-2.5 py-1.5 text-right font-mono-ledger tabular-nums">
+                      {hasVal ? fmtQty(phys) : "________"}
+                    </td>
+                    <td className="px-2.5 py-1.5 text-[var(--ledger-muted)]">{lineNote || ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setPrintSheetOpen(false)}
+              className="min-h-[44px]"
+            >
+              Tutup
+            </Button>
+            <Button
+              type="button"
+              onClick={handlePrintOpnameSheet}
+              className="min-h-[44px] gap-1.5 bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white"
+            >
+              <Printer className="h-4 w-4" />
+              <span>Cetak Lembar Sekarang</span>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog Impor Hasil Opname Excel / CSV */}
+      <Dialog open={importModalOpen} onOpenChange={setImportModalOpen}>
+        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto bg-[var(--ledger-surface)] border-[var(--ledger-hairline)]">
+          <DialogHeader>
+            <DialogTitle className="text-[var(--ledger-ink)]">
+              Impor File Hasil Opname Divisi (.xlsx / .csv)
+            </DialogTitle>
+            <DialogDescription>
+              Unggah file template opname yang sudah diisi pada kolom Qty Fisik. Nilai yang terbaca akan masuk ke formulir review sebelum disimpan ke ledger.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 text-xs">
+            <div className="space-y-1.5">
+              <Label htmlFor="opname-upload-file" className="text-xs font-semibold">
+                Pilih File Excel (.xlsx) atau CSV (.csv)
+              </Label>
+              <input
+                id="opname-upload-file"
+                type="file"
+                accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+                onChange={(e) => {
+                  const chosen = e.target.files?.[0] || null;
+                  setImportFile(chosen);
+                  setImportPreview(null);
+                }}
+                className="block w-full text-xs text-[var(--ledger-ink)] file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[var(--brand-soft)] file:text-[var(--brand-soft-ink)] border border-[color:var(--ledger-hairline)] rounded-xl p-1.5 bg-[var(--ledger-canvas)]"
+              />
+            </div>
+
+            {importPreview && (
+              <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-canvas)] p-3 space-y-2">
+                <div className="font-semibold text-[var(--ledger-ink)]">
+                  Hasil Pembacaan File
+                </div>
+                <div className="grid grid-cols-2 gap-2 font-mono-ledger tabular-nums">
+                  <div>Cocok &amp; Siap Terapkan: <strong>{importPreview.matched_count} item</strong></div>
+                  <div>Baris Kosong Dilewati: <strong>{importPreview.skipped_blank_count}</strong></div>
+                </div>
+                {importPreview.unmatched_rows.length > 0 && (
+                  <div className="text-[var(--signal-dp)]">
+                    {importPreview.unmatched_rows.length} baris tidak ditemukan di Master Item (misal:{" "}
+                    {importPreview.unmatched_rows.slice(0, 3).map((r) => r.item_name).join(", ")}).
+                  </div>
+                )}
+                {importPreview.errors.length > 0 && (
+                  <div className="text-[var(--signal-unpaid)] space-y-0.5">
+                    {importPreview.errors.slice(0, 4).map((err, i) => (
+                      <div key={i}>{err}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setImportModalOpen(false)}
+              className="min-h-[44px]"
+            >
+              Batal
+            </Button>
+            {!importPreview ? (
+              <Button
+                type="button"
+                disabled={!importFile || parseUploadMutation.isPending}
+                onClick={() => importFile && parseUploadMutation.mutate(importFile)}
+                className="min-h-[44px] bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white"
+              >
+                {parseUploadMutation.isPending ? "Membaca File..." : "Periksa Isi File"}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                disabled={importPreview.matched_count === 0}
+                onClick={handleApplyImportedCounts}
+                className="min-h-[44px] bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white"
+              >
+                Terapkan {importPreview.matched_count} Item ke Form
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog Kelola Template Divisi Opname */}
+      <Dialog open={manageTemplatesOpen} onOpenChange={setManageTemplatesOpen}>
+        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto bg-[var(--ledger-surface)] border-[var(--ledger-hairline)]">
+          <DialogHeader>
+            <DialogTitle className="text-[var(--ledger-ink)]">
+              Kelola Template Opname per Divisi &amp; Staff
+            </DialogTitle>
+            <DialogDescription>
+              Atur nama divisi, petugas penanggung jawab, jadwal opname, dan kategori bahan yang masuk di setiap template. Kosongkan kategori bila template mencakup semua bahan berstatus stok.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3">
+            {draftTemplates.map((tpl, idx) => (
+              <div
+                key={`${tpl.id}_${idx}`}
+                className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-canvas)] p-3 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[var(--ledger-ink)]">
+                    Template #{idx + 1} ({tpl.id})
+                  </span>
+                  {draftTemplates.length > 1 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setDraftTemplates((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="h-8 px-2 text-xs text-[var(--signal-unpaid)]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 mr-1" />
+                      Hapus
+                    </Button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <div className="space-y-1">
+                    <Label className="text-[11px]">Nama Divisi</Label>
+                    <Input
+                      value={tpl.name}
+                      onChange={(e) =>
+                        setDraftTemplates((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, name: e.target.value } : row))
+                        )
+                      }
+                      className="h-9 text-xs bg-[var(--ledger-surface)]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[11px]">PIC / Staff Default</Label>
+                    <Input
+                      value={tpl.default_staff}
+                      onChange={(e) =>
+                        setDraftTemplates((prev) =>
+                          prev.map((row, i) =>
+                            i === idx ? { ...row, default_staff: e.target.value } : row
+                          )
+                        )
+                      }
+                      className="h-9 text-xs bg-[var(--ledger-surface)]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[11px]">Jadwal Rutin</Label>
+                    <Input
+                      value={tpl.schedule_hint}
+                      onChange={(e) =>
+                        setDraftTemplates((prev) =>
+                          prev.map((row, i) =>
+                            i === idx ? { ...row, schedule_hint: e.target.value } : row
+                          )
+                        )
+                      }
+                      className="h-9 text-xs bg-[var(--ledger-surface)]"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-[11px]">Keterangan Area / Rak</Label>
+                  <Input
+                    value={tpl.description}
+                    onChange={(e) =>
+                      setDraftTemplates((prev) =>
+                        prev.map((row, i) =>
+                          i === idx ? { ...row, description: e.target.value } : row
+                        )
+                      )
+                    }
+                    className="h-9 text-xs bg-[var(--ledger-surface)]"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-[11px]">
+                    Kategori Bahan (centang sesuai tanggung jawab divisi)
+                  </Label>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {availableCategories.map((cat) => {
+                      const checked = tpl.categories.some(
+                        (c) => c.toLowerCase() === cat.toLowerCase()
+                      );
+                      return (
+                        <label
+                          key={cat}
+                          className={cn(
+                            "inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] cursor-pointer",
+                            checked
+                              ? "border-[var(--brand-accent)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)] font-semibold"
+                              : "border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-muted)]"
+                          )}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setDraftTemplates((prev) =>
+                                prev.map((row, i) => {
+                                  if (i !== idx) return row;
+                                  const nextCats = e.target.checked
+                                    ? [...row.categories, cat]
+                                    : row.categories.filter(
+                                        (c) => c.toLowerCase() !== cat.toLowerCase()
+                                      );
+                                  return { ...row, categories: nextCats };
+                                })
+                              )
+                            }
+                            className="h-3.5 w-3.5 accent-[var(--brand-accent)]"
+                          />
+                          <span>{cat}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            ))}
+
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() =>
+                setDraftTemplates((prev) => [
+                  ...prev,
+                  {
+                    id: `divisi_${prev.length + 1}`,
+                    name: `Divisi Baru ${prev.length + 1}`,
+                    default_staff: "Staf Divisi",
+                    schedule_hint: "Mingguan",
+                    categories: [],
+                    description: "",
+                    item_count: 0,
+                    is_all_stocked: true,
+                  },
+                ])
+              }
+              className="w-full min-h-[44px] border-dashed border-[var(--ledger-hairline)] gap-1.5"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Tambah Template Divisi Baru</span>
+            </Button>
+          </div>
+
+          <DialogFooter className="flex flex-col-reverse sm:flex-row sm:justify-between gap-2 pt-2 border-t border-[color:var(--ledger-hairline)]">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={resetTemplatesMutation.isPending}
+              onClick={() => resetTemplatesMutation.mutate()}
+              className="min-h-[44px] gap-1.5 text-xs"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Reset Default Bawaan</span>
+            </Button>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setManageTemplatesOpen(false)}
+                className="min-h-[44px]"
+              >
+                Batal
+              </Button>
+              <Button
+                type="button"
+                disabled={saveTemplatesMutation.isPending || draftTemplates.length === 0}
+                onClick={() =>
+                  saveTemplatesMutation.mutate(
+                    draftTemplates.map((t) => ({
+                      id: t.id,
+                      name: t.name,
+                      default_staff: t.default_staff,
+                      schedule_hint: t.schedule_hint,
+                      categories: t.categories,
+                      description: t.description,
+                    }))
+                  )
+                }
+                className="min-h-[44px] bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white"
+              >
+                {saveTemplatesMutation.isPending ? "Menyimpan..." : "Simpan Template Divisi"}
+              </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>

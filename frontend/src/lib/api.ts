@@ -2610,6 +2610,7 @@ export async function getMaterialOpnameSessions(limit = 50): Promise<{
 export async function submitMaterialOpnameSession(payload: {
   opname_date?: string;
   title?: string;
+  category_filter?: string;
   performed_by?: string;
   notes?: string;
   sync_to_accounting_opname?: boolean;
@@ -2622,6 +2623,97 @@ export async function submitMaterialOpnameSession(payload: {
   }>;
 }): Promise<{ ok: boolean; session: import("@/types").MaterialOpnameSessionRow }> {
   const res = await api.post("/inventory/opname-sessions", payload);
+  return res.data;
+}
+
+async function triggerBlobDownload(
+  endpoint: string,
+  filename: string,
+  mimeType: string,
+  params?: Record<string, string | boolean | undefined>
+): Promise<void> {
+  const res = await api.get(endpoint, { params, responseType: "blob" });
+  const blob = new Blob([res.data], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export async function getInventoryOpnameTemplates(): Promise<{
+  ok: boolean;
+  templates: import("@/types").OpnameDivisionTemplate[];
+}> {
+  const res = await api.get("/inventory/opname-templates");
+  return res.data;
+}
+
+export async function updateInventoryOpnameTemplates(
+  templates: Array<{
+    id?: string;
+    name: string;
+    default_staff: string;
+    schedule_hint: string;
+    categories: string[];
+    description: string;
+  }>
+): Promise<{
+  ok: boolean;
+  templates: import("@/types").OpnameDivisionTemplate[];
+}> {
+  const res = await api.put("/inventory/opname-templates", { templates });
+  return res.data;
+}
+
+export async function resetInventoryOpnameTemplates(): Promise<{
+  ok: boolean;
+  templates: import("@/types").OpnameDivisionTemplate[];
+}> {
+  const res = await api.post("/inventory/opname-templates/reset");
+  return res.data;
+}
+
+export async function downloadInventoryOpnameTemplate(params: {
+  template_id: string;
+  format: "xlsx" | "csv";
+  blind_mode: boolean;
+  opname_date?: string;
+  staff_name?: string;
+}): Promise<void> {
+  const ext = params.format === "csv" ? "csv" : "xlsx";
+  const mimeType =
+    ext === "csv"
+      ? "text/csv;charset=utf-8;"
+      : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  const slug = params.template_id.replace(/[^a-z0-9_-]+/gi, "_");
+  const dateSuffix = params.opname_date || new Date().toISOString().slice(0, 10);
+  return triggerBlobDownload(
+    "/inventory/opname-templates/export",
+    `template_opname_${slug}_${dateSuffix}.${ext}`,
+    mimeType,
+    {
+      template_id: params.template_id,
+      format: params.format,
+      blind_mode: params.blind_mode,
+      opname_date: params.opname_date,
+      staff_name: params.staff_name,
+    }
+  );
+}
+
+export async function parseInventoryOpnameUpload(
+  file: File
+): Promise<import("@/types").ParsedOpnameUploadResponse> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const res = await api.post<import("@/types").ParsedOpnameUploadResponse>(
+    "/inventory/opname-templates/import-parse",
+    formData
+  );
   return res.data;
 }
 

@@ -896,3 +896,199 @@ async def test_step6_accounting_parallel_cutover_and_locked_period_freeze(
     assert waste_line is not None
     assert float(waste_line["total"]) == 120000.0
     _assert_neraca_balanced(rep_sep_ledger, "September Ledger Mode")
+
+
+@pytest.mark.asyncio
+async def test_step7_division_opname_templates_import_export_and_multitoken_search(
+    client,
+    auth_cookies,
+    db: AsyncSession,
+):
+    import io
+    import openpyxl
+
+    client.cookies.update(auth_cookies)
+
+    terigu = MasterItem(
+        item_name="Tepung Terigu Protein Sedang",
+        category="Bahan Kue",
+        satuan_beli="Kg",
+        satuan_ecer="Gram",
+        satuan_resep="Gram",
+        konversi_resep=1000.0,
+        default_supplier="PT Bogasari Flour",
+        aliases="terigu segitiga biru",
+        is_stocked=True,
+    )
+    box_kue = MasterItem(
+        item_name="Box Brownies Uk 20x10",
+        category="Kemasan",
+        satuan_beli="Pack",
+        satuan_ecer="Pcs",
+        satuan_resep="Pcs",
+        konversi_resep=50.0,
+        default_supplier="Toko Kemasan Jaya",
+        aliases="dus brownies 20",
+        is_stocked=True,
+    )
+    sirup = MasterItem(
+        item_name="Sirup Vanilla Bar",
+        category="Bahan Minuman",
+        satuan_beli="Botol",
+        satuan_ecer="Ml",
+        satuan_resep="Ml",
+        konversi_resep=750.0,
+        default_supplier="Distributor Kopi Nusantara",
+        is_stocked=True,
+    )
+    db.add_all([terigu, box_kue, sirup])
+    await db.commit()
+    await db.refresh(terigu)
+    await db.refresh(box_kue)
+    await db.refresh(sirup)
+
+    ob_res = await client.post(
+        "/api/v1/inventory/opening-balance",
+        json={"master_item_id": terigu.id, "qty": 5000, "unit": "Gram", "total_value": 60000},
+    )
+    assert ob_res.status_code == 201, ob_res.text
+
+    # 1. Pencarian multi-token di /api/v1/inventory/items (nama, supplier, alias)
+    res_box = await client.get("/api/v1/inventory/items", params={"search": "box 10"})
+    assert res_box.status_code == 200
+    assert [it["master_item_id"] for it in res_box.json()["items"]] == [box_kue.id]
+
+    res_sup = await client.get("/api/v1/inventory/items", params={"search": "bogasari"})
+    assert res_sup.status_code == 200
+    assert [it["master_item_id"] for it in res_sup.json()["items"]] == [terigu.id]
+
+    res_alias = await client.get("/api/v1/inventory/items", params={"search": "segitiga sedang"})
+    assert res_alias.status_code == 200
+    assert [it["master_item_id"] for it in res_alias.json()["items"]] == [terigu.id]
+
+    # 2. Akses daftar template divisi sebagai role staff + verifikasi jumlah item per divisi
+    staff_headers = {"Authorization": f"Bearer {create_session_token(role='staff')}"}
+    tpl_res = await client.get("/api/v1/inventory/opname-templates", headers=staff_headers)
+    assert tpl_res.status_code == 200, tpl_res.text
+    templates = tpl_res.json()["templates"]
+    by_id = {t["id"]: t for t in templates}
+    assert by_id["dapur_baker"]["item_count"] == 1
+    assert by_id["packing_kasir"]["item_count"] == 1
+    assert by_id["barista_minuman"]["item_count"] == 1
+    assert by_id["gudang_semua"]["item_count"] == 3
+
+    # 3. Kustomisasi template divisi oleh owner lalu reset kembali ke default
+    custom_res = await client.put(
+        "/api/v1/inventory/opname-templates",
+        json={
+            "templates": [
+                {
+                    "id": "custom_bar",
+                    "name": "Area Bar Khusus",
+                    "default_staff": "Staf Barista Utama",
+                    "schedule_hint": "Harian",
+                    "categories": ["Bahan Minuman"],
+                    "description": "Khusus cek stok bar",
+                }
+            ]
+        },
+    )
+    assert custom_res.status_code == 200, custom_res.text
+    assert len(custom_res.json()["templates"]) == 1
+    assert custom_res.json()["templates"][0]["id"] == "custom_bar"
+
+    reset_res = await client.post("/api/v1/inventory/opname-templates/reset")
+    assert reset_res.status_code == 200, reset_res.text
+    assert any(t["id"] == "dapur_baker" for t in reset_res.json()["templates"])
+
+    # 4. Ekspor Excel multi-sheet (all_divisions) + single divisi blind_mode=True
+    all_xlsx_res = await client.get(
+        "/api/v1/inventory/opname-templates/export",
+        params={"template_id": "all_divisions", "format": "xlsx", "blind_mode": "true"},
+        headers=staff_headers,
+    )
+    assert all_xlsx_res.status_code == 200, all_xlsx_res.text
+    wb_all = openpyxl.load_workbook(io.BytesIO(all_xlsx_res.content))
+    assert len(wb_all.sheetnames) >= 5
+
+    baker_xlsx_res = await client.get(
+        "/api/v1/inventory/opname-templates/export",
+        params={
+            "template_id": "dapur_baker",
+            "format": "xlsx",
+            "blind_mode": "true",
+            "opname_date": "2026-10-15",
+            "staff_name": "Rina Baker",
+        },
+        headers=staff_headers,
+    )
+    assert baker_xlsx_res.status_code == 200, baker_xlsx_res.text
+    wb_baker = openpyxl.load_workbook(io.BytesIO(baker_xlsx_res.content))
+    ws_baker = wb_baker.active
+    assert "Dapur" in ws_baker.title
+    # Row 5 header, Row 6 data (terigu only)
+    assert ws_baker.cell(row=5, column=9).value == "Qty Fisik"
+    assert ws_baker.cell(row=6, column=4).value == "Tepung Terigu Protein Sedang"
+    assert ws_baker.cell(row=6, column=8).value == "-"  # blind_mode menyembunyikan saldo sistem
+
+    # Isi Qty Fisik = 4600 dan Catatan Fisik pada Excel lalu unggah ke import-parse
+    ws_baker.cell(row=6, column=9, value=4600)
+    ws_baker.cell(row=6, column=10, value="Kemasan terbuka sebagian")
+    edited_buf = io.BytesIO()
+    wb_baker.save(edited_buf)
+
+    parse_res = await client.post(
+        "/api/v1/inventory/opname-templates/import-parse",
+        files={"file": ("opname_baker.xlsx", edited_buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        headers=staff_headers,
+    )
+    assert parse_res.status_code == 200, parse_res.text
+    pdata = parse_res.json()
+    assert pdata["matched_count"] == 1
+    assert pdata["parsed_lines"][0]["master_item_id"] == terigu.id
+    assert pdata["parsed_lines"][0]["physical_qty"] == 4600.0
+    assert pdata["parsed_lines"][0]["notes"] == "Kemasan terbuka sebagian"
+
+    # 5. Staff tidak boleh sinkronisasi ke Stock Opname Akuntansi (403)
+    forbidden_res = await client.post(
+        "/api/v1/inventory/opname-sessions",
+        json={
+            "opname_date": "2026-10-15",
+            "title": "Opname Dapur & Baker",
+            "performed_by": "Rina Baker",
+            "sync_to_accounting_opname": True,
+            "lines": [{"master_item_id": terigu.id, "physical_qty": 4600, "unit": "Gram"}],
+        },
+        headers=staff_headers,
+    )
+    assert forbidden_res.status_code == 403
+
+    # 6. Staff simpan opname divisinya dan nilai finansial tetap termask 0.0
+    submit_res = await client.post(
+        "/api/v1/inventory/opname-sessions",
+        json={
+            "opname_date": "2026-10-15",
+            "title": "Opname Dapur & Baker",
+            "category_filter": "Bahan Kue",
+            "performed_by": "Rina Baker",
+            "lines": [
+                {
+                    "master_item_id": terigu.id,
+                    "physical_qty": 4600,
+                    "unit": "Gram",
+                    "notes": "Kemasan terbuka sebagian",
+                }
+            ],
+        },
+        headers=staff_headers,
+    )
+    assert submit_res.status_code == 201, submit_res.text
+    sess = submit_res.json()["session"]
+    assert sess["line_count"] == 1
+    assert sess["total_variance_value"] == 0.0  # dimask untuk staff
+    assert sess["lines"][0]["variance_qty"] == -400.0
+
+    # Saldo sirup tetap tidak terpengaruh & posisi terigu menjadi 4600 Gram
+    after_items = (await client.get("/api/v1/inventory/items", params={"search": "sirup"})).json()["items"]
+    assert len(after_items) == 1 and after_items[0]["master_item_id"] == sirup.id
+

@@ -3715,6 +3715,10 @@ export interface InventoryStockItem {
   master_item_id: number;
   item_name: string;
   category: string;
+  aliases?: string;
+  default_supplier?: string;
+  packaging_summary?: string;
+  active_lot_codes?: string[];
   is_stocked: boolean;
   base_unit: string;
   satuan_beli: string;
@@ -3910,6 +3914,43 @@ export interface InventoryAccountingModeResponse {
   mode: "parallel" | "ledger";
   cutover_date: string | null;
   locked_snapshots: Record<string, number>;
+}
+
+export interface OpnameDivisionTemplate {
+  id: string;
+  name: string;
+  default_staff: string;
+  schedule_hint: string;
+  categories: string[];
+  description: string;
+  item_count: number;
+  is_all_stocked: boolean;
+}
+
+export interface ParsedOpnameUploadLine {
+  master_item_id: number;
+  item_name: string;
+  category: string;
+  base_unit: string;
+  expected_qty: number;
+  physical_qty: number;
+  variance_qty: number;
+  is_anomaly: boolean;
+  notes: string;
+}
+
+export interface ParsedOpnameUploadResponse {
+  ok: boolean;
+  parsed_lines: ParsedOpnameUploadLine[];
+  matched_count: number;
+  skipped_blank_count: number;
+  unmatched_rows: Array<{
+    sheet: string;
+    row: number;
+    raw_id: string;
+    item_name: string;
+  }>;
+  errors: string[];
 }
 
 
