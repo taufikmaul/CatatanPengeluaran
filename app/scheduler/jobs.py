@@ -413,6 +413,42 @@ def refresh_opname_reminder_job() -> None:
 # Setup & Start Scheduler
 # ──────────────────────────────────────────────
 
+# ──────────────────────────────────────────────
+# Job 8: Master Item Data Steward (Audit Duplikat AI Harian — 02:30 WIB)
+# ──────────────────────────────────────────────
+
+async def job_run_master_item_steward() -> None:
+    """
+    Audit duplikat & normalisasi satuan Master Item 1x sehari (02:30 WIB, hemat token).
+    Delta sync transaksi tetap berjalan terpisah 5x sehari melalui job_auto_sync_delta.
+    """
+    try:
+        async with AsyncSessionLocal() as db:
+            from app.agent.steward.orchestrator import run_steward_cycle
+            from app.services.system_setting_service import get_all_system_settings
+
+            all_settings = await get_all_system_settings(db)
+            auto_merge_flag = all_settings.get("steward_auto_merge_enabled", "")
+            mode = "auto_safe" if str(auto_merge_flag).lower() in ("true", "1", "yes") else "suggest_only"
+            run = await run_steward_cycle(
+                db,
+                trigger_source="scheduler",
+                mode=mode,
+                min_score=0.65,
+                max_pairs=50,
+                run_backfill=True,
+                notify_owner=True,
+            )
+            await db.commit()
+            print(
+                f"[SCHEDULER] Master Item Steward ({mode}): "
+                f"status={run.status}, proposals={run.proposals_created}, "
+                f"blocked={run.blocked_count}, auto_applied={run.auto_applied_count}"
+            )
+    except Exception as e:
+        print(f"[SCHEDULER ERROR] job_run_master_item_steward: {e}")
+
+
 def setup_scheduler() -> AsyncIOScheduler:
     """Daftarkan semua jobs ke scheduler."""
 
@@ -483,6 +519,18 @@ def setup_scheduler() -> AsyncIOScheduler:
             timezone="Asia/Jakarta",
         ),
         id="daily_inventory_alerts",
+        replace_existing=True,
+    )
+
+    # Job 8: Master Item Data Steward — audit duplikat AI 1x sehari jam 02:30 WIB (hemat token)
+    scheduler.add_job(
+        job_run_master_item_steward,
+        trigger=CronTrigger(
+            hour=2,
+            minute=30,
+            timezone="Asia/Jakarta",
+        ),
+        id="master_item_steward_daily",
         replace_existing=True,
     )
 

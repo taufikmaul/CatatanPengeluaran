@@ -61,6 +61,7 @@ export type DashboardTab =
   | "accounting"
   | "laporan-umum"
   | "master"
+  | "steward"
   | "menus"
   | "suppliers"
   | "supplier-detail"

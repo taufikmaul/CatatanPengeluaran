@@ -5,9 +5,10 @@ import {
   BookOpen,
   Store,
   Boxes,
+  Sparkles,
 } from "lucide-react";
 
-export type CatalogSubTab = "master" | "menus" | "suppliers" | "supplier-detail" | "inventaris";
+export type CatalogSubTab = "master" | "steward" | "menus" | "suppliers" | "supplier-detail" | "inventaris";
 
 export interface CatalogHubViewProps {
   activeSubTab: CatalogSubTab;
@@ -53,6 +54,24 @@ export const CatalogHubView: React.FC<CatalogHubViewProps> = ({
             >
               <PackageCheck className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
               <span>Item &amp; Satuan</span>
+            </button>
+          )}
+
+          {/* Tab 1b: AI Steward */}
+          {(isOwner || isPurchasing) && (
+            <button
+              type="button"
+              onClick={() => onSubTabChange("steward")}
+              aria-current={activeSubTab === "steward" ? "page" : undefined}
+              className={cn(
+                "inline-flex items-center gap-1.5 px-2.5 min-h-[44px] sm:min-h-[38px] text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset rounded-t-md",
+                activeSubTab === "steward"
+                  ? "border-[var(--brand-accent-ink)] text-[var(--ledger-ink)]"
+                  : "border-transparent text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
+              )}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
+              <span>AI Steward</span>
             </button>
           )}
 

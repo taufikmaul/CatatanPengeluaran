@@ -46,6 +46,11 @@ from app.models.inventory import (
     MaterialOpnameSession,
     MaterialOpnameLine,
 )
+from app.models.master_item_steward import (
+    MasterItemStewardRun,
+    MasterItemCleanupProposal,
+    MasterItemDuplicateRejection,
+)
 
 __all__ = [
     "User",
@@ -101,5 +106,8 @@ __all__ = [
     "InventoryMovement",
     "MaterialOpnameSession",
     "MaterialOpnameLine",
+    "MasterItemStewardRun",
+    "MasterItemCleanupProposal",
+    "MasterItemDuplicateRejection",
 ]
 

@@ -15,6 +15,7 @@ from app.models.expense import Expense
 from app.models.expense_log import ExpenseLog
 from app.models.menu_product import MenuIngredient
 from app.models.purchase_request import PurchaseRequestItem
+from app.models.inventory import InventoryLot, InventoryMovement, MaterialOpnameLine
 from app.models.supplier import Supplier
 from app.config import settings
 from app.services.master_data_service import (
@@ -2475,6 +2476,24 @@ async def audit_duplicate_master_items(
     }
 
 
+async def _find_opname_conflict_session_ids(
+    db: AsyncSession,
+    target_item_id: int,
+    source_item_ids: list[int],
+) -> list[int]:
+    """Deteksi session_id material opname yang akan melanggar uq_material_opname_session_item saat merge."""
+    all_ids = [target_item_id, *source_item_ids]
+    stmt = (
+        select(MaterialOpnameLine.session_id)
+        .where(MaterialOpnameLine.master_item_id.in_(all_ids))
+        .group_by(MaterialOpnameLine.session_id)
+        .having(func.count(func.distinct(MaterialOpnameLine.master_item_id)) > 1)
+        .order_by(MaterialOpnameLine.session_id.asc())
+    )
+    res = await db.execute(stmt)
+    return [int(row[0]) for row in res.all()]
+
+
 async def merge_master_items(
     db: AsyncSession,
     target_item_id: int,
@@ -2488,13 +2507,16 @@ async def merge_master_items(
     custom_satuan_ecer: str | None = None,
     merge_aliases: bool = True,
     update_expenses: bool = True,
+    dry_run: bool = False,
+    actor: str = "system",
 ) -> dict:
     """
     Gabungkan satu atau lebih MasterItem duplikat ke dalam satu target MasterItem utama:
     1. Menggabungkan nama dan alias lama ke dalam `aliases` target item.
     2. Mengalihkan semua transaksi Expense (berdasarkan master_item_id dan nama lama) ke target item.
-    3. Menyimpan nama struk lama di kolom notes jika namanya diubah.
-    4. Menghapus MasterItem sumber yang sudah dilebur tanpa memicu konflik unique constraint.
+    3. Mengalihkan MenuIngredient, PurchaseRequestItem, InventoryLot, InventoryMovement, dan MaterialOpnameLine.
+    4. Menyimpan nama struk lama di kolom notes jika namanya diubah.
+    5. Menghapus MasterItem sumber yang sudah dilebur tanpa memicu konflik unique constraint.
     """
     target = await db.scalar(select(MasterItem).where(MasterItem.id == target_item_id))
     if not target:
@@ -2523,10 +2545,126 @@ async def merge_master_items(
         )
     )
     conflict_item = conflict_check.scalar_one_or_none()
-    if conflict_item:
+    if conflict_item and not dry_run:
         raise ValueError(
             f"Nama item baku '{final_name}' sudah digunakan oleh item lain (ID: {conflict_item.id}). "
             "Silakan pilih nama lain atau sertakan item tersebut untuk digabungkan."
+        )
+
+    # 2a. Cek konflik unique constraint material_opname_lines (session_id, master_item_id)
+    opname_conflict_session_ids = await _find_opname_conflict_session_ids(
+        db, target.id, clean_source_ids
+    )
+
+    if dry_run:
+        blocking_reasons: list[dict[str, Any]] = []
+        if conflict_item:
+            blocking_reasons.append(
+                {
+                    "type": "name_conflict",
+                    "conflict_item_id": int(conflict_item.id),
+                    "message": f"Nama '{final_name}' sudah digunakan item #{conflict_item.id}.",
+                }
+            )
+        if opname_conflict_session_ids:
+            blocking_reasons.append(
+                {
+                    "type": "opname_session_conflict",
+                    "session_ids": opname_conflict_session_ids,
+                    "message": (
+                        "Item target dan sumber sama-sama tercatat di sesi stok opname: "
+                        + ", ".join(f"#{sid}" for sid in opname_conflict_session_ids)
+                    ),
+                }
+            )
+        merge_base_unit: str | None = None
+        try:
+            merge_base_unit = _resolve_merge_base_unit(target, sources)
+            _assert_packaging_units_compatible(target, sources, merge_base_unit)
+        except ValueError as unit_exc:
+            blocking_reasons.append(
+                {
+                    "type": "unit_incompatible",
+                    "message": str(unit_exc),
+                }
+            )
+
+        lower_source_names = [s.item_name.lower() for s in sources]
+        exp_count = int(
+            await db.scalar(
+                select(func.count(Expense.id)).where(
+                    or_(
+                        Expense.master_item_id.in_(clean_source_ids),
+                        func.lower(Expense.item_name).in_(lower_source_names),
+                    )
+                )
+            )
+            or 0
+        )
+        menu_ing_count = int(
+            await db.scalar(
+                select(func.count(MenuIngredient.id)).where(
+                    MenuIngredient.master_item_id.in_(clean_source_ids)
+                )
+            )
+            or 0
+        )
+        pr_item_count = int(
+            await db.scalar(
+                select(func.count(PurchaseRequestItem.id)).where(
+                    PurchaseRequestItem.master_item_id.in_(clean_source_ids)
+                )
+            )
+            or 0
+        )
+        inv_lot_count = int(
+            await db.scalar(
+                select(func.count(InventoryLot.id)).where(
+                    InventoryLot.master_item_id.in_(clean_source_ids)
+                )
+            )
+            or 0
+        )
+        inv_mov_count = int(
+            await db.scalar(
+                select(func.count(InventoryMovement.id)).where(
+                    InventoryMovement.master_item_id.in_(clean_source_ids)
+                )
+            )
+            or 0
+        )
+        opname_line_count = int(
+            await db.scalar(
+                select(func.count(MaterialOpnameLine.id)).where(
+                    MaterialOpnameLine.master_item_id.in_(clean_source_ids)
+                )
+            )
+            or 0
+        )
+        return {
+            "ok": len(blocking_reasons) == 0,
+            "dry_run": True,
+            "target_item_id": target.id,
+            "source_item_ids": clean_source_ids,
+            "final_name": final_name,
+            "merge_base_unit": merge_base_unit,
+            "opname_conflict_session_ids": opname_conflict_session_ids,
+            "blocking_reasons": blocking_reasons,
+            "impact": {
+                "expenses": exp_count,
+                "menu_ingredients": menu_ing_count,
+                "purchase_request_items": pr_item_count,
+                "inventory_lots": inv_lot_count,
+                "inventory_movements": inv_mov_count,
+                "material_opname_lines": opname_line_count,
+            },
+        }
+
+    if opname_conflict_session_ids:
+        raise ValueError(
+            "Merge diblokir karena item target dan sumber sama-sama tercatat di sesi stok opname "
+            + ", ".join(f"#{sid}" for sid in opname_conflict_session_ids)
+            + ". Silakan selesaikan konflik melalui review manual."
         )
 
     # 2b. Kemasan: materialisasi item lama -> validasi satuan resep -> pindahkan varian (id tetap)
@@ -2535,7 +2673,7 @@ async def merge_master_items(
     _assert_packaging_units_compatible(target, sources, merge_base_unit)
     pkg_stats = await _merge_packagings(db, target, sources, merge_base_unit)
 
-    # 2c. Alihkan tautan resep menu & request belanja agar tidak terputus (FK SET NULL saat sumber dihapus)
+    # 2c. Alihkan tautan resep menu, request belanja, & inventori agar tidak terputus/terhapus CASCADE
     menu_ing_res = await db.execute(
         update(MenuIngredient)
         .where(MenuIngredient.master_item_id.in_(clean_source_ids))
@@ -2546,8 +2684,26 @@ async def merge_master_items(
         .where(PurchaseRequestItem.master_item_id.in_(clean_source_ids))
         .values(master_item_id=target.id)
     )
+    inv_lot_res = await db.execute(
+        update(InventoryLot)
+        .where(InventoryLot.master_item_id.in_(clean_source_ids))
+        .values(master_item_id=target.id)
+    )
+    inv_mov_res = await db.execute(
+        update(InventoryMovement)
+        .where(InventoryMovement.master_item_id.in_(clean_source_ids))
+        .values(master_item_id=target.id)
+    )
+    opname_line_res = await db.execute(
+        update(MaterialOpnameLine)
+        .where(MaterialOpnameLine.master_item_id.in_(clean_source_ids))
+        .values(master_item_id=target.id)
+    )
     menu_ingredients_reassigned = int(menu_ing_res.rowcount or 0)
     purchase_request_items_reassigned = int(pr_item_res.rowcount or 0)
+    inventory_lots_reassigned = int(inv_lot_res.rowcount or 0)
+    inventory_movements_reassigned = int(inv_mov_res.rowcount or 0)
+    material_opname_lines_reassigned = int(opname_line_res.rowcount or 0)
 
     # 3. Kumpulkan data sources sebelum diubah/dihapus
     source_names = [s.item_name for s in sources]
@@ -2699,10 +2855,11 @@ async def merge_master_items(
     log = ExpenseLog(
         expense_id=None,
         action="MERGE_MASTER_ITEMS",
-        actor="system",
+        actor=actor,
         details=(
             f"Menggabungkan {len(sources)} item duplikat ({', '.join(source_names)}) ke #{target.id} '{target.item_name}'. "
-            f"Sebanyak {reassigned_count} transaksi belanja dialihkan."
+            f"{reassigned_count} transaksi belanja, {inventory_lots_reassigned} lot stok, "
+            f"{inventory_movements_reassigned} mutasi stok, {material_opname_lines_reassigned} baris opname dialihkan."
         ),
     )
     db.add(log)
@@ -2751,6 +2908,9 @@ async def merge_master_items(
         "packagings_deduped": pkg_stats["packagings_deduped"],
         "menu_ingredients_reassigned": menu_ingredients_reassigned,
         "purchase_request_items_reassigned": purchase_request_items_reassigned,
+        "inventory_lots_reassigned": inventory_lots_reassigned,
+        "inventory_movements_reassigned": inventory_movements_reassigned,
+        "material_opname_lines_reassigned": material_opname_lines_reassigned,
     }
 
 

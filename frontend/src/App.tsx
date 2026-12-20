@@ -52,6 +52,7 @@ const IncomingTransactionsTab = React.lazy(() => import("@/components/incoming/I
 const BankTransferPanel = React.lazy(() => import("@/components/incoming/BankTransferPanel").then(m => ({ default: m.BankTransferPanel })));
 const AdvancedTransactionsPanel = React.lazy(() => import("@/components/cashflow/AdvancedTransactionsPanel").then(m => ({ default: m.AdvancedTransactionsPanel })));
 const MasterItemsTab = React.lazy(() => import("@/components/master/MasterItemsTab").then(m => ({ default: m.MasterItemsTab })));
+const MasterItemStewardTab = React.lazy(() => import("@/components/master/MasterItemStewardTab").then(m => ({ default: m.MasterItemStewardTab })));
 const MenuProductsTab = React.lazy(() => import("@/components/menu/MenuProductsTab").then(m => ({ default: m.MenuProductsTab })));
 const SharedMenuReadOnlyPage = React.lazy(() => import("@/components/menu/SharedMenuReadOnlyPage").then(m => ({ default: m.SharedMenuReadOnlyPage })));
 const AccountingTab = React.lazy(() => import("@/components/accounting/AccountingTab").then(m => ({ default: m.AccountingTab })));
@@ -167,7 +168,7 @@ function MainDashboardApp() {
   const supplierMatch = pathname.match(/^\/suppliers\/(\d+)$/);
   const selectedSupplierId = supplierMatch ? parseInt(supplierMatch[1], 10) : null;
 
-  let activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "stok-bahan" | "config" | "ai-chat" = "overview";
+  let activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "steward" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "stok-bahan" | "config" | "ai-chat" = "overview";
   if (selectedSupplierId) {
     activeTab = "supplier-detail";
   } else if (pathname === "/suppliers") {
@@ -184,6 +185,8 @@ function MainDashboardApp() {
     activeTab = "incoming";
   } else if (pathname === "/master") {
     activeTab = "master";
+  } else if (pathname === "/steward") {
+    activeTab = "steward";
   } else if (pathname === "/transactions" || pathname === "/transaksi") {
     activeTab = "transactions";
   } else if (pathname === "/requests" || pathname === "/request" || pathname === "/request-belanja") {
@@ -222,7 +225,7 @@ function MainDashboardApp() {
     activeTab = "overview";
   }
 
-  const handleTabChange = (tab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "menus" | "suppliers" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "stok-bahan" | "config" | "ai-chat") => {
+  const handleTabChange = (tab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "steward" | "menus" | "suppliers" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "stok-bahan" | "config" | "ai-chat") => {
     if (tab === "overview") {
       navigate("/");
     } else {
@@ -250,6 +253,7 @@ function MainDashboardApp() {
 
   const isCatalogActive = [
     "master",
+    "steward",
     "menus",
     "suppliers",
     "supplier-detail",
@@ -2309,6 +2313,10 @@ function MainDashboardApp() {
                       canEdit={isOwner || isPurchasing}
                       canDelete={isOwner}
                     />
+                  )}
+
+                  {activeTab === "steward" && (
+                    <MasterItemStewardTab isAdmin={isOwner} />
                   )}
 
                   {activeTab === "menus" && (
