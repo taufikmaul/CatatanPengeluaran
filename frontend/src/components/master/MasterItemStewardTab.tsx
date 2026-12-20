@@ -73,8 +73,10 @@ export const MasterItemStewardTab: React.FC<MasterItemStewardTabProps> = ({ isAd
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const hasActiveRun = runs.some((r) => r.status === "running");
+
+  const loadData = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) setLoading(true);
     setError(null);
     try {
       const [propRes, rejRes, runRes] = await Promise.all([
@@ -96,13 +98,22 @@ export const MasterItemStewardTab: React.FC<MasterItemStewardTabProps> = ({ isAd
         err?.response?.data?.detail || "Gagal memuat data AI Steward. Periksa koneksi server."
       );
     } finally {
-      setLoading(false);
+      if (!opts?.silent) setLoading(false);
     }
   }, [proposalFilter]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Auto-poll saat masih ada siklus AI Steward yang berjalan di background
+  useEffect(() => {
+    if (!hasActiveRun) return;
+    const timer = window.setInterval(() => {
+      loadData({ silent: true });
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveRun, loadData]);
 
   const handleRunAudit = async () => {
     setRunning(true);
@@ -117,10 +128,16 @@ export const MasterItemStewardTab: React.FC<MasterItemStewardTabProps> = ({ isAd
         notify_owner: runMode !== "dry_run",
       });
       const r = res.run;
-      setNotice(
-        `Siklus (${r.mode}) selesai: ${r.proposals_created} proposal baru, ${r.blocked_count} diblokir, ${r.auto_applied_count} auto-merged, ${r.ai_auto_rejected_count} di-cache AI.`
-      );
-      await loadData();
+      if (r.status === "running") {
+        setNotice(
+          `Siklus #${r.id} (${r.mode}) sedang berjalan di background agar tidak timeout. Halaman akan diperbarui otomatis.`
+        );
+      } else {
+        setNotice(
+          `Siklus (${r.mode}) selesai: ${r.proposals_created} proposal baru, ${r.blocked_count} diblokir, ${r.auto_applied_count} auto-merged, ${r.ai_auto_rejected_count} di-cache AI.`
+        );
+      }
+      await loadData({ silent: true });
     } catch (err: any) {
       setError(err?.response?.data?.detail || "Gagal menjalankan audit AI Steward.");
     } finally {
@@ -214,15 +231,15 @@ export const MasterItemStewardTab: React.FC<MasterItemStewardTabProps> = ({ isAd
                 type="button"
                 size="sm"
                 onClick={handleRunAudit}
-                disabled={running}
+                disabled={running || hasActiveRun}
                 className="h-9 gap-1.5"
               >
-                {running ? (
+                {running || hasActiveRun ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
                   <Play className="w-3.5 h-3.5" />
                 )}
-                <span>{running ? "Menjalankan..." : "Jalankan Audit"}</span>
+                <span>{hasActiveRun ? "Audit Berjalan..." : running ? "Memulai..." : "Jalankan Audit"}</span>
               </Button>
             </>
           )}
@@ -230,7 +247,7 @@ export const MasterItemStewardTab: React.FC<MasterItemStewardTabProps> = ({ isAd
             type="button"
             variant="outline"
             size="sm"
-            onClick={loadData}
+            onClick={() => loadData()}
             disabled={loading}
             className="h-9 gap-1.5"
             aria-label="Muat ulang data steward"

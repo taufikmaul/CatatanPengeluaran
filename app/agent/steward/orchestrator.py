@@ -164,16 +164,29 @@ async def run_steward_cycle(
     max_pairs: int = 50,
     run_backfill: bool = True,
     notify_owner: bool = True,
+    existing_run_id: int | None = None,
 ) -> MasterItemStewardRun:
     """Jalankan 1 siklus lengkap Master Item Steward (4 Agent)."""
-    run = MasterItemStewardRun(
-        trigger_source=trigger_source,
-        mode=mode,
-        status="running",
-        started_at=datetime.utcnow(),
-    )
-    db.add(run)
-    await db.flush()
+    if existing_run_id is not None:
+        run = await db.get(MasterItemStewardRun, existing_run_id)
+        if run is None:
+            run = MasterItemStewardRun(
+                trigger_source=trigger_source,
+                mode=mode,
+                status="running",
+                started_at=datetime.utcnow(),
+            )
+            db.add(run)
+            await db.flush()
+    else:
+        run = MasterItemStewardRun(
+            trigger_source=trigger_source,
+            mode=mode,
+            status="running",
+            started_at=datetime.utcnow(),
+        )
+        db.add(run)
+        await db.flush()
 
     blocked_alerts: list[str] = []
 

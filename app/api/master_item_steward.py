@@ -1,6 +1,8 @@
 """
 app/api/master_item_steward.py — REST API untuk Master Item Data Steward (4-Agent).
 """
+import asyncio
+from datetime import datetime
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -14,7 +16,7 @@ from app.agent.steward.orchestrator import (
     run_steward_cycle,
 )
 from app.api.deps import require_admin_role, require_auth
-from app.database.connection import get_db
+from app.database.connection import AsyncSessionLocal, get_db
 from app.models.master_item import MasterItem
 from app.models.master_item_steward import (
     MasterItemCleanupProposal,
@@ -92,23 +94,68 @@ def _serialize_proposal(p: MasterItemCleanupProposal) -> dict:
     }
 
 
-@router.post("/run", dependencies=[Depends(require_admin_role)])
+_active_steward_tasks: set[asyncio.Task] = set()
+
+
+async def _execute_steward_run_bg(run_id: int, body: StewardRunRequest) -> None:
+    """Jalankan siklus steward di background agar request HTTP tidak terkena Cloudflare 524."""
+    async with AsyncSessionLocal() as bg_db:
+        try:
+            await run_steward_cycle(
+                bg_db,
+                trigger_source="api",
+                mode=body.mode,
+                min_score=body.min_score,
+                max_pairs=body.max_pairs,
+                run_backfill=body.run_backfill,
+                notify_owner=body.notify_owner,
+                existing_run_id=run_id,
+            )
+            await bg_db.commit()
+        except Exception as exc:
+            await bg_db.rollback()
+            run_row = await bg_db.get(MasterItemStewardRun, run_id)
+            if run_row:
+                run_row.status = "failed"
+                run_row.error_message = str(exc)
+                run_row.finished_at = datetime.utcnow()
+                await bg_db.commit()
+
+
+@router.post(
+    "/run",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_admin_role)],
+)
 async def trigger_steward_run(
     body: StewardRunRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    run = await run_steward_cycle(
-        db,
+    # Cegah dua run bersamaan jika masih ada yang berjalan
+    running_existing = await db.scalar(
+        select(MasterItemStewardRun)
+        .where(MasterItemStewardRun.status == "running")
+        .order_by(desc(MasterItemStewardRun.id))
+        .limit(1)
+    )
+    if running_existing:
+        return {"ok": True, "queued": False, "already_running": True, "run": _serialize_run(running_existing)}
+
+    run = MasterItemStewardRun(
         trigger_source="api",
         mode=body.mode,
-        min_score=body.min_score,
-        max_pairs=body.max_pairs,
-        run_backfill=body.run_backfill,
-        notify_owner=body.notify_owner,
+        status="running",
+        started_at=datetime.utcnow(),
     )
+    db.add(run)
     await db.commit()
     await db.refresh(run)
-    return {"ok": run.status != "failed", "run": _serialize_run(run)}
+
+    task = asyncio.create_task(_execute_steward_run_bg(run.id, body))
+    _active_steward_tasks.add(task)
+    task.add_done_callback(_active_steward_tasks.discard)
+
+    return {"ok": True, "queued": True, "already_running": False, "run": _serialize_run(run)}
 
 
 @router.get("/runs")
