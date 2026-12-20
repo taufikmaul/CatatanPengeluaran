@@ -286,3 +286,66 @@ async def test_steward_admin_reject_and_gatekeeper_deterministic_match(db):
     assert rej is not None
     assert rej.source == "admin"
     assert rej.rejected_by == "manager"
+
+
+@pytest.mark.asyncio
+async def test_steward_api_approve_and_reject_endpoints(db):
+    """Pastikan endpoint HTTP approve/reject tidak error AttributeError pada require_auth (bool)."""
+    from httpx import ASGITransport, AsyncClient
+    from app.database.connection import get_db
+    from app.main import app
+    from app.services.dashboard_auth_service import SESSION_COOKIE_NAME, create_session_token
+
+    target = await create_master_item(db, item_name="Kresek PE Bening 30 Kantong", category="Kemasan", satuan_beli="Pcs")
+    src_approve = await create_master_item(db, item_name="kresek PE Bening 30", category="Kemasan", satuan_beli="Pcs")
+    src_reject = await create_master_item(db, item_name="Kresek PE Hitam 30", category="Kemasan", satuan_beli="Pcs")
+
+    p_app = MasterItemCleanupProposal(
+        proposal_type="merge",
+        status="pending_review",
+        target_item_id=target.id,
+        source_item_ids_json=[src_approve.id],
+        proposed_payload_json={"canonical_name": target.item_name},
+        impact_summary_json={},
+        blocking_reasons_json=[],
+        confidence=0.95,
+        reasoning="Test API approve",
+        dedup_signature=f"merge:{min(target.id, src_approve.id)}-{max(target.id, src_approve.id)}",
+    )
+    p_rej = MasterItemCleanupProposal(
+        proposal_type="merge",
+        status="pending_review",
+        target_item_id=target.id,
+        source_item_ids_json=[src_reject.id],
+        proposed_payload_json={"canonical_name": target.item_name},
+        impact_summary_json={},
+        blocking_reasons_json=[],
+        confidence=0.75,
+        reasoning="Test API reject",
+        dedup_signature=f"merge:{min(target.id, src_reject.id)}-{max(target.id, src_reject.id)}",
+    )
+    db.add_all([p_app, p_rej])
+    await db.flush()
+
+    async def override_get_db():
+        yield db
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        token = create_session_token()
+        cookies = {SESSION_COOKIE_NAME: token}
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", cookies=cookies) as ac:
+            r1 = await ac.post(f"/api/v1/master-items/steward/proposals/{p_app.id}/approve", json={})
+            assert r1.status_code == 200, r1.text
+            assert r1.json()["proposal"]["status"] == "approved"
+            assert r1.json()["proposal"]["reviewed_by"] == "admin"
+
+            r2 = await ac.post(
+                f"/api/v1/master-items/steward/proposals/{p_rej.id}/reject",
+                json={"review_note": "Beda warna"},
+            )
+            assert r2.status_code == 200, r2.text
+            assert r2.json()["proposal"]["status"] == "rejected"
+            assert r2.json()["proposal"]["reviewed_by"] == "admin"
+    finally:
+        app.dependency_overrides.clear()

@@ -202,14 +202,14 @@ async def list_steward_proposals(
     }
 
 
-@router.post("/proposals/{proposal_id}/approve", dependencies=[Depends(require_admin_role)])
+@router.post("/proposals/{proposal_id}/approve")
 async def approve_steward_proposal(
     proposal_id: int,
     body: ProposalReviewRequest = ProposalReviewRequest(),
-    auth: dict = Depends(require_auth),
+    reviewer_role: object = Depends(require_admin_role),
     db: AsyncSession = Depends(get_db),
 ):
-    reviewer = str(auth.get("label") or auth.get("role") or "admin")
+    reviewer = reviewer_role.strip() if isinstance(reviewer_role, str) and reviewer_role.strip() else "admin"
     try:
         proposal = await approve_proposal(
             db,
@@ -225,14 +225,14 @@ async def approve_steward_proposal(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
-@router.post("/proposals/{proposal_id}/reject", dependencies=[Depends(require_admin_role)])
+@router.post("/proposals/{proposal_id}/reject")
 async def reject_steward_proposal(
     proposal_id: int,
     body: ProposalReviewRequest = ProposalReviewRequest(),
-    auth: dict = Depends(require_auth),
+    reviewer_role: object = Depends(require_admin_role),
     db: AsyncSession = Depends(get_db),
 ):
-    reviewer = str(auth.get("label") or auth.get("role") or "admin")
+    reviewer = reviewer_role.strip() if isinstance(reviewer_role, str) and reviewer_role.strip() else "admin"
     try:
         proposal = await reject_proposal(
             db,
