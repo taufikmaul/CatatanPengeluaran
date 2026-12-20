@@ -2316,7 +2316,7 @@ function MainDashboardApp() {
                   )}
 
                   {activeTab === "steward" && (
-                    <MasterItemStewardTab isAdmin={isOwner} />
+                    <MasterItemStewardTab isAdmin={isOwner} onNavigate={(path) => navigate(path)} />
                   )}
 
                   {activeTab === "menus" && (

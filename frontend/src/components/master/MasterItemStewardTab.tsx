@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Ban,
   Check,
+  ExternalLink,
   History,
   Loader2,
   Play,
@@ -24,12 +25,14 @@ import {
   fetchStewardProposals,
   fetchStewardRejections,
   fetchStewardRuns,
+  recheckStewardProposal,
   rejectStewardProposal,
   triggerStewardRun,
 } from "@/lib/stewardApi";
 
 interface MasterItemStewardTabProps {
   isAdmin: boolean;
+  onNavigate?: (path: string) => void;
 }
 
 type StewardView = "proposals" | "rejections" | "runs";
@@ -58,7 +61,7 @@ function formatTime(iso: string | null): string {
   }
 }
 
-export const MasterItemStewardTab: React.FC<MasterItemStewardTabProps> = ({ isAdmin }) => {
+export const MasterItemStewardTab: React.FC<MasterItemStewardTabProps> = ({ isAdmin, onNavigate }) => {
   const [view, setView] = useState<StewardView>("proposals");
   const [proposalFilter, setProposalFilter] = useState<ProposalFilter>("pending_review");
   const [runMode, setRunMode] = useState<StewardMode>("suggest_only");
@@ -174,6 +177,33 @@ export const MasterItemStewardTab: React.FC<MasterItemStewardTabProps> = ({ isAd
       setError(err?.response?.data?.detail || `Gagal menolak proposal #${p.id}.`);
     } finally {
       setActionId(null);
+    }
+  };
+
+  const handleRecheck = async (p: StewardProposal) => {
+    setActionId(p.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await recheckStewardProposal(p.id);
+      if (!res.proposal.is_blocked) {
+        setNotice(`Proposal #${p.id} sudah bersih dari konflik dan siap di-approve!`);
+      } else {
+        setNotice(`Proposal #${p.id} masih memiliki konflik yang perlu diperbaiki.`);
+      }
+      await loadData({ silent: true });
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || `Gagal memeriksa ulang proposal #${p.id}.`);
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  const navigateToPath = (path: string) => {
+    if (onNavigate) {
+      onNavigate(path);
+    } else if (typeof window !== "undefined") {
+      window.location.href = path;
     }
   };
 
@@ -456,14 +486,86 @@ export const MasterItemStewardTab: React.FC<MasterItemStewardTabProps> = ({ isAd
                       <p className="text-xs text-foreground/90 leading-relaxed">{p.reasoning}</p>
                     )}
 
-                    {/* Blocking Reasons */}
+                    {/* Blocking Reasons + Tombol Perbaikan Langsung */}
                     {p.blocking_reasons.length > 0 && (
-                      <div className="rounded border border-destructive/40 bg-destructive/5 px-3 py-2 space-y-1">
-                        {p.blocking_reasons.map((b, idx) => (
-                          <p key={idx} className="text-xs text-destructive font-medium">
-                            • {b.message || b.type}
-                          </p>
-                        ))}
+                      <div className="rounded border border-destructive/40 bg-destructive/5 px-3 py-2.5 space-y-2">
+                        <div className="space-y-1">
+                          {p.blocking_reasons.map((b, idx) => (
+                            <p key={idx} className="text-xs text-destructive font-medium">
+                              • {b.message || b.type}
+                            </p>
+                          ))}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {p.target_item_id && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => navigateToPath(`/master?edit_id=${p.target_item_id}`)}
+                              className="h-7 gap-1 text-[11px] border-destructive/30 text-foreground hover:bg-background"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              Perbaiki Target: {payload.target_item_name || `#${p.target_item_id}`}
+                            </Button>
+                          )}
+                          {p.source_item_ids.map((sid, sIdx) => {
+                            const sName = payload.source_item_names?.[sIdx] || `#${sid}`;
+                            return (
+                              <Button
+                                key={sid}
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => navigateToPath(`/master?edit_id=${sid}`)}
+                                className="h-7 gap-1 text-[11px] border-destructive/30 text-foreground hover:bg-background"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                Perbaiki Sumber: {sName}
+                              </Button>
+                            );
+                          })}
+                          {p.blocking_reasons.map((b, idx) =>
+                            b.conflict_item_id ? (
+                              <Button
+                                key={`conflict-${idx}`}
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => navigateToPath(`/master?edit_id=${b.conflict_item_id}`)}
+                                className="h-7 gap-1 text-[11px] border-destructive/30 text-foreground hover:bg-background"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                Lihat Item Bentrok #{b.conflict_item_id}
+                              </Button>
+                            ) : b.type === "opname_session_conflict" ? (
+                              <Button
+                                key={`opname-${idx}`}
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => navigateToPath("/stok-bahan")}
+                                className="h-7 gap-1 text-[11px] border-destructive/30 text-foreground hover:bg-background"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                Buka Stok Opname
+                              </Button>
+                            ) : null
+                          )}
+                          {isAdmin && p.status === "pending_review" && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              disabled={busy}
+                              onClick={() => handleRecheck(p)}
+                              className="h-7 gap-1 text-[11px]"
+                            >
+                              <RefreshCw className={cn("w-3 h-3", busy && "animate-spin")} />
+                              Periksa Ulang
+                            </Button>
+                          )}
+                        </div>
                       </div>
                     )}
 

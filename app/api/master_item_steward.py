@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent.steward.matcher_agent import evaluate_incoming_item
 from app.agent.steward.orchestrator import (
     approve_proposal,
+    recheck_proposal,
     reject_proposal,
     run_steward_cycle,
 )
@@ -240,6 +241,22 @@ async def reject_steward_proposal(
             reviewed_by=reviewer,
             review_note=body.review_note,
         )
+        await db.commit()
+        await db.refresh(proposal)
+        return {"ok": True, "proposal": _serialize_proposal(proposal)}
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+@router.post("/proposals/{proposal_id}/recheck")
+async def recheck_steward_proposal(
+    proposal_id: int,
+    _reviewer_role: object = Depends(require_admin_role),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        proposal = await recheck_proposal(db, proposal_id)
         await db.commit()
         await db.refresh(proposal)
         return {"ok": True, "proposal": _serialize_proposal(proposal)}

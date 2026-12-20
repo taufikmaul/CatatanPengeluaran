@@ -349,3 +349,55 @@ async def test_steward_api_approve_and_reject_endpoints(db):
             assert r2.json()["proposal"]["reviewed_by"] == "admin"
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_steward_recheck_clears_unit_conflict_after_fix(db):
+    """Setelah satuan_resep item diperbaiki, recheck_proposal membersihkan blocking_reasons."""
+    from app.agent.steward.orchestrator import recheck_proposal
+
+    target = await create_master_item(
+        db,
+        item_name="OATSIDE",
+        category="Bahan Kue",
+        satuan_beli="Liter",
+        satuan_resep="ml",
+        konversi_resep=1000,
+    )
+    source = await create_master_item(
+        db,
+        item_name="OATSIDE BARISTA BLEND 1L",
+        category="Bahan Kue",
+        satuan_beli="Pcs",
+        satuan_resep="Pcs",
+        konversi_resep=1,
+    )
+    p = MasterItemCleanupProposal(
+        proposal_type="merge",
+        status="pending_review",
+        target_item_id=target.id,
+        source_item_ids_json=[source.id],
+        proposed_payload_json={"canonical_name": target.item_name},
+        impact_summary_json={},
+        blocking_reasons_json=[{"type": "unit_incompatible", "message": "Pcs vs ml"}],
+        confidence=0.98,
+        reasoning="Produk sama",
+        dedup_signature=f"merge:{min(target.id, source.id)}-{max(target.id, source.id)}",
+    )
+    db.add(p)
+    await db.flush()
+
+    # Masih konflik sebelum diperbaiki
+    still_blocked = await recheck_proposal(db, p.id)
+    assert any(b["type"] == "unit_incompatible" for b in still_blocked.blocking_reasons_json)
+
+    # Perbaiki satuan_resep source (termasuk packagings bila sudah termaterialisasi)
+    source.satuan_resep = "ml"
+    source.konversi_resep = 1000
+    for pkg in source.packagings:
+        pkg.base_unit = "ml"
+        pkg.base_qty = 1000
+    await db.flush()
+
+    unblocked = await recheck_proposal(db, p.id)
+    assert unblocked.blocking_reasons_json == []

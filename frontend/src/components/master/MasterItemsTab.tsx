@@ -339,6 +339,33 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
 
   const masterItems = masterRes?.data || [];
 
+  // Deep-link support: /master?edit_id=<id> langsung membuka modal edit item terkait (mis. dari AI Steward)
+  useEffect(() => {
+    if (!masterItems.length || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const rawEditId = params.get("edit_id");
+    if (!rawEditId) return;
+    const targetId = Number(rawEditId);
+    if (!Number.isFinite(targetId)) return;
+    const found = masterItems.find((item) => item.id === targetId);
+    if (!found) return;
+    setSearch(found.item_name);
+    setEditingItem(found);
+    setEditPackagings(toEditableVariants(found.packagings, found));
+    setEditForm({
+      item_name: found.item_name,
+      category: found.category,
+      aliases: found.aliases || "",
+      default_supplier: found.default_supplier === "-" ? "" : found.default_supplier,
+      satuan_resep: found.satuan_resep || "",
+    });
+    setIsEditDialogOpen(true);
+    params.delete("edit_id");
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    window.history.replaceState({}, "", nextUrl);
+  }, [masterItems]);
+
   const effectiveSearch = useMemo(() => getEffectiveSearchQuery(search), [search]);
 
   const filteredItems = useMemo(() => {

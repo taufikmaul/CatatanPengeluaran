@@ -144,6 +144,13 @@ export async function rejectStewardProposal(
   return res.data;
 }
 
+export async function recheckStewardProposal(
+  proposalId: number
+): Promise<{ ok: boolean; proposal: StewardProposal }> {
+  const res = await api.post(`/master-items/steward/proposals/${proposalId}/recheck`);
+  return res.data;
+}
+
 export async function deleteStewardRejection(rejectionId: number): Promise<{ ok: boolean }> {
   const res = await api.delete(`/master-items/steward/rejections/${rejectionId}`);
   return res.data;

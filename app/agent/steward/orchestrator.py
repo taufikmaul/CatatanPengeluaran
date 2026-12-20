@@ -479,3 +479,80 @@ async def reject_proposal(
     proposal.review_note = review_note
     await db.flush()
     return proposal
+
+
+async def recheck_proposal(
+    db: AsyncSession,
+    proposal_id: int,
+) -> MasterItemCleanupProposal:
+    """Evaluasi ulang blocking_reasons & dampak FK setelah admin memperbaiki data item."""
+    proposal = await db.scalar(
+        select(MasterItemCleanupProposal).where(MasterItemCleanupProposal.id == proposal_id)
+    )
+    if not proposal:
+        raise ValueError("Proposal tidak ditemukan.")
+    if proposal.status != "pending_review":
+        raise ValueError(f"Proposal #{proposal.id} sudah berstatus '{proposal.status}'.")
+    if not proposal.target_item_id or not proposal.source_item_ids_json:
+        raise ValueError("Data target/source proposal tidak lengkap.")
+
+    target = await db.scalar(select(MasterItem).where(MasterItem.id == proposal.target_item_id))
+    sources_res = await db.execute(
+        select(MasterItem).where(
+            MasterItem.id.in_([int(i) for i in proposal.source_item_ids_json])
+        )
+    )
+    sources = list(sources_res.scalars().all())
+    if not target or not sources:
+        proposal.blocking_reasons_json = [
+            {
+                "type": "missing_item",
+                "message": "Item target atau sumber sudah tidak ditemukan di database.",
+            }
+        ]
+        await db.flush()
+        return proposal
+
+    payload = dict(proposal.proposed_payload_json or {})
+    unit_obs = evaluate_unit_compatibility(target, sources)
+    unit_res = unit_obs.data
+
+    dry_res = await merge_master_items(
+        db,
+        target_item_id=target.id,
+        source_item_ids=[s.id for s in sources],
+        custom_name=payload.get("canonical_name") or target.item_name,
+        dry_run=True,
+        actor="agent:steward_recheck",
+    )
+
+    blocking_reasons: list[dict[str, Any]] = list(dry_res.get("blocking_reasons") or [])
+    if not unit_res.compatible:
+        if not any(br.get("type") == "unit_incompatible" for br in blocking_reasons):
+            blocking_reasons.append(
+                {
+                    "type": "unit_incompatible",
+                    "message": "; ".join(unit_res.warnings) or "Satuan resep tidak kompatibel.",
+                }
+            )
+
+    payload.update(
+        {
+            "target_item_name": target.item_name,
+            "source_item_names": [s.item_name for s in sources],
+            "unit_compatible": unit_res.compatible,
+            "base_unit": unit_res.base_unit,
+            "requires_target_packaging_upgrade": unit_res.requires_target_packaging_upgrade,
+            "unit_warnings": unit_res.warnings,
+            "suggested_satuan_resep": unit_res.suggested_satuan_resep,
+            "suggested_konversi_resep": unit_res.suggested_konversi_resep,
+            "suggested_packagings": [p.model_dump() for p in unit_res.suggested_packagings],
+        }
+    )
+
+    proposal.proposed_payload_json = payload
+    proposal.impact_summary_json = dry_res.get("impact") or {}
+    proposal.blocking_reasons_json = blocking_reasons
+    proposal.error_message = None
+    await db.flush()
+    return proposal
