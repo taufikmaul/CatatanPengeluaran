@@ -45,10 +45,11 @@ def _spawn_background_task(coro) -> asyncio.Task:
 
 
 @router.post("/webhook")
+@router.post("/webhook/ingest")
 async def webhook(request: Request, db: AsyncSession = Depends(get_db)):
     """
-    Entry point utama — semua update dari Telegram masuk sini.
-    Port dari doPost() di GAS.
+    Entry point utama — semua update dari Telegram masuk sini
+    (langsung lewat /webhook atau melalui Cloudflare Worker Queue ke /webhook/ingest).
     """
     expected_secret = (getattr(settings, "telegram_webhook_secret", "") or "").strip()
     if expected_secret and expected_secret != "change_this_to_a_random_webhook_secret":

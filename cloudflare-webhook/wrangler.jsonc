@@ -1,0 +1,64 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "catpen-telegram-webhook",
+  "main": "src/index.ts",
+  "account_id": "ae5d7e2415967c0b8e8e73770a05de48",
+  "compatibility_date": "2026-12-28",
+  "routes": [
+    {
+      "pattern": "yuk-damel.web.id/webhook",
+      "zone_name": "yuk-damel.web.id"
+    }
+  ],
+  "vars": {
+    "ORIGIN_INGEST_URL": "https://yuk-damel.web.id/webhook/ingest",
+    "DEDUP_TTL_SECONDS": "604800"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "WEBHOOK_DEDUP",
+        "class_name": "WebhookDeduplicator"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["WebhookDeduplicator"]
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "WEBHOOK_QUEUE",
+        "queue": "catpen-webhook-queue"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "catpen-webhook-queue",
+        "max_batch_size": 10,
+        "max_batch_timeout": 0,
+        "max_retries": 5,
+        "dead_letter_queue": "catpen-webhook-dlq"
+      },
+      {
+        "queue": "catpen-webhook-dlq",
+        "max_batch_size": 10,
+        "max_batch_timeout": 5
+      }
+    ]
+  },
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.2
+    }
+  }
+}

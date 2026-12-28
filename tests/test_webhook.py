@@ -421,6 +421,39 @@ class TestMediaRouting:
         assert len(sent_messages) == 1
         assert "Terjadi kendala" in sent_messages[0]
 
+    async def test_webhook_ingest_endpoint_accepts_queue_secret(
+        self, client, db, telegram_spy, monkeypatch
+    ):
+        from app.config import settings
+        from app.utils.auth import authenticate_user
+
+        monkeypatch.setattr(settings, "telegram_webhook_secret", "super-secret-queue-token")
+        await authenticate_user(db, 55501, "Budi")
+        await db.flush()
+
+        calls: list[str] = []
+
+        async def fake_process(self, text="", **kwargs):
+            calls.append(text)
+
+        monkeypatch.setattr("app.agent.hermes.HermesAgent.process", fake_process)
+
+        bad_resp = await client.post(
+            "/webhook/ingest",
+            json=_private_message("/rekap"),
+            headers={"X-Telegram-Bot-Api-Secret-Token": "wrong"},
+        )
+        assert bad_resp.status_code == 403
+        assert calls == []
+
+        ok_resp = await client.post(
+            "/webhook/ingest",
+            json=_private_message("/rekap"),
+            headers={"X-Telegram-Bot-Api-Secret-Token": "super-secret-queue-token"},
+        )
+        assert ok_resp.status_code == 200
+        assert calls == ["/rekap"]
+
 
 class TestCallbackQuery:
     async def test_duplicate_callback_is_ignored_once(
