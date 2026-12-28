@@ -7,6 +7,7 @@ from decimal import Decimal
 from collections import defaultdict
 from difflib import SequenceMatcher
 import json
+import logging
 import re
 import uuid
 from typing import Any
@@ -20,6 +21,8 @@ from app.models.user import User
 from app.models.expense_log import ExpenseLog
 from app.utils.formatters import parse_due_date
 from app.utils.transfer_helpers import parse_transfer_datetime, validate_safe_proof_url
+
+logger = logging.getLogger(__name__)
 
 
 def is_paid_status(status: str | None) -> bool:
@@ -427,21 +430,23 @@ async def save_expenses(
 
     await db.flush()
 
-    try:
-        from app.services.purchase_request_service import auto_match_and_fulfill
-        for exp in saved:
-            await auto_match_and_fulfill(db, exp)
-    except Exception as e:
-        # Jangan gagalkan penyimpanan expense jika matching request bermasalah
-        pass
+    from app.services.purchase_request_service import auto_match_and_fulfill
+    for exp in saved:
+        try:
+            async with db.begin_nested():
+                await auto_match_and_fulfill(db, exp, commit=False)
+        except Exception as e:
+            # Gunakan SAVEPOINT agar kegagalan opsional tidak merusak transaksi Postgres utama
+            logger.warning("auto_match_and_fulfill dilewati untuk expense #%s: %s", exp.id, e)
 
-    try:
-        from app.services.inventory_service import sync_expense_inventory_effect
-        for exp in saved:
-            await sync_expense_inventory_effect(db, exp, actor=effective_actor)
-        await db.flush()
-    except Exception:
-        pass
+    from app.services.inventory_service import sync_expense_inventory_effect
+    for exp in saved:
+        try:
+            async with db.begin_nested():
+                await sync_expense_inventory_effect(db, exp, actor=effective_actor)
+                await db.flush()
+        except Exception as e:
+            logger.warning("sync_expense_inventory_effect dilewati untuk expense #%s: %s", exp.id, e)
 
     return saved
 
@@ -3657,21 +3662,23 @@ async def batch_insert_expenses(
 
     await db.flush()
 
-    try:
-        from app.services.purchase_request_service import auto_match_and_fulfill
-        for exp in saved:
-            await auto_match_and_fulfill(db, exp)
-    except Exception as e:
-        # Jangan gagalkan penyimpanan expense jika matching request bermasalah
-        pass
+    from app.services.purchase_request_service import auto_match_and_fulfill
+    for exp in saved:
+        try:
+            async with db.begin_nested():
+                await auto_match_and_fulfill(db, exp, commit=False)
+        except Exception as e:
+            # Gunakan SAVEPOINT agar kegagalan opsional tidak merusak transaksi Postgres utama
+            logger.warning("auto_match_and_fulfill dilewati untuk expense #%s: %s", exp.id, e)
 
-    try:
-        from app.services.inventory_service import sync_expense_inventory_effect
-        for exp in saved:
-            await sync_expense_inventory_effect(db, exp, actor=actor)
-        await db.flush()
-    except Exception:
-        pass
+    from app.services.inventory_service import sync_expense_inventory_effect
+    for exp in saved:
+        try:
+            async with db.begin_nested():
+                await sync_expense_inventory_effect(db, exp, actor=actor)
+                await db.flush()
+        except Exception as e:
+            logger.warning("sync_expense_inventory_effect dilewati untuk expense #%s: %s", exp.id, e)
 
     return saved
 

@@ -4,7 +4,9 @@ Menggantikan doPost() di Google Apps Script
 """
 import asyncio
 import hmac
+import logging
 import traceback
+from collections import OrderedDict
 from fastapi import APIRouter, Request, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.connection import get_db
@@ -14,10 +16,32 @@ from app.bot import telegram_client as tg
 from app.bot.callbacks import handle_callback_query
 from app.agent.hermes import HermesAgent
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
-# Cache sederhana untuk deduplikasi callback (in-memory, cukup untuk 1 worker)
-_processed_callbacks: set[str] = set()
+# Cache LRU sederhana untuk deduplikasi callback & retry media Telegram (in-memory, 1 worker)
+_processed_callbacks: OrderedDict[str, None] = OrderedDict()
+_processed_media_messages: OrderedDict[tuple[int, int, str], None] = OrderedDict()
+_background_tasks: set[asyncio.Task] = set()
+_DEDUP_MAX_SIZE = 1000
+
+
+def _mark_seen(cache: OrderedDict, key) -> bool:
+    """Return True jika key baru (ditandai sekarang), False jika sudah pernah diproses."""
+    if key in cache:
+        return False
+    cache[key] = None
+    while len(cache) > _DEDUP_MAX_SIZE:
+        cache.popitem(last=False)
+    return True
+
+
+def _spawn_background_task(coro) -> asyncio.Task:
+    """Simpan referensi kuat ke background task agar tidak di-GC di tengah eksekusi."""
+    task = asyncio.create_task(coro)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+    return task
 
 
 @router.post("/webhook")
@@ -63,14 +87,10 @@ async def webhook(request: Request, db: AsyncSession = Depends(get_db)):
                     return {"ok": True}
 
             # Deduplikasi
-            if cb_id in _processed_callbacks:
+            if not _mark_seen(_processed_callbacks, cb_id):
                 return {"ok": True}
-            _processed_callbacks.add(cb_id)
-            # Cleanup jika terlalu besar
-            if len(_processed_callbacks) > 1000:
-                _processed_callbacks.clear()
 
-            asyncio.create_task(_process_callback(cb))
+            _spawn_background_task(_process_callback(cb))
             return {"ok": True}
 
         # ── Pesan Biasa ──
@@ -143,6 +163,15 @@ async def webhook(request: Request, db: AsyncSession = Depends(get_db)):
                 photo_file_id = doc.get("file_id")
 
         if photo_file_id:
+            if not _mark_seen(_processed_media_messages, (chat_id, msg_id, photo_file_id)):
+                logger.info(
+                    "Duplicate photo webhook ignored (chat=%s msg=%s file_id=%s)",
+                    chat_id,
+                    msg_id,
+                    photo_file_id,
+                )
+                return {"ok": True}
+
             caption = (message.get("caption") or "").strip()
 
             # Sisipkan context topic jika postingan berada di topic khusus
@@ -154,8 +183,8 @@ async def webhook(request: Request, db: AsyncSession = Depends(get_db)):
             elif topic_type == "produksi" and "/produksi" not in caption.lower():
                 caption = f"/produksi {caption}".strip()
 
-            # Download async di background untuk tidak block
-            asyncio.create_task(
+            # Download async di background untuk tidak block webhook Telegram
+            _spawn_background_task(
                 _process_photo(
                     file_id=photo_file_id,
                     caption=caption,
@@ -172,7 +201,16 @@ async def webhook(request: Request, db: AsyncSession = Depends(get_db)):
         # ── Media: voice note ──
         if message.get("voice"):
             file_id = message["voice"]["file_id"]
-            asyncio.create_task(
+            if not _mark_seen(_processed_media_messages, (chat_id, msg_id, file_id)):
+                logger.info(
+                    "Duplicate voice webhook ignored (chat=%s msg=%s file_id=%s)",
+                    chat_id,
+                    msg_id,
+                    file_id,
+                )
+                return {"ok": True}
+
+            _spawn_background_task(
                 _process_voice(
                     file_id=file_id,
                     chat_id=chat_id,
@@ -234,25 +272,35 @@ async def _process_photo(
     msg_link: str,
     user_id: int,
     sender_name: str,
-    db: AsyncSession,
+    db: AsyncSession | None = None,
 ) -> None:
     """Download foto dan proses dengan Hermes Agent."""
     from app.database.connection import AsyncSessionLocal
+    agent: HermesAgent | None = None
     try:
         async with AsyncSessionLocal() as session:
-            base64_img = await tg.get_file_base64(file_id)
-            agent = HermesAgent(session, user_id, chat_id, thread_id)
-            await agent.process(
-                has_photo=True,
-                photo_base64=base64_img,
-                caption=caption,
-                msg_link=msg_link,
-                sender_name=sender_name,
-            )
-            await session.commit()
+            try:
+                base64_img = await tg.get_file_base64(file_id)
+                agent = HermesAgent(session, user_id, chat_id, thread_id)
+                await agent.process(
+                    has_photo=True,
+                    photo_base64=base64_img,
+                    caption=caption,
+                    msg_link=msg_link,
+                    sender_name=sender_name,
+                )
+                await session.commit()
+            except Exception:
+                await session.rollback()
+                raise
     except Exception as e:
-        traceback.print_exc()
-        print(f"[_process_photo error] {e}")
+        logger.exception("[_process_photo error] chat=%s user=%s: %s", chat_id, user_id, e)
+        if not getattr(agent, "_error_notified", False):
+            await tg.send_message(
+                chat_id,
+                "❌ *Terjadi kendala saat memproses foto struk.*\nSilakan kirim ulang foto beberapa saat lagi.",
+                thread_id,
+            )
 
 
 async def _process_voice(
@@ -261,20 +309,30 @@ async def _process_voice(
     thread_id: int | None,
     msg_link: str,
     user_id: int,
-    db: AsyncSession,
+    db: AsyncSession | None = None,
 ) -> None:
     """Download voice note dan proses dengan Hermes Agent."""
     from app.database.connection import AsyncSessionLocal
+    agent: HermesAgent | None = None
     try:
         async with AsyncSessionLocal() as session:
-            base64_audio = await tg.get_file_base64(file_id)
-            agent = HermesAgent(session, user_id, chat_id, thread_id)
-            await agent.process(
-                has_voice=True,
-                voice_base64=base64_audio,
-                msg_link=msg_link,
-            )
-            await session.commit()
+            try:
+                base64_audio = await tg.get_file_base64(file_id)
+                agent = HermesAgent(session, user_id, chat_id, thread_id)
+                await agent.process(
+                    has_voice=True,
+                    voice_base64=base64_audio,
+                    msg_link=msg_link,
+                )
+                await session.commit()
+            except Exception:
+                await session.rollback()
+                raise
     except Exception as e:
-        traceback.print_exc()
-        print(f"[_process_voice error] {e}")
+        logger.exception("[_process_voice error] chat=%s user=%s: %s", chat_id, user_id, e)
+        if not getattr(agent, "_error_notified", False):
+            await tg.send_message(
+                chat_id,
+                "❌ *Terjadi kendala saat memproses voice note.*\nSilakan kirim ulang beberapa saat lagi.",
+                thread_id,
+            )

@@ -1439,7 +1439,7 @@ async def get_purchase_request_stats(db: AsyncSession) -> dict:
 
 
 async def auto_match_and_fulfill(
-    db: AsyncSession, expense: Expense
+    db: AsyncSession, expense: Expense, *, commit: bool = True
 ) -> list[PurchaseRequest]:
     """
     Otomatis cari item pengajuan belanja yang cocok (prioritas kode REQ-..., lalu nama barang)
@@ -1528,7 +1528,10 @@ async def auto_match_and_fulfill(
             fulfilled_reqs.append(req)
 
     if matched:
-        await db.commit()
+        if commit:
+            await db.commit()
+        else:
+            await db.flush()
         try:
             from app.services.purchase_request_alert_service import (
                 notify_purchase_request_fulfilled,
@@ -1549,7 +1552,10 @@ async def auto_match_and_fulfill(
                         actor="Sistem (Otomatis dari Pengeluaran)",
                         db=db,
                     )
-                await _persist_tg_tracking(db, req)
+                if commit:
+                    await _persist_tg_tracking(db, req)
+                else:
+                    await db.flush()
         except Exception as alert_err:
             logger.warning("Gagal mengirim notifikasi auto-fulfill request belanja: %s", alert_err)
 

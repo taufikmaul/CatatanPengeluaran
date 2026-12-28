@@ -188,3 +188,124 @@ async def test_send_message_button_url_error_strips_url_buttons_and_retries():
             "inline_keyboard": [[{"text": "🛍️ Tandai Dipesan", "callback_data": "req_ord:1"}]]
         }
 
+
+@pytest.mark.asyncio
+async def test_edit_message_retries_on_429_rate_limit():
+    rate_limit_res = MagicMock()
+    rate_limit_res.json.return_value = {
+        "ok": False,
+        "error_code": 429,
+        "description": "Too Many Requests: retry after 1",
+        "parameters": {"retry_after": 1},
+    }
+    ok_res = MagicMock()
+    ok_res.json.return_value = {"ok": True, "result": {"message_id": 777}}
+
+    with (
+        patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post,
+        patch("app.bot.telegram_client.asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
+    ):
+        mock_post.side_effect = [rate_limit_res, ok_res]
+        res = await tg.edit_message(-100123456, 777, "✅ Berhasil Disimpan!")
+        assert res["ok"] is True
+        assert mock_post.call_count == 2
+        mock_sleep.assert_awaited_once_with(1.0)
+
+
+@pytest.mark.asyncio
+async def test_edit_message_handles_chained_markdown_and_url_fallbacks():
+    md_err = MagicMock()
+    md_err.json.return_value = {
+        "ok": False,
+        "error_code": 400,
+        "description": "Bad Request: can't parse entities",
+    }
+    url_err = MagicMock()
+    url_err.json.return_value = {
+        "ok": False,
+        "error_code": 400,
+        "description": "Bad Request: inline keyboard button URL invalid",
+    }
+    ok_res = MagicMock()
+    ok_res.json.return_value = {"ok": True, "result": {"message_id": 888}}
+
+    markup = {
+        "inline_keyboard": [
+            [{"text": "🔗 Lihat Transaksi", "url": "http://localhost:8000/app/transactions?expense_id=1"}],
+            [{"text": "🗑️ Batal Simpan", "callback_data": "undo_save:1"}],
+        ]
+    }
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
+        mock_post.side_effect = [md_err, url_err, ok_res]
+        res = await tg.edit_message(-100123456, 888, "Toko_Test *rusak", reply_markup=markup)
+        assert res["ok"] is True
+        assert mock_post.call_count == 3
+        final_payload = mock_post.call_args_list[2].kwargs["json"]
+        assert "parse_mode" not in final_payload
+        assert final_payload["reply_markup"] == {
+            "inline_keyboard": [[{"text": "🗑️ Batal Simpan", "callback_data": "undo_save:1"}]]
+        }
+
+
+@pytest.mark.asyncio
+async def test_edit_message_truncates_oversized_text():
+    ok_res = MagicMock()
+    ok_res.json.return_value = {"ok": True, "result": {"message_id": 900}}
+    huge_text = "A" * 5000
+
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
+        mock_post.return_value = ok_res
+        res = await tg.edit_message(-100123456, 900, huge_text)
+        assert res["ok"] is True
+        sent_payload = mock_post.call_args.kwargs["json"]
+        assert len(sent_payload["text"]) <= 4096
+        assert "parse_mode" not in sent_payload
+
+
+@pytest.mark.asyncio
+async def test_edit_message_retries_on_transient_timeout():
+    import httpx
+
+    ok_res = MagicMock()
+    ok_res.json.return_value = {"ok": True, "result": {"message_id": 901}}
+
+    with (
+        patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post,
+        patch("app.bot.telegram_client.asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
+    ):
+        mock_post.side_effect = [httpx.ReadTimeout("timed out"), ok_res]
+        res = await tg.edit_message(-100123456, 901, "Saved")
+        assert res["ok"] is True
+        assert mock_post.call_count == 2
+        mock_sleep.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_update_progress_skips_when_msg_id_missing():
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
+        res = await tg.update_progress(-100123456, None, 2, "Menganalisis")
+        assert res is None
+        assert mock_post.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_get_file_base64_retries_on_transient_error():
+    import base64
+    import httpx
+
+    meta_res = MagicMock()
+    meta_res.json.return_value = {"ok": True, "result": {"file_path": "photos/struk.jpg"}}
+    bin_res = MagicMock()
+    bin_res.status_code = 200
+    bin_res.content = b"fake-jpeg-bytes"
+
+    with (
+        patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get,
+        patch("app.bot.telegram_client.asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
+    ):
+        mock_get.side_effect = [httpx.ConnectError("glitch"), meta_res, bin_res]
+        encoded = await tg.get_file_base64("file-abc")
+        assert encoded == base64.b64encode(b"fake-jpeg-bytes").decode("utf-8")
+        assert mock_get.call_count == 3
+        mock_sleep.assert_awaited_once()
+

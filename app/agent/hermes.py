@@ -203,6 +203,66 @@ class HermesAgent:
         self.user_id = user_id
         self.chat_id = chat_id
         self.thread_id = thread_id
+        self._error_notified = False
+
+    @staticmethod
+    def _extract_message_id(sent: dict | None) -> int | None:
+        """Ambil message_id secara aman dari respons Telegram sendMessage."""
+        if not isinstance(sent, dict):
+            return None
+        result = sent.get("result")
+        if isinstance(result, dict):
+            msg_id = result.get("message_id")
+            if isinstance(msg_id, int):
+                return msg_id
+        return None
+
+    async def _deliver_message(
+        self,
+        msg_id: int | None,
+        text: str,
+        reply_markup: dict | None = None,
+        parse_mode: str | None = "Markdown",
+    ) -> dict | None:
+        """
+        Edit pesan progress yang sudah ada; bila edit gagal (rate-limit, timeout,
+        pesan terhapus, dsb.), fallback kirim pesan baru agar user tidak pernah
+        kehilangan respons bot.
+        """
+        if msg_id:
+            res = await tg.edit_message(
+                self.chat_id,
+                msg_id,
+                text,
+                reply_markup=reply_markup,
+                parse_mode=parse_mode,
+            )
+            if isinstance(res, dict):
+                if res.get("ok"):
+                    return res
+                desc = str(res.get("description", "")).lower()
+                if "message is not modified" in desc:
+                    return res
+            logger.warning(
+                "edit_message gagal (chat=%s msg=%s), fallback ke send_message",
+                self.chat_id,
+                msg_id,
+            )
+        return await tg.send_message(
+            self.chat_id,
+            text,
+            self.thread_id,
+            reply_markup=reply_markup,
+            parse_mode=parse_mode,
+        )
+
+    async def _safe_update_context(self, updates: dict) -> None:
+        """Update context memory secara non-kritis agar tidak menggagalkan transaksi utama."""
+        try:
+            async with self.db.begin_nested():
+                await update_user_context(self.db, self.user_id, updates)
+        except Exception as ctx_err:
+            logger.warning("Gagal update user context (user=%s): %s", self.user_id, ctx_err)
 
     # ──────────────────────────────────────────────
     # Entry point utama
@@ -361,25 +421,24 @@ class HermesAgent:
     async def _handle_receipt(
         self, base64_img: str | None, caption: str, msg_link: str, sender_name: str
     ) -> None:
-        """Handle foto struk — extract → audit → check duplicate → save → insight."""
+        """Handle foto struk — extract → check duplicate → save & commit → insight."""
         if not base64_img:
+            self._error_notified = True
             await tg.send_message(self.chat_id, "❌ Gagal mengunduh gambar.", self.thread_id)
             return
 
-        # Kirim pesan progress awal
+        # Kirim 1 pesan progress awal langsung ke tahap analisis AI (hemat call & cegah 429)
         sent = await tg.send_message(
             self.chat_id,
-            build_progress_text(0, "Memulai..."),
+            build_progress_text(1, "Menganalisis struk via AI...", total_steps=3),
             self.thread_id,
         )
-        msg_id = sent["result"]["message_id"] if sent else None
+        msg_id = self._extract_message_id(sent)
 
         try:
             if "/tukercash" in caption.lower():
                 caption += f" (Input oleh: {sender_name})"
 
-            await tg.update_progress(self.chat_id, msg_id, 1, "Mengunduh gambar...")
-            await tg.update_progress(self.chat_id, msg_id, 2, "Menganalisis struk via AI...")
             extracted = await tools.tool_extract_image(base64_img, caption)
 
             if extracted.get("error") or not extracted.get("items"):
@@ -387,58 +446,68 @@ class HermesAgent:
                 if not err_msg.startswith("❌"):
                     err_msg = f"❌ {err_msg}"
                 keyboard = {"inline_keyboard": [[{"text": "🔄 Coba Lagi", "callback_data": "retry_scan"}]]}
-                if msg_id:
-                    await tg.edit_message(self.chat_id, msg_id, err_msg, keyboard)
+                self._error_notified = True
+                await self._deliver_message(msg_id, err_msg, keyboard)
                 return
 
-            await tg.update_progress(self.chat_id, msg_id, 3, "Mengecek duplikasi data...")
+            await tg.update_progress(
+                self.chat_id, msg_id, 2, "Mengecek duplikasi & menyimpan...", total_steps=3
+            )
             duplicate_matches = await tools.tool_find_duplicates(self.db, extracted["items"])
             if duplicate_matches:
                 await self._send_duplicate_warning(msg_id, extracted["items"], msg_link, duplicate_matches=duplicate_matches)
+                await self.db.commit()
                 return
 
-            await tg.update_progress(self.chat_id, msg_id, 4, "Menyimpan ke database...")
             saved = await tools.tool_save_expenses(
                 self.db, extracted["items"], msg_link, self.user_id, actor=f"telegram:{self.user_id}"
             )
             if not saved:
-                if msg_id:
-                    await tg.edit_message(self.chat_id, msg_id, "❌ Tidak ada pengeluaran valid untuk disimpan (nominal tidak boleh Rp 0 atau minus).")
+                self._error_notified = True
+                await self._deliver_message(
+                    msg_id,
+                    "❌ Tidak ada pengeluaran valid untuk disimpan (nominal tidak boleh Rp 0 atau minus).",
+                )
                 return
 
-            # Buat balasan dengan insight
-            await self._send_save_success(msg_id, extracted["items"], extracted.get("items", []), saved_expenses=saved)
-
-            # Update memory dengan items yang baru disimpan
+            # Update memory secara non-kritis lalu commit sebelum mengirim status berhasil
             item_names = [i.get("barang", "") for i in extracted["items"]]
-            await update_user_context(self.db, self.user_id, {
+            await self._safe_update_context({
                 "last_items": item_names,
                 "last_supplier": extracted["items"][0].get("toko_supplier") if extracted["items"] else None,
             })
+            await self.db.commit()
+
+            # Buat balasan sukses dengan insight (fallback send_message bila edit gagal)
+            await self._send_save_success(msg_id, extracted["items"], extracted.get("items", []), saved_expenses=saved)
         except Exception as e:
             logger.exception("Error in _handle_receipt: %s", e)
-            if msg_id:
-                await tg.edit_message(
-                    self.chat_id,
-                    msg_id,
-                    "❌ *Terjadi kendala saat memproses struk.*\nSilakan coba lagi beberapa saat lagi.",
-                )
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
+            self._error_notified = True
+            await self._deliver_message(
+                msg_id,
+                "❌ *Terjadi kendala saat memproses struk.*\nSilakan coba lagi beberapa saat lagi.",
+            )
             raise
 
     async def _handle_voice(self, base64_audio: str | None, msg_link: str) -> None:
-        """Handle voice note — transcribe → extract → save."""
+        """Handle voice note — transcribe → check duplicate → save & commit."""
         if not base64_audio:
+            self._error_notified = True
             await tg.send_message(self.chat_id, "❌ Gagal mengunduh audio.", self.thread_id)
             return
 
         sent = await tg.send_message(
-            self.chat_id, build_progress_text(0, "Memulai..."), self.thread_id
+            self.chat_id,
+            build_progress_text(1, "Transkripsi via AI...", total_steps=3),
+            self.thread_id,
         )
-        msg_id = sent["result"]["message_id"] if sent else None
+        msg_id = self._extract_message_id(sent)
 
         try:
-            await tg.update_progress(self.chat_id, msg_id, 1, "Mengunduh audio...")
-            await tg.update_progress(self.chat_id, msg_id, 2, "Transkripsi via AI...")
             extracted = await tools.tool_extract_voice(base64_audio)
 
             if extracted.get("error") or not extracted.get("items"):
@@ -446,33 +515,42 @@ class HermesAgent:
                 if not err_msg.startswith("❌"):
                     err_msg = f"❌ {err_msg}"
                 keyboard = {"inline_keyboard": [[{"text": "🔄 Coba Lagi", "callback_data": "retry_scan"}]]}
-                if msg_id:
-                    await tg.edit_message(self.chat_id, msg_id, err_msg, keyboard)
+                self._error_notified = True
+                await self._deliver_message(msg_id, err_msg, keyboard)
                 return
 
-            await tg.update_progress(self.chat_id, msg_id, 3, "Mengecek duplikasi...")
+            await tg.update_progress(
+                self.chat_id, msg_id, 2, "Mengecek duplikasi & menyimpan...", total_steps=3
+            )
             duplicate_matches = await tools.tool_find_duplicates(self.db, extracted["items"])
             if duplicate_matches:
                 await self._send_duplicate_warning(msg_id, extracted["items"], msg_link, duplicate_matches=duplicate_matches)
+                await self.db.commit()
                 return
 
-            await tg.update_progress(self.chat_id, msg_id, 4, "Menyimpan ke database...")
             saved = await tools.tool_save_expenses(
                 self.db, extracted["items"], msg_link, self.user_id, actor=f"telegram:{self.user_id}"
             )
             if not saved:
-                if msg_id:
-                    await tg.edit_message(self.chat_id, msg_id, "❌ Tidak ada pengeluaran valid untuk disimpan (nominal tidak boleh Rp 0 atau minus).")
+                self._error_notified = True
+                await self._deliver_message(
+                    msg_id,
+                    "❌ Tidak ada pengeluaran valid untuk disimpan (nominal tidak boleh Rp 0 atau minus).",
+                )
                 return
+            await self.db.commit()
             await self._send_save_success(msg_id, extracted["items"], saved_expenses=saved)
         except Exception as e:
             logger.exception("Error in _handle_voice: %s", e)
-            if msg_id:
-                await tg.edit_message(
-                    self.chat_id,
-                    msg_id,
-                    "❌ *Terjadi kendala saat memproses rekaman suara.*\nSilakan coba lagi beberapa saat lagi.",
-                )
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
+            self._error_notified = True
+            await self._deliver_message(
+                msg_id,
+                "❌ *Terjadi kendala saat memproses rekaman suara.*\nSilakan coba lagi beberapa saat lagi.",
+            )
             raise
 
     async def _handle_text_input(self, text: str, msg_link: str) -> None:
@@ -486,45 +564,55 @@ class HermesAgent:
             return
 
         sent = await tg.send_message(
-            self.chat_id, build_progress_text(0, "Memulai..."), self.thread_id
+            self.chat_id,
+            build_progress_text(1, "Menganalisis teks via AI...", total_steps=3),
+            self.thread_id,
         )
-        msg_id = sent["result"]["message_id"] if sent else None
+        msg_id = self._extract_message_id(sent)
 
         try:
-            await tg.update_progress(self.chat_id, msg_id, 2, "Menganalisis teks via AI...")
             extracted = await tools.tool_extract_text(text)
 
             if extracted.get("error") or not extracted.get("items"):
                 err_msg = extracted.get("message") or "❌ Gagal memproses teks. Coba format ulang."
                 if not err_msg.startswith("❌"):
                     err_msg = f"❌ {err_msg}"
-                if msg_id:
-                    await tg.edit_message(self.chat_id, msg_id, err_msg)
+                self._error_notified = True
+                await self._deliver_message(msg_id, err_msg)
                 return
 
-            await tg.update_progress(self.chat_id, msg_id, 3, "Mengecek duplikasi...")
+            await tg.update_progress(
+                self.chat_id, msg_id, 2, "Mengecek duplikasi & menyimpan...", total_steps=3
+            )
             duplicate_matches = await tools.tool_find_duplicates(self.db, extracted["items"])
             if duplicate_matches:
                 await self._send_duplicate_warning(msg_id, extracted["items"], msg_link, duplicate_matches=duplicate_matches)
+                await self.db.commit()
                 return
 
-            await tg.update_progress(self.chat_id, msg_id, 4, "Menyimpan ke database...")
             saved = await tools.tool_save_expenses(
                 self.db, extracted["items"], msg_link, self.user_id, actor=f"telegram:{self.user_id}"
             )
             if not saved:
-                if msg_id:
-                    await tg.edit_message(self.chat_id, msg_id, "❌ Tidak ada pengeluaran valid untuk disimpan (nominal tidak boleh Rp 0 atau minus).")
+                self._error_notified = True
+                await self._deliver_message(
+                    msg_id,
+                    "❌ Tidak ada pengeluaran valid untuk disimpan (nominal tidak boleh Rp 0 atau minus).",
+                )
                 return
+            await self.db.commit()
             await self._send_save_success(msg_id, extracted["items"], saved_expenses=saved)
         except Exception as e:
             logger.exception("Error in _handle_text_input: %s", e)
-            if msg_id:
-                await tg.edit_message(
-                    self.chat_id,
-                    msg_id,
-                    "❌ *Terjadi kendala saat memproses teks belanja.*",
-                )
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
+            self._error_notified = True
+            await self._deliver_message(
+                msg_id,
+                "❌ *Terjadi kendala saat memproses teks belanja.*",
+            )
             raise
 
     async def _handle_report(self) -> None:
@@ -1030,7 +1118,7 @@ class HermesAgent:
         sent = await tg.send_message(
             self.chat_id, build_progress_text(0, "Memproses laporan produksi..."), self.thread_id
         )
-        msg_id = sent["result"]["message_id"] if sent else None
+        msg_id = self._extract_message_id(sent)
         try:
             await tg.update_progress(self.chat_id, msg_id, 2, "Mencocokkan katalog produksi...")
             res = await tools.tool_extract_production(self.db, text=clean_param)
@@ -1066,7 +1154,7 @@ class HermesAgent:
         sent = await tg.send_message(
             self.chat_id, build_progress_text(0, "Membaca foto catatan produksi..."), self.thread_id
         )
-        msg_id = sent["result"]["message_id"] if sent else None
+        msg_id = self._extract_message_id(sent)
         try:
             await tg.update_progress(self.chat_id, msg_id, 2, "Ekstraksi item dari gambar...")
             res = await tools.tool_extract_production(
@@ -1103,7 +1191,7 @@ class HermesAgent:
         sent = await tg.send_message(
             self.chat_id, build_progress_text(0, "Memproses voice note produksi..."), self.thread_id
         )
-        msg_id = sent["result"]["message_id"] if sent else None
+        msg_id = self._extract_message_id(sent)
         try:
             await tg.update_progress(self.chat_id, msg_id, 2, "Transkripsi & ekstrak item...")
             res = await tools.tool_extract_production(self.db, base64_audio=base64_audio)
@@ -1257,10 +1345,7 @@ class HermesAgent:
                 ]
             ]
         }
-        if msg_id:
-            await tg.edit_message(self.chat_id, msg_id, warn_msg, keyboard)
-        else:
-            await tg.send_message(self.chat_id, warn_msg, self.thread_id, keyboard)
+        await self._deliver_message(msg_id, warn_msg, keyboard)
 
     async def _send_save_success(
         self,
@@ -1275,16 +1360,19 @@ class HermesAgent:
         """
         item_list_str, total = build_items_summary(items)
 
-        # Cari insight harga untuk item pertama (jika ada)
+        # Cari insight harga untuk item pertama (non-kritis)
         insight = ""
         if items:
             first = items[0]
             keyword = first.get("barang", "")
             current_price = float(first.get("harga_satuan") or 0)
             if keyword and current_price > 0:
-                insight_text = await tools.tool_get_price_insight(self.db, keyword, current_price)
-                if insight_text:
-                    insight = f"\n\n{insight_text}"
+                try:
+                    insight_text = await tools.tool_get_price_insight(self.db, keyword, current_price)
+                    if insight_text:
+                        insight = f"\n\n{insight_text}"
+                except Exception as ins_err:
+                    logger.warning("Gagal mengambil insight harga untuk '%s': %s", keyword, ins_err)
 
         # Status reimbursement & pembayaran
         is_reimb = any(getattr(e, "is_reimbursement", False) for e in (saved_expenses or []))
@@ -1384,10 +1472,11 @@ class HermesAgent:
             topic_type=topic_type,
         )
 
-        if msg_id:
-            await tg.edit_message(self.chat_id, msg_id, success_msg, keyboard)
-        else:
-            await tg.send_message(self.chat_id, success_msg, self.thread_id, keyboard)
+        await self._deliver_message(msg_id, success_msg, keyboard)
 
-        # Simpan ke memory
-        await add_conversation_turn(self.db, self.user_id, "assistant", success_msg[:300])
+        # Simpan ke memory (non-kritis)
+        try:
+            async with self.db.begin_nested():
+                await add_conversation_turn(self.db, self.user_id, "assistant", success_msg[:300])
+        except Exception as mem_err:
+            logger.warning("Gagal menyimpan conversation turn assistant: %s", mem_err)

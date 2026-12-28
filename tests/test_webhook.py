@@ -357,6 +357,70 @@ class TestMediaRouting:
 
         assert received.get("file_id") == "voice-file"
 
+    async def test_duplicate_photo_webhook_is_ignored(
+        self, client, db, telegram_spy, monkeypatch
+    ):
+        from app.config import settings
+        from app.utils.auth import authenticate_user
+
+        await authenticate_user(db, 777, "Siti")
+        await db.flush()
+
+        call_count = 0
+
+        async def fake_process_photo(**kwargs):
+            nonlocal call_count
+            call_count += 1
+
+        monkeypatch.setattr(webhook_module, "_process_photo", fake_process_photo)
+
+        update = _group_message("", settings.allowed_thread_id)
+        update["message"]["message_id"] = 7771
+        update["message"].pop("text")
+        update["message"]["photo"] = [{"file_id": "dup-photo-1", "file_size": 100}]
+
+        await client.post("/webhook", json=update)
+        await asyncio.sleep(0)
+        await client.post("/webhook", json=update)
+        await asyncio.sleep(0)
+
+        assert call_count == 1
+
+    async def test_process_photo_sends_fallback_error_on_exception(self, monkeypatch):
+        from sqlalchemy.ext.asyncio import async_sessionmaker
+        from app.database.connection import create_engine
+
+        sent_messages: list[str] = []
+
+        async def boom_get_file(_file_id):
+            raise RuntimeError("telegram download blew up")
+
+        async def fake_send_message(chat_id, text, thread_id=None, reply_markup=None, parse_mode="Markdown"):
+            sent_messages.append(text)
+            return {"ok": True, "result": {"message_id": 1}}
+
+        test_engine = create_engine("sqlite+aiosqlite:///:memory:")
+        fake_factory = async_sessionmaker(test_engine, expire_on_commit=False)
+        monkeypatch.setattr("app.database.connection.AsyncSessionLocal", fake_factory)
+        monkeypatch.setattr(webhook_module.tg, "get_file_base64", boom_get_file)
+        monkeypatch.setattr(webhook_module.tg, "send_message", fake_send_message)
+
+        try:
+            await webhook_module._process_photo(
+                file_id="f-err",
+                caption="struk",
+                chat_id=-100123,
+                thread_id=7,
+                msg_link="https://t.me/c/123/7/1",
+                user_id=1,
+                sender_name="Siti",
+            )
+        finally:
+            await test_engine.dispose()
+
+        assert len(sent_messages) == 1
+        assert "Terjadi kendala" in sent_messages[0]
+
 
 class TestCallbackQuery:
     async def test_duplicate_callback_is_ignored_once(
