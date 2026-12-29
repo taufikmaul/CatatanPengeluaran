@@ -4,12 +4,7 @@
   "main": "src/index.ts",
   "account_id": "ae5d7e2415967c0b8e8e73770a05de48",
   "compatibility_date": "2026-12-28",
-  "routes": [
-    {
-      "pattern": "yuk-damel.web.id/webhook",
-      "zone_name": "yuk-damel.web.id"
-    }
-  ],
+  "workers_dev": true,
   "vars": {
     "ORIGIN_INGEST_URL": "https://yuk-damel.web.id/webhook/ingest",
     "DEDUP_TTL_SECONDS": "604800"
