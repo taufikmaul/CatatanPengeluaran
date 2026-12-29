@@ -231,3 +231,43 @@ async def test_hermes_reuses_parallel_ack_progress_msg_id(db):
     assert send_mock.call_count == 0
     assert update_mock.call_args.args[1] == 4321
     assert edit_mock.call_args.args[1] == 4321
+
+
+def test_learn_alias_for_master_item_safety_guards():
+    from app.services.master_item_service import learn_alias_for_master_item
+
+    mi = _mi(608, "Telur Ayam", aliases="Telur Ayam Negeri")
+
+    # Tolak kata tunggal generik
+    assert learn_alias_for_master_item(mi, "Telur") is False
+    assert learn_alias_for_master_item(mi, "Plastik") is False
+    assert learn_alias_for_master_item(mi, "OF") is False
+    # Tolak nama sama persis / duplikat alias
+    assert learn_alias_for_master_item(mi, "telur ayam") is False
+    assert learn_alias_for_master_item(mi, "Telur Ayam Negeri") is False
+    # Terima nama struk spesifik (>= 2 core token) & sanitasi koma
+    assert learn_alias_for_master_item(mi, "Telor Aym Kampung, Jumbo") is True
+    assert "Telor Aym Kampung Jumbo" in (mi.aliases or "")
+    # Duplikat setelah normalisasi ditolak
+    assert learn_alias_for_master_item(mi, "telor aym kampung jumbo") is False
+
+
+def test_compact_system_prompt_preserves_critical_contract():
+    from app.services.ai_service import get_system_prompt
+
+    prompt = get_system_prompt()
+    for token in (
+        "Bahan Kue",
+        "Kemasan",
+        "Tukar Cash",
+        "Ongkir",
+        "COD",
+        "Belum Lunas",
+        "is_reimbursement",
+        "biaya_lainnya",
+        "no_invoice",
+        "total_harga > 0",
+        "JSON",
+    ):
+        assert token in prompt
+    assert len(prompt) < 3500

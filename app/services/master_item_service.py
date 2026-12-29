@@ -1496,6 +1496,47 @@ async def list_master_items(db: AsyncSession) -> list[MasterItem]:
     return list(result.scalars().all())
 
 
+def learn_alias_for_master_item(master_item: MasterItem, raw_name: str | None) -> bool:
+    """
+    Learning loop: tambahkan nama asli struk ke `master_item.aliases` saat user
+    secara eksplisit menautkan transaksi ke MasterItem.
+    Keamanan anti-polusi: hanya simpan bila spesifik (min 2 core token, >= 4 huruf,
+    belum duplikat, dan tidak melewati batas panjang kolom aliases).
+    """
+    clean_raw = (raw_name or "").strip()
+    if not clean_raw or clean_raw == "-":
+        return False
+
+    norm_raw = _normalize_str(clean_raw)
+    if len(norm_raw) < 4:
+        return False
+
+    raw_core = _extract_core_tokens(norm_raw)
+    # Cegah kata tunggal generik (mis. "plastik", "strawberry", "lilin") menjadi alias
+    if len(raw_core) < 2:
+        return False
+
+    if norm_raw == _normalize_str(master_item.item_name):
+        return False
+
+    existing_aliases = _parse_aliases(master_item.aliases)
+    if any(_normalize_str(a) == norm_raw for a in existing_aliases):
+        return False
+
+    # Hindari koma di dalam alias agar parsing koma tetap bersih
+    safe_alias = clean_raw.replace(",", " ").strip()
+    safe_alias = re.sub(r"\s+", " ", safe_alias)
+    if not safe_alias or len(safe_alias) > 120:
+        return False
+
+    new_aliases_str = ", ".join(existing_aliases + [safe_alias])
+    if len(new_aliases_str) > 500:
+        return False
+
+    master_item.aliases = new_aliases_str
+    return True
+
+
 async def _get_master_item_latest_prices(
     db: AsyncSession,
     master_item_ids: set[int],

@@ -2672,7 +2672,13 @@ async def update_expense(
             }
             expense.master_item_id = None
     elif item_name_changed or (expense.master_item_id is None and expense.item_name):
-        from app.services.master_item_service import list_master_items, find_best_master_match, extract_derivative, sync_derivative_to_isi_paket
+        from app.services.master_item_service import (
+            list_master_items,
+            find_best_master_match,
+            extract_derivative,
+            sync_derivative_to_isi_paket,
+            learn_alias_for_master_item,
+        )
         master_items = await list_master_items(db)
 
         # Jika user mengganti master_item_id secara eksplisit ke ID baru, prioritaskan kandidat tersebut;
@@ -2691,7 +2697,12 @@ async def update_expense(
                     matched = cand
 
         if not matched:
-            matched = find_best_master_match(expense.item_name, master_items)
+            matched = find_best_master_match(
+                expense.item_name,
+                master_items,
+                supplier=expense.supplier,
+                category=expense.category,
+            )
 
         new_mid = matched.id if matched else None
         if new_mid != expense.master_item_id:
@@ -2702,6 +2713,13 @@ async def update_expense(
             expense.master_item_id = new_mid
 
         if matched:
+            # Learning loop: bila user secara eksplisit menautkan transaksi ke MasterItem,
+            # simpan nama asli dari catatan "Struk:" (jika spesifik) sebagai alias otomatis.
+            if explicit_new_mid and expense.notes:
+                struk_match = re.search(r"Struk:\s*([^|]+)", expense.notes)
+                if struk_match:
+                    raw_struk_name = struk_match.group(1).strip()
+                    learn_alias_for_master_item(matched, raw_struk_name)
             # Jika kategori belum ditentukan spesifik, sesuaikan ke kategori Master Item
             if matched.category and ("category" not in updates or updates.get("category") in (None, "", "Operasional")):
                 if expense.category != matched.category:

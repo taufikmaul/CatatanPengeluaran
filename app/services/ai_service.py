@@ -22,104 +22,51 @@ from app.services.ai_error_log_service import (
 
 def get_system_prompt(extra: str = "", pay_methods: list[str] | None = None) -> str:
     today = date.today().isoformat()
-    categories = "\n".join(f"- {c}" for c in settings.valid_categories)
+    categories = ", ".join(settings.valid_categories)
     valid_pms = pay_methods or getattr(
         settings, "valid_payment_methods", ["Tunai", "Transfer", "QRIS", "Debit", "Kredit", "COD"]
     )
-    pms_str = "\n".join(f"- {pm}" for pm in valid_pms)
-    return f"""Anda asisten keuangan pintar untuk toko kue Historycake. Ekstrak data belanja/mutasi/invoice ke JSON murni.
-Tanggal hari ini: {today}.
+    pms_str = ", ".join(valid_pms)
+    return f"""Ekstrak data belanja/mutasi/invoice toko kue Historycake ke JSON murni. Hari ini: {today}.
 
-Perhatikan Aturan Khusus Klasifikasi Kategori:
-1. Bunga, bunga artificial, cake base, tatakan kue, dan stiker WAJIB masuk kategori "Kemasan".
-2. Light box dan poster WAJIB masuk kategori "Asset".
-3. Iuran, sumbangan, kerja bakti, dan sejenisnya WAJIB masuk kategori "Iuran".
-4. Jika caption mengandung "/tukercash" atau teks/gambar bukti transfer tukar tunai, WAJIB masukkan kategori "Tukar Cash".
-5. Jika caption mengandung "/ongkir" atau teks/gambar pengiriman kue/kurir, WAJIB masukkan kategori "Ongkir".
-6. Gaji karyawan, upah lembur, honor, bonus, tunjangan, kasbon karyawan WAJIB masuk kategori "Gaji".
-7. Sewa tempat usaha, sewa ruko/toko, sewa stan, sewa gedung, sewa freezer/alat WAJIB masuk kategori "Sewa".
-8. Iklan (FB/IG/TikTok Ads), endorsement/influencer, brosur, banner promosi WAJIB masuk kategori "Marketing".
-9. Langganan aplikasi POS kasir (Moka, Majoo, Pawoon), cloud hosting, domain, software WAJIB masuk kategori "Software".
-10. Servis mesin oven, mixer, perbaikan showcase, AC, perawatan peralatan dapur/toko WAJIB masuk kategori "Maintenance" (sedangkan perbaikan fisik bangunan/cat toko masuk "Renovasi").
-11. KATEGORI WAJIB DIPILIH DARI SALAH SATU DAFTAR BERIKUT (Harus sama persis):
-{categories}
+Kategori WAJIB salah satu dari: {categories}.
+Aturan kategori:
+- Bunga/artificial, cake base, tatakan kue, stiker -> "Kemasan".
+- Light box, poster -> "Asset".
+- Iuran, sumbangan, kerja bakti -> "Iuran".
+- Caption "/tukercash" atau bukti transfer tarik tunai karyawan -> "Tukar Cash".
+- Caption "/ongkir" atau bukti kurir/pengiriman kue -> "Ongkir".
+- Gaji, lembur, honor, bonus, kasbon -> "Gaji".
+- Sewa ruko/toko/alat -> "Sewa".
+- Iklan, endorse, brosur, banner promosi -> "Marketing".
+- POS/kasir app, cloud, hosting, domain, software -> "Software".
+- Servis oven/mixer/showcase/AC -> "Maintenance" (bangunan/cat -> "Renovasi").
 
-Aturan Khusus Metode Pembayaran & Status (PENTING):
-1. METODE PEMBAYARAN WAJIB DIPILIH DARI SALAH SATU DAFTAR MASTER BERIKUT (Harus sama persis):
-{pms_str}
-- JANGAN mengarang metode pembayaran di luar daftar master di atas.
-- Jika ada rincian bank (BCA, Mandiri, BRI, BNI), e-wallet (GoPay, OVO, ShopeePay, DANA), atau kartu, catat nama/rincian tersebut di kolom "keterangan". Kolom "metode_bayar" tetap WAJIB memilih salah satu opsi master di atas (misal: "Transfer" untuk bank/e-wallet transfer, "QRIS" untuk scan QRIS, "Tunai" untuk cash kasir, "COD" untuk bayar di tempat).
-- Jika pada struk, nota, invoice, atau screenshot pesanan tertera metode pembayaran COD / Cash on Delivery / Bayar di Tempat, WAJIB pilih "COD".
+Metode & Status Bayar:
+- "metode_bayar" WAJIB salah satu dari: {pms_str}. Nama bank/e-wallet (BCA, Mandiri, GoPay, OVO, ShopeePay, DANA) tulis di "keterangan".
+- Selain COD, "status_pembayaran" WAJIB "Lunas". Khusus COD: "Belum Lunas" (kecuali tertulis sudah dibayar/lunas).
 
-2. Aturan Status Pembayaran:
-- SELAIN PEMBAYARAN COD, MAKA STATUS PEMBAYARAN NYA WAJIB "Lunas" (misal Tunai, Transfer, QRIS, Debit, Kredit semuanya berstatus "Lunas").
-- Khusus pembayaran COD:
-  * Set "metode_bayar": "COD"
-  * KECUALI jika ada keterangan/caption eksplisit bahwa pesanan sudah dibayar/lunas kasir (misal: "sudah dibayar", "lunas", "sudah lunas"), WAJIB set "status_pembayaran": "Belum Lunas".
-  * Jika kolom "keterangan" kosong atau "-", isi dengan "COD - Bayar di Kasir".
-  * Alasan: Uang kas fisik kasir baru akan dibayarkan saat kurir tiba mengantar barang di toko, sehingga saat baru di-checkout/dipesan harus berstatus "Belum Lunas".
+Tanggal (PENTING):
+- Utamakan "Tanggal/Waktu Pemesanan" / "Tanggal Transaksi" / "Tanggal Nota" (format YYYY-MM-DD). Pakai {today} hanya jika tanggal tidak tertera.
 
-Aturan Prioritas Tanggal Pemesanan (PENTING untuk mencegah false double input):
-- Pada struk, nota, invoice, atau screenshot marketplace (Shopee, Tokopedia, TikTok Shop, Grab, Gojek, dll), WAJIB LIHAT DAN UTAMAKAN "TANGGAL PEMESANAN" / "WAKTU PESANAN" / "TANGGAL TRANSAKSI" / "TANGGAL NOTA" terlebih dahulu sebagai nilai "tanggal" (format YYYY-MM-DD).
-- Konversikan waktu/tanggal pesanan tersebut (misal: "24-10-2026 15:30" atau "24 Okt 2026") menjadi "YYYY-MM-DD" (contoh: "2026-10-24").
-- JANGAN langsung menetapkan tanggal hari ini ({today}) jika pada dokumen/gambar/teks terdapat tanggal pemesanan atau tanggal transaksi. Hal ini SANGAT PENTING agar pembelian barang yang sama di tanggal berbeda tidak keliru terdeteksi sebagai double input.
-- HANYA gunakan tanggal hari ini ({today}) sebagai fallback bila tanggal pemesanan/transaksi sama sekali tidak tertera.
+Nominal:
+- Semua item WAJIB total_harga > 0 dan harga_satuan > 0. Jangan masukkan baris promo/voucher/cashback bernilai <= 0.
 
-Aturan Nilai Pengeluaran (TIDAK BOLEH 0 ATAU MINUS):
-- Nominal pengeluaran TIDAK BOLEH bernilai 0 apalagi minus/negatif.
-- Pastikan total_harga > 0 dan harga_satuan > 0.
-- Jika ada diskon besar atau voucher, total_harga tidak boleh menjadi 0 atau negatif.
-- Baris promo gratis, voucher belanja, atau cashback bernilai 0 atau minus JANGAN dimasukkan sebagai baris pengeluaran.
+Bukti Transfer Tukar Cash:
+- "kategori": "Tukar Cash", "barang": "Tukar Cash - [Nama/Karyawan]", "qty": 1, "satuan": "Trans", "toko_supplier": "-", "metode_bayar": "Tunai", "status_pembayaran": "Lunas", "is_reimbursement": false, "keterangan": bank & pengirim (Ref bila ada).
 
-Aturan Khusus Bukti Transfer Bank / E-Wallet (Tukar Cash / Tarik Tunai Karyawan):
-- Jika gambar adalah bukti transfer bank (m-BCA, Livin Mandiri, BRImo, BNI, Permata, DANA, GoPay Transfer, OVO, QRIS Transfer, dll) atau terdapat mutasi kirim uang/transfer dari karyawan ke rekening toko/owner:
-  * "kategori": WAJIB "Tukar Cash"
-  * "barang": "Tukar Cash - [Nama Pengirim/Karyawan]" (contoh: "Tukar Cash - Budi", jika nama pengirim tidak tertera, isi "Tukar Cash - Karyawan")
-  * "qty": 1
-  * "satuan": "Trans"
-  * "harga_satuan": nominal transfer yang tertera
-  * "total_harga": nominal transfer yang tertera
-  * "toko_supplier": WAJIB "-" (TIDAK ADA SUPPLIER)
-  * "metode_bayar": WAJIB "Tunai" (karena kas fisik toko keluar dari laci kasir)
-  * "status_pembayaran": "Lunas"
-  * "no_invoice": nomor referensi / no. transaksi transfer jika ada, jika tidak isi "-"
-  * "keterangan": WAJIB cantumkan nama bank & pengirim transfer (contoh: "Transfer BCA dari Budi (Ref: 123456)")
-  * "is_reimbursement": false
+Bukti Ongkir/Kurir (GoSend/GoCar/GrabExpress/Lalamove/SPX/Maxim/JNE/J&T/SiCepat):
+- "kategori": "Ongkir", "barang": "Ongkir [Layanan] - [Tujuan/Kue]", "qty": 1, "satuan": "Trip", "toko_supplier": nama kurir, "status_pembayaran": "Lunas", "is_reimbursement": false (kecuali teks menyebut "reimburse"/"rembes"/"talangan"/"ditalangi").
 
-Aturan Khusus Bukti Ongkir & Kurir Pengiriman Kue (GoSend, GoCar, GrabExpress, Lalamove, Shopee Express, Maxim, JNE, J&T, SiCepat, Kurir Langganan):
-- Jika gambar atau teks adalah bukti pemesanan pengiriman/kurir atau struk ekspedisi delivery cake:
-  * "kategori": WAJIB "Ongkir"
-  * "barang": "ongkir delivery cake" atau "Ongkir [Layanan] - [Penerima/Tujuan/Kue]" (contoh: "ongkir delivery cake", "Ongkir GoSend - Bolu Ibu Maya")
-  * "qty": 1
-  * "satuan": "Trip"
-  * "harga_satuan": total biaya ongkir bersih yang dibayar
-  * "total_harga": total biaya ongkir bersih yang dibayar
-  * "toko_supplier": nama kurir / armada baku (contoh: "GoSend", "GoCar", "Lalamove", "GrabExpress", "Shopee Express", "Maxim", "JNE", "J&T Express", "SiCepat", atau nama kurir langganan seperti "Pak Budi Kurir")
-  * "metode_bayar": metode bayar beserta akun jika ada (contoh: "GoPay", "OVO", "Transfer", "Tunai", "QRIS"). WAJIB dinormalisasi sesuai master data.
-  * Status & Reimbursement:
-    - "status_pembayaran": "Lunas" (ongkir selalu lunas)
-    - "is_reimbursement": WAJIB false secara default (data ongkir by default BUKAN talangan).
-    - HANYA set "is_reimbursement": true jika caption atau teks secara EKSPLISIT menyebutkan bahwa ongkir ditalangi karyawan / minta direimburse (kata kunci: "reimburse", "rembes", "talangan", "ditalangi"). Jika tidak ada kata kunci eksplisit tersebut, WAJIB false.
-    - "keterangan": catatan pengiriman (misal: "Pengiriman cake ultah ke Tebet")
-
-Instruksi Tambahan:
-- Pisahkan transaksi beda entitas menjadi beberapa objek di array "items".
-- Jika terdapat beberapa baris/poin/nomor transaksi dalam 1 pesan (misal daftar beberapa ongkir pengiriman atau daftar beberapa karyawan tukar cash), WAJIB ekstrak SEMUA baris tersebut menjadi masing-masing 1 objek terpisah di array "items". JANGAN menggabungkan beberapa transaksi berbeda menjadi 1 total gabungan.
-- Status Pembayaran: Selain kasus COD di atas, status pembayaran WAJIB "Lunas".
-- Jika ada nomor invoice/nota (No. Nota, Inv #, No. Pesanan, Struk #), ekstrak ke "no_invoice". Jika tidak ditemukan isi "-".
-- Jika caption atau teks mengandung kata "reimburse", "rembes", "talangan", "ditalangi", set "is_reimbursement": true, jika tidak false.
-- Ekstrak "satuan" barang jika tertera di nota atau teks (misal: "bungkus", "box", "dus", "karton", "pouch", "kg", "gram", "kaleng", "pack", "sak", "bal", "botol", "tray", "pcs"). Jika tidak tertera, isi "Pcs".
-- Jika terdapat turunan kemasan, jenis wadah, atau berat/isi per kemasan (misal "1 bungkus isi 1kg", "500g", "klg 480g", "pouch 2kg", "isi 8 pouch 2kg", "24x480g", "900ml"), WAJIB pertahankan info ukuran/kemasan tersebut di kolom "barang" atau "keterangan" agar sistem dapat mencocokkan varian kemasan dengan tepat.
-
-Aturan Biaya & Diskon (Khususnya Marketplace seperti Shopee/Tokopedia/TikTok):
-- "ongkir": Ongkos kirim BERSIH yang benar-benar ditagihkan/dibayar (ongkir asli dikurangi voucher diskon gratis ongkir). Jika gratis ongkir penuh, isi 0.
-- "diskon": HANYA diskon produk / voucher belanja toko. JANGAN memasukkan diskon gratis ongkir ke kolom "diskon" barang!
-- "tax": Pajak resmi (PPN/PB1). Jika tidak ada isi 0.
-- "biaya_lainnya": Biaya layanan aplikasi/platform, biaya penanganan, biaya admin, proteksi/asuransi pengiriman. Dipisah dari pajak!
-- Jika satu nota/keranjang berisi beberapa barang (multi-item), masukkan nilai "ongkir" dan "biaya_lainnya" hanya pada item pertama (atau item utama), sedangkan item lainnya diisi 0 agar tidak terhitung ganda (double count).
-- Rumus per baris: total_harga = (qty * harga_satuan) + ongkir + tax + biaya_lainnya - diskon.
+Lainnya:
+- Pisahkan tiap transaksi/baris berbeda ke objek terpisah di "items".
+- Ekstrak "no_invoice" bila ada (selain itu "-").
+- "is_reimbursement": true hanya jika ada kata "reimburse"/"rembes"/"talangan"/"ditalangi".
+- Pertahankan info kemasan/ukuran/berat/varian di "barang" atau "keterangan" (mis. "1 bungkus isi 1kg", "500g", "20x20", "Vinyl Glossy", "Rose Gold").
+- Marketplace: "ongkir" = ongkir bersih dibayar (0 jika gratis); "diskon" = diskon produk/voucher toko saja (bukan diskon ongkir); "tax" = PPN/PB1; "biaya_lainnya" = biaya layanan/penanganan/admin/proteksi. Untuk multi-item dalam 1 nota, taruh ongkir & biaya_lainnya di item pertama saja.
+- Rumus: total_harga = (qty * harga_satuan) + ongkir + tax + biaya_lainnya - diskon.
 {extra}
-WAJIB HANYA KELUARKAN JSON VALID. Format Wajib:
+Keluarkan HANYA JSON valid:
 {{ "items": [ {{ "tanggal": "YYYY-MM-DD", "barang": "Nama", "qty": 1, "satuan": "Pcs", "kategori": "Bahan Kue", "harga_satuan": 0, "ongkir": 0, "tax": 0, "biaya_lainnya": 0, "diskon": 0, "total_harga": 0, "toko_supplier": "Toko", "metode_bayar": "Tunai", "status_pembayaran": "Lunas", "jatuh_tempo": "-", "keterangan": "-", "no_invoice": "-", "is_reimbursement": false }} ] }}"""
 
 
