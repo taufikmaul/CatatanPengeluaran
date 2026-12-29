@@ -3,8 +3,12 @@ app/main.py — FastAPI Application Entry Point
 Menggantikan seluruh Google Apps Script
 """
 from contextlib import asynccontextmanager
+import fcntl
 import hmac
+import json
 import os
+import tempfile
+import time
 from fastapi import FastAPI, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, FileResponse, RedirectResponse
@@ -37,12 +41,11 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"⚠️  Gagal memuat system settings dari database: {e}")
 
-    # Register webhook ke Telegram
+    # Register webhook ke Telegram (hanya 1 worker Uvicorn agar bebas 429 saat startup)
     from app.config import settings
     from app.bot.telegram_client import set_webhook
     if settings.webhook_url:
-        result = await set_webhook(settings.webhook_url)
-        print(f"✅ Webhook set: {result}")
+        await _register_webhook_once(settings.webhook_url, set_webhook)
     else:
         print("⚠️  WEBHOOK_URL tidak dikonfigurasi — set manual via /setup-webhook")
 
@@ -188,6 +191,57 @@ async def root(request: Request):
 async def health():
     """Health check untuk load balancer / monitoring."""
     return {"status": "ok"}
+
+
+async def _register_webhook_once(
+    webhook_url: str,
+    set_webhook_fn,
+    *,
+    cooldown_seconds: int = 60,
+    lock_dir: str | None = None,
+) -> dict | None:
+    """
+    Pastikan `setWebhook` hanya dipanggil sekali oleh salah satu worker Uvicorn
+    menggunakan file lock lintas proses (mencegah HTTP 429 saat startup multi-worker).
+    """
+    base_dir = lock_dir or tempfile.gettempdir()
+    lock_path = os.path.join(base_dir, "catpen_set_webhook.lock")
+    state_path = os.path.join(base_dir, "catpen_set_webhook.state")
+
+    try:
+        with open(lock_path, "a+") as lock_file:
+            try:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print("ℹ️  Webhook registration skipped (worker lain sedang mendaftarkan)")
+                return None
+
+            now = time.time()
+            try:
+                if os.path.exists(state_path):
+                    with open(state_path, "r") as sf:
+                        prev = json.load(sf)
+                    if (
+                        prev.get("url") == webhook_url
+                        and (now - float(prev.get("at", 0))) < cooldown_seconds
+                    ):
+                        print("ℹ️  Webhook registration skipped (sudah didaftarkan worker lain)")
+                        return None
+            except Exception:
+                pass
+
+            result = await set_webhook_fn(webhook_url)
+            print(f"✅ Webhook set: {result}")
+            if isinstance(result, dict) and result.get("ok"):
+                try:
+                    with open(state_path, "w") as sf:
+                        json.dump({"url": webhook_url, "at": now}, sf)
+                except Exception:
+                    pass
+            return result
+    except Exception as e:
+        print(f"⚠️  Gagal menjalankan lock setWebhook: {e}")
+        return None
 
 
 @app.post("/setup-webhook")

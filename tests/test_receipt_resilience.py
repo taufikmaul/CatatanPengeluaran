@@ -211,3 +211,120 @@ async def test_save_expenses_isolates_side_effect_failures_with_savepoint(db):
     await db.commit()
     persisted = (await db.execute(select(Expense).where(Expense.id == saved[0].id))).scalar_one()
     assert float(persisted.total_price) == 45000.0
+
+
+def test_optimize_image_resizes_large_png_to_jpeg():
+    import base64
+    import io
+    from PIL import Image
+    from app.utils.image_optimizer import optimize_image_base64_sync
+
+    img = Image.new("RGBA", (3000, 2000), (245, 240, 230, 255))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    orig_b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+
+    opt_b64, mime = optimize_image_base64_sync(orig_b64, max_dim=1600, quality=82)
+    assert mime == "image/jpeg"
+    opt_bytes = base64.b64decode(opt_b64)
+    with Image.open(io.BytesIO(opt_bytes)) as out_img:
+        assert max(out_img.size) == 1600
+        assert out_img.format == "JPEG"
+        assert out_img.mode == "RGB"
+
+
+def test_optimize_image_applies_exif_orientation():
+    import base64
+    import io
+    from PIL import Image
+    from app.utils.image_optimizer import optimize_image_base64_sync
+
+    img = Image.new("RGB", (800, 400), (255, 255, 255))
+    exif = img.getexif()
+    exif[274] = 6  # Rotate 90 CW (landscape raw -> portrait receipt)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", exif=exif.tobytes())
+    orig_b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+
+    opt_b64, mime = optimize_image_base64_sync(orig_b64, max_dim=1600, quality=82)
+    assert mime == "image/jpeg"
+    with Image.open(io.BytesIO(base64.b64decode(opt_b64))) as out_img:
+        assert out_img.size == (400, 800)
+
+
+def test_optimize_image_returns_original_on_invalid_bytes():
+    from app.utils.image_optimizer import optimize_image_base64_sync
+
+    bad = "bm90LWFuLWltYWdl"  # "not-an-image"
+    out_b64, mime = optimize_image_base64_sync(bad)
+    assert out_b64 == bad
+    assert mime == "image/jpeg"
+
+
+@pytest.mark.asyncio
+async def test_register_webhook_once_skips_duplicate_within_cooldown(tmp_path):
+    from app.main import _register_webhook_once
+
+    mock_set = AsyncMock(return_value={"ok": True, "result": True})
+    first = await _register_webhook_once(
+        "https://example.workers.dev/webhook",
+        mock_set,
+        cooldown_seconds=60,
+        lock_dir=str(tmp_path),
+    )
+    second = await _register_webhook_once(
+        "https://example.workers.dev/webhook",
+        mock_set,
+        cooldown_seconds=60,
+        lock_dir=str(tmp_path),
+    )
+    assert first == {"ok": True, "result": True}
+    assert second is None
+    assert mock_set.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_handle_receipt_logs_stage_timings(db, caplog):
+    import logging
+
+    user = User(telegram_id=881126, name="Timing User", is_auth=True)
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+
+    agent = HermesAgent(db, user_id=user.id, chat_id=-100999111, thread_id=7)
+    agent._download_ms = 120
+    extracted_payload = {
+        "items": [
+            {
+                "tanggal": "2026-12-29",
+                "barang": "Tepung Cakra",
+                "qty": 1,
+                "satuan": "Kg",
+                "kategori": "Bahan Kue",
+                "harga_satuan": 15000,
+                "total_harga": 15000,
+                "toko_supplier": "Toko A",
+                "metode_bayar": "Tunai",
+                "status_pembayaran": "Lunas",
+            }
+        ]
+    }
+
+    with (
+        caplog.at_level(logging.INFO, logger="app.agent.hermes"),
+        patch("app.agent.hermes.tools.tool_extract_image", new_callable=AsyncMock, return_value=extracted_payload),
+        patch("app.bot.telegram_client.send_message", new_callable=AsyncMock, return_value={"ok": True, "result": {"message_id": 801}}),
+        patch("app.bot.telegram_client.update_progress", new_callable=AsyncMock, return_value={"ok": True, "result": {"message_id": 801}}),
+        patch("app.bot.telegram_client.edit_message", new_callable=AsyncMock, return_value={"ok": True, "result": {"message_id": 801}}),
+    ):
+        await agent._handle_receipt("ZmFrZS1pbWc=", "", "https://t.me/c/999/7/9", "Timing User")
+
+    timing_logs = [r.message for r in caplog.records if "receipt_timing " in r.message]
+    assert len(timing_logs) == 1
+    assert "outcome=saved" in timing_logs[0]
+    assert "download_ms=120" in timing_logs[0]
+    assert "ai_ms=" in timing_logs[0]
+    assert "db_ms=" in timing_logs[0]
+    assert "tg_ms=" in timing_logs[0]
+    assert "total_ms=" in timing_logs[0]

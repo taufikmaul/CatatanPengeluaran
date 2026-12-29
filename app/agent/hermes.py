@@ -5,6 +5,7 @@ Otak utama: menerima context, memilih tools, menjalankan chain, dan membalas
 import logging
 import re
 import secrets
+import time
 from datetime import date, datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -204,6 +205,7 @@ class HermesAgent:
         self.chat_id = chat_id
         self.thread_id = thread_id
         self._error_notified = False
+        self._download_ms: int | None = None
 
     @staticmethod
     def _extract_message_id(sent: dict | None) -> int | None:
@@ -278,8 +280,10 @@ class HermesAgent:
         caption: str = "",
         msg_link: str = "Private Chat",
         sender_name: str = "",
+        download_ms: int | None = None,
     ) -> None:
         """Proses pesan dari user dan kirim balasan ke Telegram."""
+        self._download_ms = download_ms
         with ai_error_db_context(self.db):
             await self._process_with_context(
                 text=text,
@@ -427,47 +431,77 @@ class HermesAgent:
             await tg.send_message(self.chat_id, "❌ Gagal mengunduh gambar.", self.thread_id)
             return
 
+        t_start = time.perf_counter()
+        img_kb = round((len(base64_img) * 3 / 4) / 1024.0, 1)
+        ai_ms = 0
+        dup_ms = 0
+        db_ms = 0
+        tg_ms = 0
+        item_count = 0
+        outcome = "started"
+
         # Kirim 1 pesan progress awal langsung ke tahap analisis AI (hemat call & cegah 429)
+        t_tg0 = time.perf_counter()
         sent = await tg.send_message(
             self.chat_id,
             build_progress_text(1, "Menganalisis struk via AI...", total_steps=3),
             self.thread_id,
         )
+        tg_ms += round((time.perf_counter() - t_tg0) * 1000)
         msg_id = self._extract_message_id(sent)
 
         try:
             if "/tukercash" in caption.lower():
                 caption += f" (Input oleh: {sender_name})"
 
+            t_ai0 = time.perf_counter()
             extracted = await tools.tool_extract_image(base64_img, caption)
+            ai_ms = round((time.perf_counter() - t_ai0) * 1000)
 
             if extracted.get("error") or not extracted.get("items"):
+                outcome = "extract_error"
                 err_msg = extracted.get("message") or "❌ Gagal membaca struk. Coba foto lebih jelas."
                 if not err_msg.startswith("❌"):
                     err_msg = f"❌ {err_msg}"
                 keyboard = {"inline_keyboard": [[{"text": "🔄 Coba Lagi", "callback_data": "retry_scan"}]]}
                 self._error_notified = True
+                t_tg1 = time.perf_counter()
                 await self._deliver_message(msg_id, err_msg, keyboard)
+                tg_ms += round((time.perf_counter() - t_tg1) * 1000)
                 return
 
+            item_count = len(extracted["items"])
+            t_tg2 = time.perf_counter()
             await tg.update_progress(
                 self.chat_id, msg_id, 2, "Mengecek duplikasi & menyimpan...", total_steps=3
             )
+            tg_ms += round((time.perf_counter() - t_tg2) * 1000)
+
+            t_dup0 = time.perf_counter()
             duplicate_matches = await tools.tool_find_duplicates(self.db, extracted["items"])
+            dup_ms = round((time.perf_counter() - t_dup0) * 1000)
             if duplicate_matches:
+                outcome = "duplicate"
+                t_tg3 = time.perf_counter()
                 await self._send_duplicate_warning(msg_id, extracted["items"], msg_link, duplicate_matches=duplicate_matches)
+                tg_ms += round((time.perf_counter() - t_tg3) * 1000)
                 await self.db.commit()
                 return
 
+            t_db0 = time.perf_counter()
             saved = await tools.tool_save_expenses(
                 self.db, extracted["items"], msg_link, self.user_id, actor=f"telegram:{self.user_id}"
             )
             if not saved:
+                outcome = "empty_valid"
+                db_ms = round((time.perf_counter() - t_db0) * 1000)
                 self._error_notified = True
+                t_tg4 = time.perf_counter()
                 await self._deliver_message(
                     msg_id,
                     "❌ Tidak ada pengeluaran valid untuk disimpan (nominal tidak boleh Rp 0 atau minus).",
                 )
+                tg_ms += round((time.perf_counter() - t_tg4) * 1000)
                 return
 
             # Update memory secara non-kritis lalu commit sebelum mengirim status berhasil
@@ -477,21 +511,43 @@ class HermesAgent:
                 "last_supplier": extracted["items"][0].get("toko_supplier") if extracted["items"] else None,
             })
             await self.db.commit()
+            db_ms = round((time.perf_counter() - t_db0) * 1000)
 
             # Buat balasan sukses dengan insight (fallback send_message bila edit gagal)
+            t_tg5 = time.perf_counter()
             await self._send_save_success(msg_id, extracted["items"], extracted.get("items", []), saved_expenses=saved)
+            tg_ms += round((time.perf_counter() - t_tg5) * 1000)
+            outcome = "saved"
         except Exception as e:
+            outcome = "exception"
             logger.exception("Error in _handle_receipt: %s", e)
             try:
                 await self.db.rollback()
             except Exception:
                 pass
             self._error_notified = True
+            t_tg_err = time.perf_counter()
             await self._deliver_message(
                 msg_id,
                 "❌ *Terjadi kendala saat memproses struk.*\nSilakan coba lagi beberapa saat lagi.",
             )
+            tg_ms += round((time.perf_counter() - t_tg_err) * 1000)
             raise
+        finally:
+            total_ms = round((time.perf_counter() - t_start) * 1000) + (self._download_ms or 0)
+            logger.info(
+                "receipt_timing outcome=%s chat=%s items=%s img_kb=%.1f download_ms=%s ai_ms=%s dup_ms=%s db_ms=%s tg_ms=%s total_ms=%s",
+                outcome,
+                self.chat_id,
+                item_count,
+                img_kb,
+                self._download_ms if self._download_ms is not None else -1,
+                ai_ms,
+                dup_ms,
+                db_ms,
+                tg_ms,
+                total_ms,
+            )
 
     async def _handle_voice(self, base64_audio: str | None, msg_link: str) -> None:
         """Handle voice note — transcribe → check duplicate → save & commit."""

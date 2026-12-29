@@ -5,6 +5,7 @@ Menggantikan doPost() di Google Apps Script
 import asyncio
 import hmac
 import logging
+import time
 import traceback
 from collections import OrderedDict
 from fastapi import APIRouter, Request, Depends, HTTPException, status
@@ -281,7 +282,9 @@ async def _process_photo(
     try:
         async with AsyncSessionLocal() as session:
             try:
+                t_dl0 = time.perf_counter()
                 base64_img = await tg.get_file_base64(file_id)
+                download_ms = round((time.perf_counter() - t_dl0) * 1000)
                 agent = HermesAgent(session, user_id, chat_id, thread_id)
                 await agent.process(
                     has_photo=True,
@@ -289,6 +292,7 @@ async def _process_photo(
                     caption=caption,
                     msg_link=msg_link,
                     sender_name=sender_name,
+                    download_ms=download_ms,
                 )
                 await session.commit()
             except Exception:

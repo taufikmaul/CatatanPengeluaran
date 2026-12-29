@@ -2,11 +2,13 @@
 app/services/ai_service.py — Sumopod AI service
 Port dari callSumopodText/Image/Voice di GAS, sekarang async + proper error handling
 """
+import asyncio
 import json
 import re
 import httpx
 from datetime import date
 from app.config import settings
+from app.utils.image_optimizer import optimize_image_base64_sync
 from app.services.ai_error_log_service import (
     ai_operation_context,
     get_current_ai_operation,
@@ -413,6 +415,7 @@ async def call_ai_text(text: str) -> dict:
 
 async def call_ai_image(base64_image: str, caption: str = "") -> dict:
     """Ekstrak data dari foto struk. Port dari callSumopodImage."""
+    opt_b64, mime_type = await asyncio.to_thread(optimize_image_base64_sync, base64_image)
     messages = [
         {"role": "system", "content": get_system_prompt()},
         {
@@ -421,7 +424,7 @@ async def call_ai_image(base64_image: str, caption: str = "") -> dict:
                 {"type": "text", "text": f'Caption: "{caption}"'},
                 {
                     "type": "image_url",
-                    "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"},
+                    "image_url": {"url": f"data:{mime_type};base64,{opt_b64}"},
                 },
             ],
         },
@@ -440,6 +443,7 @@ async def call_ai_invoice_for_po(
     Ekstrak gambar invoice supplier sekaligus memasangkan tiap baris nota
     ke daftar item Purchase Request (PO) yang sedang dipesan.
     """
+    opt_b64, mime_type = await asyncio.to_thread(optimize_image_base64_sync, base64_image)
     po_context_json = json.dumps(po_items, ensure_ascii=False)
     extra_rules = (
         "\nAturan Khusus Pencocokan Invoice dengan Request Belanja (PO):\n"
@@ -465,7 +469,7 @@ async def call_ai_invoice_for_po(
                 {"type": "text", "text": user_text},
                 {
                     "type": "image_url",
-                    "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"},
+                    "image_url": {"url": f"data:{mime_type};base64,{opt_b64}"},
                 },
             ],
         },
