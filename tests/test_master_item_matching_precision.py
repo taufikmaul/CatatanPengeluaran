@@ -79,6 +79,15 @@ def test_prevents_dimension_conflict_10cm_vs_12cm():
     assert find_best_master_match("Mika Kue Tart 1 Roll 50 Meter (Tinggi 10 cm)", masters).id == 580
 
 
+def test_prevents_diameter_conflict_sharing_common_cm_value():
+    masters = [
+        _mi(68, "Tabung T15 D10-30 cm Dummy Cake Diameter 14 cm", category="Kemasan"),
+        _mi(663, "Tabung T15 D10-30 cm Dummy Cake - Diameter 25 cm", category="Kemasan"),
+    ]
+    assert find_best_master_match("Tabung T15 D10-30 cm Dummy Cake (Diameter 16 cm)", masters) is None
+    assert find_best_master_match("Tabung T15 D10-30 cm Dummy Cake (Diameter 25 cm)", masters).id == 663
+
+
 def test_prevents_size_code_conflict_without_explicit_alias():
     masters = [
         _mi(701, "Kantong Plastik Branding (L)", category="Kemasan"),

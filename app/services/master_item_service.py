@@ -1055,26 +1055,28 @@ def _has_variant_conflict(raw_text: str, norm_raw: str, cand_text: str, norm_can
     cand_sig = _extract_variant_signatures(norm_cand)
 
     # Konflik angka varian (contoh: "Lilin Angka Gold,1" vs "Lilin Angka Gold,7")
-    if raw_sig["variant_nums"] and cand_sig["variant_nums"]:
-        if raw_sig["variant_nums"].isdisjoint(cand_sig["variant_nums"]):
-            return True
+    rv, cv = raw_sig["variant_nums"], cand_sig["variant_nums"]
+    if rv and cv and (rv - cv) and (cv - rv):
+        return True
 
-    # Konflik dimensi / panjang / lembar per satuan (mis. '50m' sama tetapi '10cm' != '12cm')
+    # Konflik dimensi / panjang / lembar per satuan
+    # Contoh: '{30, 16} cm' vs '{30, 25} cm' -> selisih ada di kedua sisi ({16} dan {25}) => konflik!
     raw_dims: dict[str, set[str]] = raw_sig["dimensions"]
     cand_dims: dict[str, set[str]] = cand_sig["dimensions"]
     for unit_key in raw_dims.keys() & cand_dims.keys():
-        if raw_dims[unit_key].isdisjoint(cand_dims[unit_key]):
+        rd, cd = raw_dims[unit_key], cand_dims[unit_key]
+        if (rd - cd) and (cd - rd):
             return True
 
     # Konflik material/finish (contoh: "Sticker Vinyl Glossy" vs "Sticker Kromo")
-    if raw_sig["materials"] and cand_sig["materials"]:
-        if raw_sig["materials"].isdisjoint(cand_sig["materials"]):
-            return True
+    rm, cm = raw_sig["materials"], cand_sig["materials"]
+    if rm and cm and (rm - cm) and (cm - rm):
+        return True
 
-    # Konflik warna hanya bila tidak ada irisan warna (contoh: "Silver" vs "Rose Gold")
-    if raw_sig["colors"] and cand_sig["colors"]:
-        if raw_sig["colors"].isdisjoint(cand_sig["colors"]):
-            return True
+    # Konflik warna bila kedua sisi punya warna berbeda yang tidak saling beririsan
+    rc, cc = raw_sig["colors"], cand_sig["colors"]
+    if rc and cc and rc.isdisjoint(cc):
+        return True
 
     return False
 
@@ -1122,12 +1124,23 @@ def _score_master_candidate(
         if not norm_cand:
             continue
 
+        cand_tokens = set(norm_cand.split())
+        cand_core = _extract_core_tokens(norm_cand)
+
+        # Fast pre-filter: lewati kandidat tanpa token/prefix beririsan kecuali panjang sangat mirip
+        exact_overlap = len(raw_core & cand_core)
+        raw_first = norm_raw.split()[0] if norm_raw else ""
+        cand_first = norm_cand.split()[0] if norm_cand else ""
+        if (
+            exact_overlap == 0
+            and not (raw_first and cand_first and raw_first[:3] == cand_first[:3])
+            and not any(rt[:4] == ct[:4] for rt in raw_core if len(rt) >= 4 for ct in cand_core if len(ct) >= 4)
+        ):
+            continue
+
         # Blokir kecocokan fuzzy jika atribut varian jelas bertentangan (angka/dimensi/material/warna/size)
         if _has_variant_conflict(raw_name, norm_raw, cand_text, norm_cand):
             continue
-
-        cand_tokens = set(norm_cand.split())
-        cand_core = _extract_core_tokens(norm_cand)
 
         # Subset 1: seluruh token kandidat ada di raw_name
         # Cegah 1 kata generik (mis. "Strawberry") membajak produk multi-kata (mis. "Zeelandia Paletta Strawberry 25kg")
@@ -1160,7 +1173,6 @@ def _score_master_candidate(
 
         # Fuzzy similarity gabungan SequenceMatcher + soft core token overlap (tahan typo 1 huruf spt telor/telur)
         seq_ratio = SequenceMatcher(None, norm_raw, norm_cand).ratio()
-        exact_overlap = len(raw_core & cand_core)
         fuzzy_matched_raw = 0
         if raw_core and cand_core:
             for rt in raw_core:
@@ -1180,8 +1192,6 @@ def _score_master_candidate(
         combined = (seq_ratio * 0.60) + (soft_jaccard * 0.40)
 
         # Boost kecil bila kata pertama sama & cukup spesifik (>= 4 huruf) dan minimal 2 token cocok
-        raw_first = norm_raw.split()[0] if norm_raw else ""
-        cand_first = norm_cand.split()[0] if norm_cand else ""
         if raw_first and raw_first == cand_first and len(raw_first) >= 4 and exact_overlap >= 2:
             combined += 0.05
 
