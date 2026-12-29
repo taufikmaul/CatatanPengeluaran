@@ -908,17 +908,307 @@ def _parse_aliases(aliases_str: str | None) -> list[str]:
     return [a.strip() for a in aliases_str.split(",") if a.strip()]
 
 
+_PACK_UNIT_TOKENS: set[str] = {
+    "kg", "gr", "gram", "grams", "g", "ons", "oz",
+    "ml", "cc", "l", "lt", "ltr", "liter", "liters",
+    "pcs", "pc", "buah", "biji", "butir", "btr",
+    "pack", "pak", "box", "kotak", "dus", "karton", "ctn",
+    "bungkus", "bks", "roll", "btl", "botol", "kaleng", "klg",
+    "sak", "bal", "pouch", "sachet", "sct", "tray", "ikat",
+    "lbr", "lembar", "meter", "mtr", "m", "cm", "mm", "yard", "yd",
+    "isi", "set", "pasang", "unit", "trans", "trip",
+}
+
+_SIZE_CODE_TOKENS: set[str] = {"xs", "s", "m", "l", "xl", "xxl", "xxxl"}
+
+_MATERIAL_DISCRIMINATORS: dict[str, str] = {
+    "vinyl": "vinyl",
+    "vinil": "vinyl",
+    "kromo": "kromo",
+    "chromo": "kromo",
+    "glossy": "glossy",
+    "doff": "doff",
+    "matte": "doff",
+    "kraft": "kraft",
+    "ivory": "ivory",
+    "duplex": "duplex",
+    "duplek": "duplex",
+    "mika": "mika",
+    "stainless": "stainless",
+    "aluminium": "aluminium",
+    "aluminum": "aluminium",
+    "satin": "satin",
+    "organza": "organza",
+}
+
+_COLOR_DISCRIMINATORS: dict[str, str] = {
+    "merah": "red",
+    "red": "red",
+    "putih": "white",
+    "white": "white",
+    "hitam": "black",
+    "black": "black",
+    "biru": "blue",
+    "blue": "blue",
+    "hijau": "green",
+    "green": "green",
+    "kuning": "yellow",
+    "yellow": "yellow",
+    "pink": "pink",
+    "ungu": "purple",
+    "purple": "purple",
+    "orange": "orange",
+    "oren": "orange",
+    "gold": "gold",
+    "emas": "gold",
+    "silver": "silver",
+    "perak": "silver",
+    "rosegold": "rosegold",
+    "pastel": "pastel",
+    "clear": "clear",
+    "bening": "clear",
+    "transparan": "clear",
+}
+
+_WEIGHT_VOL_UNITS: set[str] = {
+    "kg", "gr", "gram", "grams", "g", "ons", "oz", "ml", "cc", "l", "lt", "ltr", "liter", "liters",
+}
+
+_DIMENSION_UNITS: set[str] = {
+    "cm", "mm", "m", "meter", "mtr", "yard", "yd", "inch", "in", "dim", "lbr", "lembar",
+}
+
+
+def _extract_core_tokens(norm_text: str) -> set[str]:
+    """Ambil token bermakna non-satuan (abaikan angka murni & kata kemasan)."""
+    tokens = norm_text.split()
+    return {t for t in tokens if t not in _PACK_UNIT_TOKENS and not t.isdigit()}
+
+
+def _extract_variant_signatures(norm_text: str) -> dict[str, Any]:
+    """
+    Ekstrak penanda varian keras dari nama produk ter-normalisasi:
+    - `variant_nums`: angka varian non-berat (mis. angka 1 vs 7 di 'Lilin Angka Gold,1' vs ',7')
+    - `dimensions`: ukuran dimensi dikelompokkan per satuan (mis. {'m': {'50'}, 'cm': {'10'}})
+    - `materials`: material/finish (vinyl vs kromo, glossy vs doff, dll.)
+    - `colors`: warna eksplisit (silver vs gold vs pink, dll.)
+    """
+    tokens = norm_text.split()
+    variant_nums: set[str] = set()
+    dimensions: dict[str, set[str]] = {}
+    materials: set[str] = set()
+    colors: set[str] = set()
+
+    for i, tok in enumerate(tokens):
+        if tok in _MATERIAL_DISCRIMINATORS:
+            materials.add(_MATERIAL_DISCRIMINATORS[tok])
+        if tok in _COLOR_DISCRIMINATORS:
+            colors.add(_COLOR_DISCRIMINATORS[tok])
+
+        # Pasangan dimensi seperti "20 x 20"
+        if tok == "x" and i > 0 and i + 1 < len(tokens):
+            left, right = tokens[i - 1], tokens[i + 1]
+            if re.fullmatch(r"\d+(?:\.\d+)?", left) and re.fullmatch(r"\d+(?:\.\d+)?", right):
+                dimensions.setdefault("area", set()).add(f"{left}x{right}")
+                continue
+
+        if re.fullmatch(r"\d+", tok):
+            nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
+            prv = tokens[i - 1] if i > 0 else ""
+            if nxt in _WEIGHT_VOL_UNITS:
+                continue
+            if nxt in _DIMENSION_UNITS:
+                unit_key = {"meter": "m", "mtr": "m", "lembar": "lbr"}.get(nxt, nxt)
+                dimensions.setdefault(unit_key, set()).add(tok)
+                continue
+            if nxt == "x" or prv == "x":
+                continue
+            # Abaikan kata "isi N" agar tidak menganggap beda jumlah isi sebagai beda produk
+            if prv == "isi":
+                continue
+            variant_nums.add(tok)
+
+    return {
+        "variant_nums": variant_nums,
+        "dimensions": dimensions,
+        "materials": materials,
+        "colors": colors,
+    }
+
+
+def _extract_size_codes(raw_text: str) -> set[str]:
+    """Ambil kode ukuran eksplisit seperti '(L)', '(XL)', '(M)' dari teks asli."""
+    codes: set[str] = set()
+    for m in re.finditer(r"[\(\[]\s*(xs|s|m|l|xl|xxl|xxxl)\s*[\)\]]", raw_text or "", re.IGNORECASE):
+        codes.add(m.group(1).lower())
+    return codes
+
+
+def _has_variant_conflict(raw_text: str, norm_raw: str, cand_text: str, norm_cand: str) -> bool:
+    """True jika kedua nama produk jelas merujuk ke varian/atribut yang saling bertentangan."""
+    raw_sizes = _extract_size_codes(raw_text)
+    cand_sizes = _extract_size_codes(cand_text)
+    if raw_sizes and cand_sizes and raw_sizes.isdisjoint(cand_sizes):
+        return True
+
+    raw_sig = _extract_variant_signatures(norm_raw)
+    cand_sig = _extract_variant_signatures(norm_cand)
+
+    # Konflik angka varian (contoh: "Lilin Angka Gold,1" vs "Lilin Angka Gold,7")
+    if raw_sig["variant_nums"] and cand_sig["variant_nums"]:
+        if raw_sig["variant_nums"].isdisjoint(cand_sig["variant_nums"]):
+            return True
+
+    # Konflik dimensi / panjang / lembar per satuan (mis. '50m' sama tetapi '10cm' != '12cm')
+    raw_dims: dict[str, set[str]] = raw_sig["dimensions"]
+    cand_dims: dict[str, set[str]] = cand_sig["dimensions"]
+    for unit_key in raw_dims.keys() & cand_dims.keys():
+        if raw_dims[unit_key].isdisjoint(cand_dims[unit_key]):
+            return True
+
+    # Konflik material/finish (contoh: "Sticker Vinyl Glossy" vs "Sticker Kromo")
+    if raw_sig["materials"] and cand_sig["materials"]:
+        if raw_sig["materials"].isdisjoint(cand_sig["materials"]):
+            return True
+
+    # Konflik warna hanya bila tidak ada irisan warna (contoh: "Silver" vs "Rose Gold")
+    if raw_sig["colors"] and cand_sig["colors"]:
+        if raw_sig["colors"].isdisjoint(cand_sig["colors"]):
+            return True
+
+    return False
+
+
+def _score_master_candidate(
+    raw_name: str,
+    norm_raw: str,
+    raw_tokens: set[str],
+    raw_core: set[str],
+    m: MasterItem,
+    *,
+    supplier: str | None = None,
+    category: str | None = None,
+) -> tuple[float, str]:
+    """
+    Hitung skor terbaik untuk 1 MasterItem terhadap `raw_name`.
+    Return: (score, match_source) dengan match_source in ("exact", "alias", "fuzzy", "none").
+    """
+    norm_master = _normalize_str(m.item_name)
+    if norm_raw == norm_master:
+        return 1.0, "exact"
+
+    for alias in _parse_aliases(m.aliases):
+        if norm_raw == _normalize_str(alias):
+            return 1.0, "alias"
+
+    sup_norm = _normalize_str(supplier or "")
+    cat_norm = (category or "").strip().lower()
+    master_sup_norm = _normalize_str(m.default_supplier or "")
+    master_cat_norm = (m.category or "").strip().lower()
+    context_boost = 0.0
+    if sup_norm and master_sup_norm and sup_norm == master_sup_norm:
+        context_boost += 0.04
+    if cat_norm and master_cat_norm and cat_norm == master_cat_norm:
+        context_boost += 0.03
+
+    best_score = 0.0
+    best_source = "none"
+
+    candidates: list[tuple[str, bool]] = [(m.item_name, False)]
+    candidates.extend((alias, True) for alias in _parse_aliases(m.aliases))
+
+    for cand_text, is_alias in candidates:
+        norm_cand = _normalize_str(cand_text)
+        if not norm_cand:
+            continue
+
+        # Blokir kecocokan fuzzy jika atribut varian jelas bertentangan (angka/dimensi/material/warna/size)
+        if _has_variant_conflict(raw_name, norm_raw, cand_text, norm_cand):
+            continue
+
+        cand_tokens = set(norm_cand.split())
+        cand_core = _extract_core_tokens(norm_cand)
+
+        # Subset 1: seluruh token kandidat ada di raw_name
+        # Cegah 1 kata generik (mis. "Strawberry") membajak produk multi-kata (mis. "Zeelandia Paletta Strawberry 25kg")
+        if cand_core and cand_tokens and cand_tokens.issubset(raw_tokens):
+            coverage = len(cand_core) / max(len(raw_core), 1)
+            min_coverage = 0.33 if is_alias else 0.50
+            if len(cand_core) >= 2 and coverage >= min_coverage:
+                score = 0.85 + (0.12 * coverage) + context_boost
+                if score > best_score:
+                    best_score = score
+                    best_source = "alias" if is_alias else "fuzzy"
+                continue
+            elif len(cand_core) == 1 and len(raw_core) <= 1:
+                score = 0.90 + context_boost
+                if score > best_score:
+                    best_score = score
+                    best_source = "alias" if is_alias else "fuzzy"
+                continue
+
+        # Subset 2: seluruh token raw_name ada di kandidat
+        # Cegah 1 kata generik (mis. "Plastik") membajak item spesifik (mis. "PLASTIK BRANDING (L)")
+        if raw_core and raw_tokens and len(raw_core) >= 2 and raw_tokens.issubset(cand_tokens):
+            coverage = len(raw_core) / max(len(cand_core), 1)
+            if coverage >= 0.50:
+                score = 0.79 + (0.14 * coverage) + context_boost
+                if score > best_score:
+                    best_score = score
+                    best_source = "alias" if is_alias else "fuzzy"
+                continue
+
+        # Fuzzy similarity gabungan SequenceMatcher + soft core token overlap (tahan typo 1 huruf spt telor/telur)
+        seq_ratio = SequenceMatcher(None, norm_raw, norm_cand).ratio()
+        exact_overlap = len(raw_core & cand_core)
+        fuzzy_matched_raw = 0
+        if raw_core and cand_core:
+            for rt in raw_core:
+                if rt in cand_core:
+                    fuzzy_matched_raw += 1
+                elif len(rt) >= 4 and any(
+                    len(ct) >= 4 and SequenceMatcher(None, rt, ct).ratio() >= 0.80
+                    for ct in cand_core
+                ):
+                    fuzzy_matched_raw += 1
+        union_core = len(raw_core | cand_core)
+        soft_jaccard = (
+            fuzzy_matched_raw / max(len(raw_core) + len(cand_core) - fuzzy_matched_raw, 1)
+            if union_core > 0
+            else 0.0
+        )
+        combined = (seq_ratio * 0.60) + (soft_jaccard * 0.40)
+
+        # Boost kecil bila kata pertama sama & cukup spesifik (>= 4 huruf) dan minimal 2 token cocok
+        raw_first = norm_raw.split()[0] if norm_raw else ""
+        cand_first = norm_cand.split()[0] if norm_cand else ""
+        if raw_first and raw_first == cand_first and len(raw_first) >= 4 and exact_overlap >= 2:
+            combined += 0.05
+
+        combined += context_boost
+
+        if combined > best_score:
+            best_score = combined
+            best_source = "alias" if is_alias else "fuzzy"
+
+    return round(min(best_score, 1.0), 4), best_source
+
+
 def find_best_master_match(
     raw_name: str,
     master_items: list[MasterItem],
-    threshold: float = 0.72,
+    threshold: float = 0.78,
+    *,
+    supplier: str | None = None,
+    category: str | None = None,
+    ambiguity_margin: float = 0.04,
 ) -> MasterItem | None:
     """
-    Cari MasterItem yang paling cocok dengan nama barang masuk (`raw_name`).
+    Cari MasterItem yang paling presisi terhadap nama barang masuk (`raw_name`).
     Urutan prioritas:
     1. Exact match (case-insensitive) dengan item_name atau salah satu alias
-    2. Substring/phrase match dengan alias atau item_name baku
-    3. Token overlap & SequenceMatcher fuzzy similarity >= threshold
+    2. Phrase/subset match yang aman (anti single-word hijack & anti konflik varian)
+    3. Fuzzy similarity gabungan >= threshold tanpa tie ambigu antar dua MasterItem berbeda
     """
     if not raw_name or not master_items:
         return None
@@ -928,64 +1218,50 @@ def find_best_master_match(
         return None
 
     raw_tokens = set(norm_raw.split())
+    raw_core = _extract_core_tokens(norm_raw)
 
-    # 1. Exact Match (item_name atau alias)
+    scored: list[tuple[float, str, MasterItem]] = []
     for m in master_items:
-        norm_master = _normalize_str(m.item_name)
-        if norm_raw == norm_master:
+        score, source = _score_master_candidate(
+            raw_name,
+            norm_raw,
+            raw_tokens,
+            raw_core,
+            m,
+            supplier=supplier,
+            category=category,
+        )
+        if score >= 1.0 and source in ("exact", "alias"):
             return m
-        for alias in _parse_aliases(m.aliases):
-            if norm_raw == _normalize_str(alias):
-                return m
+        if score >= threshold:
+            scored.append((score, source, m))
 
-    # 2. Phrase / Substring & Fuzzy Scoring
-    best_match: MasterItem | None = None
-    best_score: float = 0.0
+    if not scored:
+        return None
 
-    for m in master_items:
-        candidates = [m.item_name] + _parse_aliases(m.aliases)
-        for cand in candidates:
-            norm_cand = _normalize_str(cand)
-            if not norm_cand:
-                continue
+    scored.sort(key=lambda x: x[0], reverse=True)
+    top_score, top_source, top_item = scored[0]
 
-            cand_tokens = set(norm_cand.split())
-            # Cek apakah seluruh kata kandidat ada di dalam raw_name (contoh: "tepung cakra" di "tepung terigu cakra 1kg")
-            if cand_tokens and cand_tokens.issubset(raw_tokens):
-                # Beri skor tinggi berdasarkan proporsi panjang
-                overlap_bonus = 0.85 + (0.15 * (len(cand_tokens) / max(len(raw_tokens), 1)))
-                if overlap_bonus > best_score:
-                    best_score = overlap_bonus
-                    best_match = m
-                continue
+    # Bila dua MasterItem berbeda punya skor fuzzy hampir sama (tie ambigu),
+    # gunakan kecocokan supplier (jika unik) untuk memecahkan tie; bila masih ambigu, jangan tebak sembarangan.
+    if len(scored) >= 2 and top_score < 0.92:
+        second_score, _, second_item = scored[1]
+        if second_item.id != top_item.id and (top_score - second_score) < ambiguity_margin:
+            sup_norm = _normalize_str(supplier or "")
+            if sup_norm:
+                tied = [
+                    it for sc, _, it in scored
+                    if (top_score - sc) < ambiguity_margin
+                ]
+                sup_matches = [
+                    it for it in tied
+                    if _normalize_str(it.default_supplier or "") == sup_norm
+                ]
+                if len(sup_matches) == 1:
+                    return sup_matches[0]
+            return None
 
-            # Cek apakah seluruh kata raw_name (minimal 2 kata atau >= 4 huruf) ada di kandidat
-            if raw_tokens and len(norm_raw) >= 4 and raw_tokens.issubset(cand_tokens):
-                overlap_score = 0.78 + (0.15 * (len(raw_tokens) / max(len(cand_tokens), 1)))
-                if overlap_score > best_score:
-                    best_score = overlap_score
-                    best_match = m
-
-            # Hitung SequenceMatcher similarity + Jaccard token similarity
-            seq_ratio = SequenceMatcher(None, norm_raw, norm_cand).ratio()
-            union_len = len(raw_tokens | cand_tokens)
-            jaccard = len(raw_tokens & cand_tokens) / union_len if union_len > 0 else 0.0
-            combined = (seq_ratio * 0.65) + (jaccard * 0.35)
-
-            # Jika kata pertama sama persis dan panjang >= 4, beri sedikit boost
-            raw_first = norm_raw.split()[0] if norm_raw else ""
-            cand_first = norm_cand.split()[0] if norm_cand else ""
-            if raw_first and raw_first == cand_first and len(raw_first) >= 4:
-                combined += 0.06
-
-            if combined > best_score:
-                best_score = combined
-                best_match = m
-
-    if best_match and best_score >= threshold:
-        return best_match
-
-    return None
+    return top_item
 
 
 def append_original_name_to_notes(raw_name: str, master_name: str, current_notes: str | None) -> str:
@@ -1223,7 +1499,14 @@ async def match_and_normalize_extracted_items(
             matched = next((m for m in master_items if m.id == req_mid), None)
 
         if not matched and raw_name:
-            matched = find_best_master_match(raw_name, master_items)
+            item_sup = item.get("toko_supplier") or item.get("supplier")
+            item_cat = item.get("kategori") or item.get("category")
+            matched = find_best_master_match(
+                raw_name,
+                master_items,
+                supplier=str(item_sup) if item_sup else None,
+                category=str(item_cat) if item_cat else None,
+            )
 
         qty_val = float(item.get("qty") or 1.0)
         price_val = resolve_effective_unit_price(

@@ -231,13 +231,14 @@ class HermesAgent:
         pesan terhapus, dsb.), fallback kirim pesan baru agar user tidak pernah
         kehilangan respons bot.
         """
+        extra_kwargs = {} if parse_mode == "Markdown" else {"parse_mode": parse_mode}
         if msg_id:
             res = await tg.edit_message(
                 self.chat_id,
                 msg_id,
                 text,
                 reply_markup=reply_markup,
-                parse_mode=parse_mode,
+                **extra_kwargs,
             )
             if isinstance(res, dict):
                 if res.get("ok"):
@@ -255,7 +256,7 @@ class HermesAgent:
             text,
             self.thread_id,
             reply_markup=reply_markup,
-            parse_mode=parse_mode,
+            **extra_kwargs,
         )
 
     async def _safe_update_context(self, updates: dict) -> None:
@@ -1500,12 +1501,41 @@ class HermesAgent:
             else f"✅ *Berhasil Disimpan! ({len(items)} Item)*"
         )
 
+        # Ringkasan pencocokan ke Master Item (kecuali Ongkir & Tukar Cash)
+        master_status_block = ""
+        trackable_exps = [
+            e for e in (saved_expenses or [])
+            if not is_ongkir_or_tukar_cash(
+                category=getattr(e, "category", None),
+                item_name=getattr(e, "item_name", None),
+            )
+        ]
+        if trackable_exps:
+            linked_cnt = sum(1 for e in trackable_exps if getattr(e, "master_item_id", None) is not None)
+            unlinked_names = [
+                escape_markdown(getattr(e, "item_name", "Item"))
+                for e in trackable_exps
+                if getattr(e, "master_item_id", None) is None
+            ]
+            if unlinked_names:
+                preview = ", ".join(unlinked_names[:3])
+                more = f" (+{len(unlinked_names) - 3} lainnya)" if len(unlinked_names) > 3 else ""
+                master_status_block = (
+                    f"\n🔗 *Master Item:* {linked_cnt}/{len(trackable_exps)} cocok\n"
+                    f"🆕 *Belum terdaftar:* {preview}{more}"
+                )
+            else:
+                master_status_block = (
+                    f"\n🔗 *Master Item:* {linked_cnt}/{len(trackable_exps)} cocok"
+                )
+
         success_msg = (
             f"{header_title}\n\n"
             f"📝 *Rincian:*\n{item_list_str}\n\n"
             f"💰 *Total: {fmt_rupiah(total)}*\n"
             f"💳 *Status Bayar:* {pay_label}\n"
             f"💼 *Status Reimburse:* {reimb_label}"
+            f"{master_status_block}"
             f"{conv_block}"
             f"{draft_block}\n\n"
             f"_Data telah masuk ke database._"
