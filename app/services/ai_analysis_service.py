@@ -189,18 +189,35 @@ async def _aggregate_financial_data(
     }
 
 
-async def _call_ai_engine(data: dict[str, Any]) -> dict[str, Any]:
-    """Mengirim prompt ke AI endpoint dan memproses respons."""
+def _resolve_analysis_providers() -> list[tuple[str, str, str, str]]:
+    """
+    Susun urutan provider untuk /analisis keuangan:
+    1. Sumopod (utama - aktif & dipakai bersama scan struk)
+    2. OpenRouter (fallback bila Sumopod belum diatur atau gagal)
+    """
+    providers: list[tuple[str, str, str, str]] = []
+    if settings._is_api_key_configured(settings.sumopod_api_key):
+        providers.append((
+            "sumopod",
+            settings.sumopod_api_key.strip(),
+            (settings.sumopod_url or "https://ai.sumopod.com/v1/chat/completions").strip(),
+            (settings.sumopod_model or "seed-2-0-mini").strip(),
+        ))
     if settings._is_api_key_configured(settings.ai_analysis_api_key):
-        provider = "openrouter"
-        api_key = settings.ai_analysis_api_key.strip()
-        url = (settings.ai_analysis_url or "https://openrouter.ai/api/v1/chat/completions").strip()
-        model = (settings.ai_analysis_model or "openai/gpt-4o-mini").strip()
-    else:
-        provider = "sumopod"
-        api_key = (settings.sumopod_api_key or "").strip()
-        url = (settings.sumopod_url or "https://ai.sumopod.com/v1/chat/completions").strip()
-        model = (settings.sumopod_model or "seed-2-0-mini").strip()
+        providers.append((
+            "openrouter",
+            settings.ai_analysis_api_key.strip(),
+            (settings.ai_analysis_url or "https://openrouter.ai/api/v1/chat/completions").strip(),
+            (settings.ai_analysis_model or "openrouter/free").strip(),
+        ))
+    return providers
+
+
+async def _call_ai_engine(data: dict[str, Any]) -> dict[str, Any]:
+    """Mengirim prompt ke AI endpoint (Sumopod utama, OpenRouter fallback) dan memproses respons."""
+    candidates = _resolve_analysis_providers()
+    if not candidates:
+        return _build_fallback_analysis(data)
 
     prompt = _build_prompt(data)
 
@@ -217,79 +234,83 @@ async def _call_ai_engine(data: dict[str, Any]) -> dict[str, Any]:
         {"role": "user", "content": prompt},
     ]
 
-    payload = {
-        "model": model,
-        "messages": messages,
-        "temperature": 0.2,
-    }
-    headers = settings.build_ai_headers(api_key, url)
+    for provider, api_key, url, model in candidates:
+        payload = {
+            "model": model,
+            "messages": messages,
+            "temperature": 0.2,
+        }
+        headers = settings.build_ai_headers(api_key, url)
 
-    async def _log_err(
-        error_type: str,
-        message: str,
-        *,
-        status_code: int | None = None,
-        details: str | None = None,
-    ) -> None:
-        await record_ai_error(
-            provider=provider,
-            operation="ai_analysis",
-            error_type=error_type,
-            status_code=status_code,
-            model_name=model,
-            endpoint_url=url,
-            error_message=message,
-            details=details,
-        )
-
-    try:
-        async with httpx.AsyncClient(timeout=45.0) as client:
-            response = await client.post(url, json=payload, headers=headers)
-            if response.status_code != 200:
-                logger.error(f"AI API error status {response.status_code}: {response.text}")
-                await _log_err(
-                    "http_error",
-                    f"Analisis AI mengembalikan HTTP {response.status_code}",
-                    status_code=response.status_code,
-                    details=response.text,
-                )
-                return _build_fallback_analysis(data)
-
-            res_json = response.json()
-            if isinstance(res_json, dict) and res_json.get("error"):
-                await _log_err(
-                    "upstream_error",
-                    str(res_json["error"]),
-                    status_code=response.status_code,
-                    details=json.dumps(res_json, ensure_ascii=False),
-                )
-                return _build_fallback_analysis(data)
-
-            raw_content = res_json["choices"][0]["message"]["content"]
-            parsed = _extract_json_from_response(raw_content)
-            if parsed:
-                return _normalize_analysis_dict(parsed, data)
-
-            await _log_err(
-                "invalid_response",
-                "Respons AI Analisis bukan format JSON yang valid.",
-                status_code=response.status_code,
-                details=raw_content,
+        async def _log_err(
+            error_type: str,
+            message: str,
+            *,
+            status_code: int | None = None,
+            details: str | None = None,
+            _provider: str = provider,
+            _model: str = model,
+            _url: str = url,
+        ) -> None:
+            await record_ai_error(
+                provider=_provider,
+                operation="ai_analysis",
+                error_type=error_type,
+                status_code=status_code,
+                model_name=_model,
+                endpoint_url=_url,
+                error_message=message,
+                details=details,
             )
 
-    except httpx.TimeoutException as e:
-        logger.warning(f"Timeout memanggil AI Engine ({e}), menggunakan analisis aturan bawaan.")
-        await _log_err("timeout", f"Timeout saat memanggil AI Analisis: {e}", details=str(e))
-    except httpx.HTTPError as e:
-        logger.warning(f"Network error AI Engine ({e}), menggunakan analisis aturan bawaan.")
-        await _log_err("network_error", f"Gagal terhubung ke AI Analisis: {e}", details=str(e))
-    except Exception as e:
-        logger.warning(f"Gagal memanggil AI Engine ({e}), menggunakan analisis aturan bawaan.")
-        await _log_err(
-            "runtime_error",
-            f"Gagal memanggil AI Analisis: {e}",
-            details=f"{type(e).__name__}: {e}",
-        )
+        try:
+            async with httpx.AsyncClient(timeout=45.0) as client:
+                response = await client.post(url, json=payload, headers=headers)
+                if response.status_code != 200:
+                    logger.error(f"AI API ({provider}) error status {response.status_code}: {response.text}")
+                    await _log_err(
+                        "http_error",
+                        f"Analisis AI mengembalikan HTTP {response.status_code}",
+                        status_code=response.status_code,
+                        details=response.text,
+                    )
+                    continue
+
+                res_json = response.json()
+                if isinstance(res_json, dict) and res_json.get("error"):
+                    await _log_err(
+                        "upstream_error",
+                        str(res_json["error"]),
+                        status_code=response.status_code,
+                        details=json.dumps(res_json, ensure_ascii=False),
+                    )
+                    continue
+
+                raw_content = res_json["choices"][0]["message"]["content"]
+                parsed = _extract_json_from_response(raw_content)
+                if parsed:
+                    return _normalize_analysis_dict(parsed, data)
+
+                await _log_err(
+                    "invalid_response",
+                    "Respons AI Analisis bukan format JSON yang valid.",
+                    status_code=response.status_code,
+                    details=raw_content,
+                )
+
+        except httpx.TimeoutException as e:
+            logger.warning(f"Timeout memanggil AI Engine ({provider}: {e}), mencoba fallback berikutnya.")
+            await _log_err("timeout", f"Timeout saat memanggil AI Analisis: {e}", details=str(e))
+        except httpx.HTTPError as e:
+            logger.warning(f"Network error AI Engine ({provider}: {e}), mencoba fallback berikutnya.")
+            await _log_err("network_error", f"Gagal terhubung ke AI Analisis: {e}", details=str(e))
+        except Exception as e:
+            logger.warning(f"Gagal memanggil AI Engine ({provider}: {e}), mencoba fallback berikutnya.")
+            await _log_err(
+                "runtime_error",
+                f"Gagal memanggil AI Analisis: {e}",
+                details=f"{type(e).__name__}: {e}",
+            )
 
     return _build_fallback_analysis(data)
 

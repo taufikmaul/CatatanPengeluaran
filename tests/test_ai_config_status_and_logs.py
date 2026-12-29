@@ -321,7 +321,9 @@ async def test_runtime_errors_are_logged_across_sumopod_and_openrouter_services(
         all_err_res = await ac.get("/api/v1/config/ai-errors")
         assert all_err_res.status_code == 200
         all_data = all_err_res.json()
-        assert all_data["summary"]["sumopod"]["error_count"] == 2
+        # Sumopod: extract_text, extract_image, ai_analysis (utama)
+        assert all_data["summary"]["sumopod"]["error_count"] == 3
+        # OpenRouter: ai_analysis (fallback), incoming_account_mapping, ai_chat
         assert all_data["summary"]["openrouter"]["error_count"] == 3
         assert {item["operation"] for item in all_data["logs"]} == {
             "extract_text",
@@ -335,12 +337,12 @@ async def test_runtime_errors_are_logged_across_sumopod_and_openrouter_services(
         # Filter khusus sumopod
         sumopod_err_res = await ac.get("/api/v1/config/ai-errors?provider=sumopod")
         assert sumopod_err_res.status_code == 200
-        assert len(sumopod_err_res.json()["logs"]) == 2
+        assert len(sumopod_err_res.json()["logs"]) == 3
 
         # Hapus log sumopod saja -> log openrouter tetap utuh
         del_sumopod = await ac.delete("/api/v1/config/ai-errors?provider=sumopod")
         assert del_sumopod.status_code == 200
-        assert del_sumopod.json()["deleted_count"] == 2
+        assert del_sumopod.json()["deleted_count"] == 3
 
         after_del = (await ac.get("/api/v1/config/ai-errors")).json()
         assert after_del["summary"]["sumopod"]["error_count"] == 0

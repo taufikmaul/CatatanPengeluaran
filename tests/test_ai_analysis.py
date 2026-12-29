@@ -139,3 +139,18 @@ class TestAiAnalysisEndpoints:
         assert "summary" in data
         assert "actionable_recommendations" in data
         assert "markdown_report" in data
+
+
+def test_resolve_analysis_providers_prefers_sumopod_with_openrouter_fallback(monkeypatch):
+    from app.config import settings
+    from app.services.ai_analysis_service import _resolve_analysis_providers
+
+    monkeypatch.setattr(settings, "sumopod_api_key", "sk-sumopod-live-real-key")
+    monkeypatch.setattr(settings, "sumopod_model", "seed-2-0-mini")
+    monkeypatch.setattr(settings, "ai_analysis_api_key", "sk-or-live-real-key")
+    monkeypatch.setattr(settings, "ai_analysis_model", "openrouter/free")
+
+    providers = _resolve_analysis_providers()
+    assert [p[0] for p in providers] == ["sumopod", "openrouter"]
+    assert providers[0][3] == "seed-2-0-mini"
+    assert providers[1][3] == "openrouter/free"
