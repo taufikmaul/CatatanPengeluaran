@@ -1,7 +1,32 @@
 """
 app/utils/validators.py — Validasi kategori, audit perhitungan, cek duplikat
 """
+import re
 from app.config import settings
+
+_PROTEKSI_SUFFIX_RE = re.compile(
+    r"\s*(?:\+|&|,)?\s*proteksi\s+(?:kerusakan(?:\s+produk)?|produk|pengiriman)\b.*$",
+    re.IGNORECASE,
+)
+_OCR_NOISE_NAMES = {"of", "-", "--", ".", "x", "ok", "rp"}
+
+
+def _clean_extracted_item_name(item: dict) -> None:
+    """Bersihkan suffix 'Proteksi Kerusakan/Produk' dari nama barang & catat di keterangan."""
+    raw_name = str(item.get("barang") or "").strip()
+    if not raw_name:
+        return
+    m = _PROTEKSI_SUFFIX_RE.search(raw_name)
+    if not m:
+        return
+    cleaned = raw_name[: m.start()].strip(" +-&,")
+    if not cleaned:
+        return
+    removed = m.group(0).strip(" +-&,")
+    item["barang"] = cleaned
+    notes = str(item.get("keterangan") or "-").strip()
+    if removed.lower() not in notes.lower():
+        item["keterangan"] = removed if not notes or notes == "-" else f"{notes} | {removed}"
 
 
 def audit_calculations(extracted_data: dict) -> dict:
@@ -46,9 +71,19 @@ def validate_non_zero_expenses(extracted_data: dict) -> dict:
 
     valid_items = []
     for item in items:
+        _clean_extracted_item_name(item)
         tot = float(item.get("total_harga") or 0)
         if tot > 0:
             valid_items.append(item)
+
+    # Saring noise OCR jelas (mis. "OF") hanya jika masih ada item valid lain di struk yang sama
+    if len(valid_items) > 1:
+        non_noise = [
+            it for it in valid_items
+            if str(it.get("barang") or "").strip().lower() not in _OCR_NOISE_NAMES
+        ]
+        if non_noise:
+            valid_items = non_noise
 
     if not valid_items:
         return {

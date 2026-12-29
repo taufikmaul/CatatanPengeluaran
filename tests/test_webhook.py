@@ -391,6 +391,7 @@ class TestMediaRouting:
         from app.database.connection import create_engine
 
         sent_messages: list[str] = []
+        edited_messages: list[str] = []
 
         async def boom_get_file(_file_id):
             raise RuntimeError("telegram download blew up")
@@ -399,11 +400,16 @@ class TestMediaRouting:
             sent_messages.append(text)
             return {"ok": True, "result": {"message_id": 1}}
 
+        async def fake_edit_message(chat_id, message_id, text, reply_markup=None, parse_mode="Markdown"):
+            edited_messages.append(text)
+            return {"ok": True, "result": {"message_id": message_id}}
+
         test_engine = create_engine("sqlite+aiosqlite:///:memory:")
         fake_factory = async_sessionmaker(test_engine, expire_on_commit=False)
         monkeypatch.setattr("app.database.connection.AsyncSessionLocal", fake_factory)
         monkeypatch.setattr(webhook_module.tg, "get_file_base64", boom_get_file)
         monkeypatch.setattr(webhook_module.tg, "send_message", fake_send_message)
+        monkeypatch.setattr(webhook_module.tg, "edit_message", fake_edit_message)
 
         try:
             await webhook_module._process_photo(
@@ -418,8 +424,10 @@ class TestMediaRouting:
         finally:
             await test_engine.dispose()
 
+        # Pesan ack awal dikirim 1x lalu di-edit menjadi error (bukan orphan message)
         assert len(sent_messages) == 1
-        assert "Terjadi kendala" in sent_messages[0]
+        assert len(edited_messages) == 1
+        assert "Terjadi kendala" in edited_messages[0]
 
     async def test_webhook_ingest_endpoint_accepts_queue_secret(
         self, client, db, telegram_spy, monkeypatch

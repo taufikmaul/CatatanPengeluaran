@@ -276,15 +276,41 @@ async def _process_photo(
     sender_name: str,
     db: AsyncSession | None = None,
 ) -> None:
-    """Download foto dan proses dengan Hermes Agent."""
+    """Download foto paralel dengan pengiriman pesan ack awal, lalu proses dengan Hermes Agent."""
     from app.database.connection import AsyncSessionLocal
+    from app.utils.formatters import build_progress_text
+
     agent: HermesAgent | None = None
+    ack_msg_id: int | None = None
     try:
+        is_prod_photo = (
+            settings.get_thread_topic_type(thread_id) == "produksi"
+            or "/produksi" in (caption or "").lower()
+        )
+        t_dl0 = time.perf_counter()
+        if is_prod_photo:
+            base64_img = await tg.get_file_base64(file_id)
+        else:
+            # Kirim pesan "Memproses..." paralel dengan download foto agar karyawan langsung dapat respon.
+            # Pakai return_exceptions=True agar ack_msg_id tetap tertangkap bila download gagal (no orphan message).
+            dl_res, ack_res = await asyncio.gather(
+                tg.get_file_base64(file_id),
+                tg.send_message(
+                    chat_id,
+                    build_progress_text(1, "Menganalisis struk via AI...", total_steps=3),
+                    thread_id,
+                ),
+                return_exceptions=True,
+            )
+            if isinstance(ack_res, dict):
+                ack_msg_id = HermesAgent._extract_message_id(ack_res)
+            if isinstance(dl_res, BaseException):
+                raise dl_res
+            base64_img = dl_res
+        download_ms = round((time.perf_counter() - t_dl0) * 1000)
+
         async with AsyncSessionLocal() as session:
             try:
-                t_dl0 = time.perf_counter()
-                base64_img = await tg.get_file_base64(file_id)
-                download_ms = round((time.perf_counter() - t_dl0) * 1000)
                 agent = HermesAgent(session, user_id, chat_id, thread_id)
                 await agent.process(
                     has_photo=True,
@@ -293,6 +319,7 @@ async def _process_photo(
                     msg_link=msg_link,
                     sender_name=sender_name,
                     download_ms=download_ms,
+                    progress_msg_id=ack_msg_id,
                 )
                 await session.commit()
             except Exception:
@@ -301,11 +328,13 @@ async def _process_photo(
     except Exception as e:
         logger.exception("[_process_photo error] chat=%s user=%s: %s", chat_id, user_id, e)
         if not getattr(agent, "_error_notified", False):
-            await tg.send_message(
-                chat_id,
-                "❌ *Terjadi kendala saat memproses foto struk.*\nSilakan kirim ulang foto beberapa saat lagi.",
-                thread_id,
-            )
+            err_text = "❌ *Terjadi kendala saat memproses foto struk.*\nSilakan kirim ulang foto beberapa saat lagi."
+            if ack_msg_id:
+                res = await tg.edit_message(chat_id, ack_msg_id, err_text)
+                if not isinstance(res, dict) or not res.get("ok"):
+                    await tg.send_message(chat_id, err_text, thread_id)
+            else:
+                await tg.send_message(chat_id, err_text, thread_id)
 
 
 async def _process_voice(

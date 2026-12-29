@@ -3,6 +3,7 @@ app/services/master_item_service.py — Layanan Katalog Nama Item Baku (Master I
 & Pencocokan Otomatis (Fuzzy + Alias + Exact Match) untuk konsistensi pembukuan.
 """
 import asyncio
+from collections import OrderedDict
 import re
 from decimal import Decimal
 from typing import Any
@@ -959,6 +960,20 @@ _COLOR_DISCRIMINATORS: dict[str, str] = {
     "purple": "purple",
     "orange": "orange",
     "oren": "orange",
+    "coklat": "brown",
+    "cokelat": "brown",
+    "brown": "brown",
+    "krem": "cream",
+    "cream": "cream",
+    "marun": "maroon",
+    "maroon": "maroon",
+    "navy": "navy",
+    "peach": "peach",
+    "mint": "mint",
+    "tosca": "tosca",
+    "abu": "grey",
+    "grey": "grey",
+    "gray": "grey",
     "gold": "gold",
     "emas": "gold",
     "silver": "silver",
@@ -977,6 +992,10 @@ _WEIGHT_VOL_UNITS: set[str] = {
 _DIMENSION_UNITS: set[str] = {
     "cm", "mm", "m", "meter", "mtr", "yard", "yd", "inch", "in", "dim", "lbr", "lembar",
 }
+
+# Cache LRU metadata kandidat (murni dari string item_name + aliases, aman lintas DB/worker/test)
+_CANDIDATE_META_CACHE: OrderedDict[tuple[str, str], list[dict[str, Any]]] = OrderedDict()
+_CANDIDATE_META_CACHE_MAX = 4096
 
 
 def _extract_core_tokens(norm_text: str) -> set[str]:
@@ -1028,9 +1047,12 @@ def _extract_variant_signatures(norm_text: str) -> dict[str, Any]:
                 continue
             variant_nums.add(tok)
 
+    diameter_vals = set(re.findall(r"\bdiameter\s+(\d+(?:\.\d+)?)\b", norm_text))
+
     return {
         "variant_nums": variant_nums,
         "dimensions": dimensions,
+        "diameter_vals": diameter_vals,
         "materials": materials,
         "colors": colors,
     }
@@ -1044,15 +1066,56 @@ def _extract_size_codes(raw_text: str) -> set[str]:
     return codes
 
 
-def _has_variant_conflict(raw_text: str, norm_raw: str, cand_text: str, norm_cand: str) -> bool:
-    """True jika kedua nama produk jelas merujuk ke varian/atribut yang saling bertentangan."""
-    raw_sizes = _extract_size_codes(raw_text)
-    cand_sizes = _extract_size_codes(cand_text)
+def _get_candidate_metadata(m: MasterItem) -> list[dict[str, Any]]:
+    """Ambil metadata normalisasi kandidat MasterItem dari LRU cache."""
+    cache_key = (m.item_name or "", m.aliases or "")
+    cached = _CANDIDATE_META_CACHE.get(cache_key)
+    if cached is not None:
+        _CANDIDATE_META_CACHE.move_to_end(cache_key)
+        return cached
+
+    raw_cands: list[tuple[str, bool]] = [(m.item_name, False)]
+    raw_cands.extend((alias, True) for alias in _parse_aliases(m.aliases))
+
+    parsed: list[dict[str, Any]] = []
+    for cand_text, is_alias in raw_cands:
+        norm_cand = _normalize_str(cand_text)
+        if not norm_cand:
+            continue
+        parsed.append(
+            {
+                "text": cand_text,
+                "is_alias": is_alias,
+                "norm": norm_cand,
+                "tokens": set(norm_cand.split()),
+                "core": _extract_core_tokens(norm_cand),
+                "first": norm_cand.split()[0],
+                "size_codes": _extract_size_codes(cand_text),
+                "sig": _extract_variant_signatures(norm_cand),
+            }
+        )
+
+    _CANDIDATE_META_CACHE[cache_key] = parsed
+    while len(_CANDIDATE_META_CACHE) > _CANDIDATE_META_CACHE_MAX:
+        _CANDIDATE_META_CACHE.popitem(last=False)
+    return parsed
+
+
+def _has_variant_conflict_from_sigs(
+    raw_sizes: set[str],
+    raw_sig: dict[str, Any],
+    cand_sizes: set[str],
+    cand_sig: dict[str, Any],
+) -> bool:
+    """True jika dua signature varian produk saling bertentangan."""
     if raw_sizes and cand_sizes and raw_sizes.isdisjoint(cand_sizes):
         return True
 
-    raw_sig = _extract_variant_signatures(norm_raw)
-    cand_sig = _extract_variant_signatures(norm_cand)
+    # Konflik angka diameter eksplisit (mis. "Diameter 16 cm" vs "Diameter 30 cm")
+    rdia = raw_sig.get("diameter_vals") or set()
+    cdia = cand_sig.get("diameter_vals") or set()
+    if rdia and cdia and rdia.isdisjoint(cdia):
+        return True
 
     # Konflik angka varian (contoh: "Lilin Angka Gold,1" vs "Lilin Angka Gold,7")
     rv, cv = raw_sig["variant_nums"], cand_sig["variant_nums"]
@@ -1060,12 +1123,23 @@ def _has_variant_conflict(raw_text: str, norm_raw: str, cand_text: str, norm_can
         return True
 
     # Konflik dimensi / panjang / lembar per satuan
-    # Contoh: '{30, 16} cm' vs '{30, 25} cm' -> selisih ada di kedua sisi ({16} dan {25}) => konflik!
     raw_dims: dict[str, set[str]] = raw_sig["dimensions"]
     cand_dims: dict[str, set[str]] = cand_sig["dimensions"]
     for unit_key in raw_dims.keys() & cand_dims.keys():
         rd, cd = raw_dims[unit_key], cand_dims[unit_key]
         if (rd - cd) and (cd - rd):
+            return True
+
+    # Konflik silang area ("20x20") vs angka tunggal varian ("30", mis. "CA White/20x20" vs "CA White/30")
+    r_area = raw_dims.get("area") or set()
+    c_area = cand_dims.get("area") or set()
+    if r_area and not c_area and cv:
+        r_sides = {s for a in r_area for s in a.split("x")}
+        if r_sides.isdisjoint(cv):
+            return True
+    if c_area and not r_area and rv:
+        c_sides = {s for a in c_area for s in a.split("x")}
+        if c_sides.isdisjoint(rv):
             return True
 
     # Konflik material/finish (contoh: "Sticker Vinyl Glossy" vs "Sticker Kromo")
@@ -1081,6 +1155,16 @@ def _has_variant_conflict(raw_text: str, norm_raw: str, cand_text: str, norm_can
     return False
 
 
+def _has_variant_conflict(raw_text: str, norm_raw: str, cand_text: str, norm_cand: str) -> bool:
+    """True jika kedua nama produk jelas merujuk ke varian/atribut yang saling bertentangan."""
+    return _has_variant_conflict_from_sigs(
+        _extract_size_codes(raw_text),
+        _extract_variant_signatures(norm_raw),
+        _extract_size_codes(cand_text),
+        _extract_variant_signatures(norm_cand),
+    )
+
+
 def _score_master_candidate(
     raw_name: str,
     norm_raw: str,
@@ -1090,18 +1174,17 @@ def _score_master_candidate(
     *,
     supplier: str | None = None,
     category: str | None = None,
+    raw_sizes: set[str] | None = None,
+    raw_sig: dict[str, Any] | None = None,
 ) -> tuple[float, str]:
     """
     Hitung skor terbaik untuk 1 MasterItem terhadap `raw_name`.
     Return: (score, match_source) dengan match_source in ("exact", "alias", "fuzzy", "none").
     """
-    norm_master = _normalize_str(m.item_name)
-    if norm_raw == norm_master:
-        return 1.0, "exact"
-
-    for alias in _parse_aliases(m.aliases):
-        if norm_raw == _normalize_str(alias):
-            return 1.0, "alias"
+    cand_metas = _get_candidate_metadata(m)
+    for cm in cand_metas:
+        if norm_raw == cm["norm"]:
+            return 1.0, "alias" if cm["is_alias"] else "exact"
 
     sup_norm = _normalize_str(supplier or "")
     cat_norm = (category or "").strip().lower()
@@ -1113,24 +1196,22 @@ def _score_master_candidate(
     if cat_norm and master_cat_norm and cat_norm == master_cat_norm:
         context_boost += 0.03
 
+    eff_raw_sizes = raw_sizes if raw_sizes is not None else _extract_size_codes(raw_name)
+    eff_raw_sig = raw_sig if raw_sig is not None else _extract_variant_signatures(norm_raw)
+    raw_first = norm_raw.split()[0] if norm_raw else ""
+
     best_score = 0.0
     best_source = "none"
 
-    candidates: list[tuple[str, bool]] = [(m.item_name, False)]
-    candidates.extend((alias, True) for alias in _parse_aliases(m.aliases))
+    for cm in cand_metas:
+        is_alias = cm["is_alias"]
+        norm_cand = cm["norm"]
+        cand_tokens = cm["tokens"]
+        cand_core = cm["core"]
+        cand_first = cm["first"]
 
-    for cand_text, is_alias in candidates:
-        norm_cand = _normalize_str(cand_text)
-        if not norm_cand:
-            continue
-
-        cand_tokens = set(norm_cand.split())
-        cand_core = _extract_core_tokens(norm_cand)
-
-        # Fast pre-filter: lewati kandidat tanpa token/prefix beririsan kecuali panjang sangat mirip
+        # Fast pre-filter: lewati kandidat tanpa token/prefix beririsan
         exact_overlap = len(raw_core & cand_core)
-        raw_first = norm_raw.split()[0] if norm_raw else ""
-        cand_first = norm_cand.split()[0] if norm_cand else ""
         if (
             exact_overlap == 0
             and not (raw_first and cand_first and raw_first[:3] == cand_first[:3])
@@ -1138,12 +1219,11 @@ def _score_master_candidate(
         ):
             continue
 
-        # Blokir kecocokan fuzzy jika atribut varian jelas bertentangan (angka/dimensi/material/warna/size)
-        if _has_variant_conflict(raw_name, norm_raw, cand_text, norm_cand):
+        # Blokir kecocokan fuzzy jika atribut varian jelas bertentangan
+        if _has_variant_conflict_from_sigs(eff_raw_sizes, eff_raw_sig, cm["size_codes"], cm["sig"]):
             continue
 
         # Subset 1: seluruh token kandidat ada di raw_name
-        # Cegah 1 kata generik (mis. "Strawberry") membajak produk multi-kata (mis. "Zeelandia Paletta Strawberry 25kg")
         if cand_core and cand_tokens and cand_tokens.issubset(raw_tokens):
             coverage = len(cand_core) / max(len(raw_core), 1)
             min_coverage = 0.33 if is_alias else 0.50
@@ -1161,7 +1241,6 @@ def _score_master_candidate(
                 continue
 
         # Subset 2: seluruh token raw_name ada di kandidat
-        # Cegah 1 kata generik (mis. "Plastik") membajak item spesifik (mis. "PLASTIK BRANDING (L)")
         if raw_core and raw_tokens and len(raw_core) >= 2 and raw_tokens.issubset(cand_tokens):
             coverage = len(raw_core) / max(len(cand_core), 1)
             if coverage >= 0.50:
@@ -1191,7 +1270,6 @@ def _score_master_candidate(
         )
         combined = (seq_ratio * 0.60) + (soft_jaccard * 0.40)
 
-        # Boost kecil bila kata pertama sama & cukup spesifik (>= 4 huruf) dan minimal 2 token cocok
         if raw_first and raw_first == cand_first and len(raw_first) >= 4 and exact_overlap >= 2:
             combined += 0.05
 
@@ -1202,6 +1280,72 @@ def _score_master_candidate(
             best_source = "alias" if is_alias else "fuzzy"
 
     return round(min(best_score, 1.0), 4), best_source
+
+
+def find_best_master_match_with_meta(
+    raw_name: str,
+    master_items: list[MasterItem],
+    threshold: float = 0.78,
+    *,
+    supplier: str | None = None,
+    category: str | None = None,
+    ambiguity_margin: float = 0.04,
+) -> tuple[MasterItem | None, str]:
+    """
+    Sama seperti `find_best_master_match`, tetapi juga mengembalikan sumber kecocokan:
+    ("exact" | "alias" | "fuzzy" | "none").
+    """
+    if not raw_name or not master_items:
+        return None, "none"
+
+    norm_raw = _normalize_str(raw_name)
+    if not norm_raw or norm_raw == "-":
+        return None, "none"
+
+    raw_tokens = set(norm_raw.split())
+    raw_core = _extract_core_tokens(norm_raw)
+    raw_sizes = _extract_size_codes(raw_name)
+    raw_sig = _extract_variant_signatures(norm_raw)
+
+    scored: list[tuple[float, str, MasterItem]] = []
+    for m in master_items:
+        score, source = _score_master_candidate(
+            raw_name,
+            norm_raw,
+            raw_tokens,
+            raw_core,
+            m,
+            supplier=supplier,
+            category=category,
+            raw_sizes=raw_sizes,
+            raw_sig=raw_sig,
+        )
+        if score >= 1.0 and source in ("exact", "alias"):
+            return m, source
+        if score >= threshold:
+            scored.append((score, source, m))
+
+    if not scored:
+        return None, "none"
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    top_score, top_source, top_item = scored[0]
+
+    if len(scored) >= 2 and top_score < 0.92:
+        second_score, _, second_item = scored[1]
+        if second_item.id != top_item.id and (top_score - second_score) < ambiguity_margin:
+            sup_norm = _normalize_str(supplier or "")
+            if sup_norm:
+                tied = [it for sc, _, it in scored if (top_score - sc) < ambiguity_margin]
+                sup_matches = [
+                    it for it in tied
+                    if _normalize_str(it.default_supplier or "") == sup_norm
+                ]
+                if len(sup_matches) == 1:
+                    return sup_matches[0], "fuzzy"
+            return None, "none"
+
+    return top_item, top_source
 
 
 def find_best_master_match(
@@ -1215,63 +1359,16 @@ def find_best_master_match(
 ) -> MasterItem | None:
     """
     Cari MasterItem yang paling presisi terhadap nama barang masuk (`raw_name`).
-    Urutan prioritas:
-    1. Exact match (case-insensitive) dengan item_name atau salah satu alias
-    2. Phrase/subset match yang aman (anti single-word hijack & anti konflik varian)
-    3. Fuzzy similarity gabungan >= threshold tanpa tie ambigu antar dua MasterItem berbeda
     """
-    if not raw_name or not master_items:
-        return None
-
-    norm_raw = _normalize_str(raw_name)
-    if not norm_raw or norm_raw == "-":
-        return None
-
-    raw_tokens = set(norm_raw.split())
-    raw_core = _extract_core_tokens(norm_raw)
-
-    scored: list[tuple[float, str, MasterItem]] = []
-    for m in master_items:
-        score, source = _score_master_candidate(
-            raw_name,
-            norm_raw,
-            raw_tokens,
-            raw_core,
-            m,
-            supplier=supplier,
-            category=category,
-        )
-        if score >= 1.0 and source in ("exact", "alias"):
-            return m
-        if score >= threshold:
-            scored.append((score, source, m))
-
-    if not scored:
-        return None
-
-    scored.sort(key=lambda x: x[0], reverse=True)
-    top_score, top_source, top_item = scored[0]
-
-    # Bila dua MasterItem berbeda punya skor fuzzy hampir sama (tie ambigu),
-    # gunakan kecocokan supplier (jika unik) untuk memecahkan tie; bila masih ambigu, jangan tebak sembarangan.
-    if len(scored) >= 2 and top_score < 0.92:
-        second_score, _, second_item = scored[1]
-        if second_item.id != top_item.id and (top_score - second_score) < ambiguity_margin:
-            sup_norm = _normalize_str(supplier or "")
-            if sup_norm:
-                tied = [
-                    it for sc, _, it in scored
-                    if (top_score - sc) < ambiguity_margin
-                ]
-                sup_matches = [
-                    it for it in tied
-                    if _normalize_str(it.default_supplier or "") == sup_norm
-                ]
-                if len(sup_matches) == 1:
-                    return sup_matches[0]
-            return None
-
-    return top_item
+    item, _ = find_best_master_match_with_meta(
+        raw_name,
+        master_items,
+        threshold=threshold,
+        supplier=supplier,
+        category=category,
+        ambiguity_margin=ambiguity_margin,
+    )
+    return item
 
 
 def append_original_name_to_notes(raw_name: str, master_name: str, current_notes: str | None) -> str:
@@ -1399,6 +1496,60 @@ async def list_master_items(db: AsyncSession) -> list[MasterItem]:
     return list(result.scalars().all())
 
 
+async def _get_master_item_latest_prices(
+    db: AsyncSession,
+    master_item_ids: set[int],
+) -> dict[int, tuple[float, str]]:
+    """Ambil (latest_unit_price, unit) terakhir untuk tiap master_item_id yang CONFIRMED."""
+    if not master_item_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(
+                Expense.master_item_id,
+                Expense.unit_price,
+                Expense.total_price,
+                Expense.qty,
+                Expense.unit,
+            )
+            .where(
+                Expense.master_item_id.in_(master_item_ids),
+                or_(Expense.review_status.is_(None), Expense.review_status != "DRAFT_WARNING"),
+            )
+            .order_by(Expense.expense_date.desc(), Expense.id.desc())
+        )
+    ).all()
+    out: dict[int, tuple[float, str]] = {}
+    for row in rows:
+        mid = int(row.master_item_id)
+        if mid in out:
+            continue
+        eff = resolve_effective_unit_price(row.unit_price, row.total_price, row.qty)
+        if eff > 0:
+            out[mid] = (eff, (row.unit or "Pcs").strip().lower())
+    return out
+
+
+def _is_fuzzy_price_anomaly(
+    price_val: float,
+    unit_raw: str | None,
+    ref_price_entry: tuple[float, str] | None,
+    *,
+    max_ratio: float = 4.0,
+) -> bool:
+    """True bila harga satuan hasil fuzzy match melenceng ekstrem (>4x atau <0.25x) pada satuan sama."""
+    if price_val <= 0 or not ref_price_entry:
+        return False
+    ref_price, ref_unit = ref_price_entry
+    if ref_price <= 0:
+        return False
+    in_unit = (unit_raw or "").strip().lower()
+    if in_unit and ref_unit and in_unit != ref_unit:
+        return False
+    ratio = price_val / ref_price
+    return ratio > max_ratio or ratio < (1.0 / max_ratio)
+
+
 async def match_and_normalize_extracted_items(
     db: AsyncSession,
     items: list[dict],
@@ -1504,14 +1655,17 @@ async def match_and_normalize_extracted_items(
             continue
 
         matched = None
+        match_source = "none"
         req_mid = item.get("master_item_id")
         if req_mid:
             matched = next((m for m in master_items if m.id == req_mid), None)
+            if matched:
+                match_source = "explicit"
 
         if not matched and raw_name:
             item_sup = item.get("toko_supplier") or item.get("supplier")
             item_cat = item.get("kategori") or item.get("category")
-            matched = find_best_master_match(
+            matched, match_source = find_best_master_match_with_meta(
                 raw_name,
                 master_items,
                 supplier=str(item_sup) if item_sup else None,
@@ -1524,6 +1678,15 @@ async def match_and_normalize_extracted_items(
             item.get("total_harga") if "total_harga" in item else item.get("total_price"),
             qty_val,
         )
+
+        # Price sanity guard khusus fuzzy match agar salah link harga ekstrem (mis. Rp 1.2jt vs Rp 35rb) ditolak
+        if matched and match_source == "fuzzy" and price_val > 0:
+            latest_map = await _get_master_item_latest_prices(db, {matched.id})
+            ref_entry = latest_map.get(matched.id)
+            in_unit_raw = item.get("satuan") or item.get("unit")
+            if _is_fuzzy_price_anomaly(price_val, in_unit_raw, ref_entry):
+                matched = None
+                match_source = "none"
         old_notes = item.get("keterangan") if "keterangan" in item else item.get("notes", "-")
         item_allow_draft = allow_draft_warning and str(item.get("review_status") or "").upper() != "CONFIRMED"
 

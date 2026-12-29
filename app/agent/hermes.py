@@ -206,6 +206,7 @@ class HermesAgent:
         self.thread_id = thread_id
         self._error_notified = False
         self._download_ms: int | None = None
+        self._progress_msg_id: int | None = None
 
     @staticmethod
     def _extract_message_id(sent: dict | None) -> int | None:
@@ -282,9 +283,11 @@ class HermesAgent:
         msg_link: str = "Private Chat",
         sender_name: str = "",
         download_ms: int | None = None,
+        progress_msg_id: int | None = None,
     ) -> None:
         """Proses pesan dari user dan kirim balasan ke Telegram."""
         self._download_ms = download_ms
+        self._progress_msg_id = progress_msg_id
         with ai_error_db_context(self.db):
             await self._process_with_context(
                 text=text,
@@ -427,9 +430,13 @@ class HermesAgent:
         self, base64_img: str | None, caption: str, msg_link: str, sender_name: str
     ) -> None:
         """Handle foto struk — extract → check duplicate → save & commit → insight."""
+        # Pakai ulang pesan progress awal dari webhook bila sudah dikirim paralel saat download
+        msg_id = self._progress_msg_id
+        self._progress_msg_id = None
+
         if not base64_img:
             self._error_notified = True
-            await tg.send_message(self.chat_id, "❌ Gagal mengunduh gambar.", self.thread_id)
+            await self._deliver_message(msg_id, "❌ Gagal mengunduh gambar.")
             return
 
         t_start = time.perf_counter()
@@ -441,15 +448,15 @@ class HermesAgent:
         item_count = 0
         outcome = "started"
 
-        # Kirim 1 pesan progress awal langsung ke tahap analisis AI (hemat call & cegah 429)
-        t_tg0 = time.perf_counter()
-        sent = await tg.send_message(
-            self.chat_id,
-            build_progress_text(1, "Menganalisis struk via AI...", total_steps=3),
-            self.thread_id,
-        )
-        tg_ms += round((time.perf_counter() - t_tg0) * 1000)
-        msg_id = self._extract_message_id(sent)
+        if not msg_id:
+            t_tg0 = time.perf_counter()
+            sent = await tg.send_message(
+                self.chat_id,
+                build_progress_text(1, "Menganalisis struk via AI...", total_steps=3),
+                self.thread_id,
+            )
+            tg_ms += round((time.perf_counter() - t_tg0) * 1000)
+            msg_id = self._extract_message_id(sent)
 
         try:
             if "/tukercash" in caption.lower():

@@ -135,3 +135,99 @@ def test_preserves_valid_alias_and_typo_matches():
     assert find_best_master_match("Telor Ayam Negeri", masters).id == 608
     assert find_best_master_match("KP BRANDING (L)", masters).id == 536
     assert find_best_master_match("Terigu Segitiga 1kg", masters).id == 101
+
+
+def test_prevents_four_audit_edge_cases():
+    # 1. Orange vs Coklat Tua
+    pewarna = [_mi(11, "Pewarna NyLiem Pewarna Makanan - Coklat Tua 1 kg", category="Bahan Kue")]
+    assert find_best_master_match("Pewarna NyLiem Pewama Makanan Orange 1 kg", pewarna) is None
+
+    # 2. Krem vs Ungu Muda
+    pita = [_mi(1084, "Pita Satin 0.5cm 1/4inch Ungu Muda", category="Kemasan")]
+    assert find_best_master_match("Pita Satin 0.5cm 1/4inch Krem", pita) is None
+
+    # 3. Area (20x20) vs angka tunggal (30)
+    dus = [_mi(1072, "CA White/30 [1 Dus = 10 Pak x 10 Pcs]", category="Kemasan")]
+    assert find_best_master_match("CA White/20x20 [1 Dus = 10 Pak x 10 Pcs]", dus) is None
+
+    # 4. Diameter 16 cm vs Diameter 30 cm (sama-sama punya range D10-30 cm)
+    tabung = [_mi(661, "Tabung T15 D10-30 cm Dummy Cake - Diameter 30 cm", category="Kemasan")]
+    assert find_best_master_match("Tabung T15 D10-30 cm Dummy Cake (Diameter 16 cm)", tabung) is None
+    assert find_best_master_match("Tabung T15 D10-30 cm Dummy Cake (Diameter 30 cm)", tabung).id == 661
+
+
+def test_price_sanity_guard_rejects_extreme_fuzzy_mismatch():
+    from app.services.master_item_service import _is_fuzzy_price_anomaly
+
+    # Rp 1.204.000 vs referensi Rp 35.000 (satuan sama) -> anomali ekstrem
+    assert _is_fuzzy_price_anomaly(1204000.0, "Pcs", (35000.0, "pcs")) is True
+    # Rp 15 vs referensi Rp 1.000 (satuan sama) -> anomali ekstrem
+    assert _is_fuzzy_price_anomaly(15.0, "Pcs", (1000.0, "pcs")) is True
+    # Inflasi/diskon normal tetap diizinkan
+    assert _is_fuzzy_price_anomaly(42000.0, "Pcs", (35000.0, "pcs")) is False
+    # Satuan berbeda (mis. Kg vs Sak) tidak langsung diblokir oleh guard satuan sama
+    assert _is_fuzzy_price_anomaly(300000.0, "Sak", (15000.0, "kg")) is False
+
+
+def test_validators_cleans_proteksi_suffix_and_ocr_noise():
+    from app.utils.validators import validate_non_zero_expenses
+
+    data = {
+        "items": [
+            {"barang": "Cake Box Mika 40x40x50 + Proteksi Kerusakan", "total_harga": 76546, "keterangan": "-"},
+            {"barang": "OF", "total_harga": 5000, "keterangan": "-"},
+        ]
+    }
+    res = validate_non_zero_expenses(data)
+    assert len(res["items"]) == 1
+    assert res["items"][0]["barang"] == "Cake Box Mika 40x40x50"
+    assert "Proteksi Kerusakan" in res["items"][0]["keterangan"]
+
+
+@pytest.mark.asyncio
+async def test_hermes_reuses_parallel_ack_progress_msg_id(db):
+    from unittest.mock import AsyncMock, patch
+    from app.agent.hermes import HermesAgent
+    from app.models.user import User
+
+    user = User(telegram_id=882200, name="Parallel User", is_auth=True)
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+
+    agent = HermesAgent(db, user_id=user.id, chat_id=-100999111, thread_id=7)
+    agent._progress_msg_id = 4321
+    agent._download_ms = 250
+    extracted = {
+        "items": [
+            {
+                "tanggal": "2026-12-29",
+                "barang": "Gula Halus",
+                "qty": 1,
+                "satuan": "Kg",
+                "kategori": "Bahan Kue",
+                "harga_satuan": 22000,
+                "total_harga": 22000,
+                "toko_supplier": "Toko A",
+                "metode_bayar": "Tunai",
+                "status_pembayaran": "Lunas",
+            }
+        ]
+    }
+
+    send_mock = AsyncMock()
+    update_mock = AsyncMock(return_value={"ok": True, "result": {"message_id": 4321}})
+    edit_mock = AsyncMock(return_value={"ok": True, "result": {"message_id": 4321}})
+
+    with (
+        patch("app.agent.hermes.tools.tool_extract_image", new_callable=AsyncMock, return_value=extracted),
+        patch("app.bot.telegram_client.send_message", send_mock),
+        patch("app.bot.telegram_client.update_progress", update_mock),
+        patch("app.bot.telegram_client.edit_message", edit_mock),
+    ):
+        await agent._handle_receipt("ZmFrZS1pbWc=", "", "https://t.me/c/999/7/12", "Parallel User")
+
+    # Tidak kirim pesan ack baru karena sudah memakai ulang msg_id 4321 dari webhook
+    assert send_mock.call_count == 0
+    assert update_mock.call_args.args[1] == 4321
+    assert edit_mock.call_args.args[1] == 4321
