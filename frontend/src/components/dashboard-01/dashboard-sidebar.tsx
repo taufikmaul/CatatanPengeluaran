@@ -56,6 +56,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { BrandMark } from "@/components/common/BrandLogo";
 import { TelegramIcon } from "@/components/ui/TelegramIcon";
 import { formatRupiah } from "@/lib/formatters";
+import { getRolePortalMeta } from "@/lib/roleAccess";
 import { cn } from "@/lib/utils";
 
 export type DashboardTab =
@@ -594,11 +595,16 @@ export function DashboardSidebar({
                 <BrandMark size={38} />
               </div>
               <div className="ml-2.5 flex min-w-0 flex-1 flex-col overflow-hidden whitespace-nowrap transition-[opacity,margin] duration-150 group-data-[collapsible=icon]:hidden">
-                <span className="truncate text-sm font-extrabold tracking-tight text-[var(--ledger-ink)]">
-                  Catatan Kerja
-                </span>
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="truncate text-sm font-extrabold tracking-tight text-[var(--ledger-ink)]">
+                    Historycake
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-[var(--ledger-recessed)] border border-[color:var(--ledger-hairline)] font-mono text-[10px] text-[var(--ledger-muted)] shrink-0">
+                    {userRole || "admin"}
+                  </span>
+                </div>
                 <span className="truncate text-[11px] font-medium text-[var(--ledger-muted)]">
-                  Operasional &amp; Pembukuan
+                  Portal {getRolePortalMeta(userRole).badge}
                 </span>
               </div>
             </button>
@@ -721,12 +727,23 @@ export function DashboardSidebar({
                     </AvatarFallback>
                   </Avatar>
                   <div className="grid min-w-0 flex-1 text-left text-xs leading-tight group-data-[collapsible=icon]:hidden">
-                    <span className="truncate font-semibold text-[var(--ledger-ink)]">
-                      {username ||
-                        (userRole === "admin_input" ? "Admin Input" : "Owner")}
-                    </span>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="truncate font-semibold text-[var(--ledger-ink)]">
+                        {username ||
+                          (userRole === "admin_input" ? "Admin Input" : "Owner")}
+                      </span>
+                      {staffId ? (
+                        <span
+                          className={`text-[10px] font-bold shrink-0 ${
+                            telegramConnected ? "text-[var(--signal-cleared)]" : "text-[var(--signal-unpaid)]"
+                          }`}
+                        >
+                          {telegramConnected ? "TG ✓" : "TG !"}
+                        </span>
+                      ) : null}
+                    </div>
                     <span className="truncate text-[11px] text-[var(--ledger-muted)]">
-                      {roleLabel}
+                      {telegramUsername ? `@${telegramUsername} · ` : ""}{roleLabel}
                     </span>
                   </div>
                   <ChevronUp className="ml-auto h-4 w-4 text-[var(--ledger-muted)] group-data-[collapsible=icon]:hidden" />

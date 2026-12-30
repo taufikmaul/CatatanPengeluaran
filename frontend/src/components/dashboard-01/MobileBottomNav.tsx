@@ -13,7 +13,6 @@ import {
   ShoppingBasket,
   Store,
   Wallet,
-  HandCoins,
   CalendarClock,
   Users,
   type LucideIcon,
@@ -53,7 +52,6 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   pendingApprovalCount = 0,
   purchasingReadyCount = 0,
   unpaidCount = 0,
-  reimbursePendingCount = 0,
   onTabChange,
   onOpenQrScanner,
   onOpenAddExpense,
@@ -61,7 +59,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   const role = userRole || "admin";
 
   const actions: MobileNavAction[] = (() => {
-    if (role === "staff" || role === "manager") {
+    if (role === "staff") {
       return [
         {
           id: "stok-bahan",
@@ -72,7 +70,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         },
         {
           id: "requests",
-          label: "Belanja",
+          label: "Request",
           icon: ShoppingBag,
           isActive: activeTab === "requests" || activeTab === "gudang",
           onClick: () => onTabChange("requests"),
@@ -98,6 +96,47 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           icon: ClipboardCheck,
           isActive: activeTab === "opname-etalase",
           onClick: () => onTabChange("opname-etalase"),
+        },
+      ];
+    }
+
+    if (role === "manager") {
+      return [
+        {
+          id: "stok-bahan",
+          label: "Rak & QR",
+          icon: Boxes,
+          isActive: activeTab === "stok-bahan",
+          onClick: () => onTabChange("stok-bahan"),
+        },
+        {
+          id: "requests",
+          label: "Request",
+          icon: ShoppingBag,
+          isActive: activeTab === "requests" || activeTab === "gudang",
+          onClick: () => onTabChange("requests"),
+        },
+        {
+          id: "scan-qr",
+          label: "Scan QR",
+          icon: QrCode,
+          isActive: false,
+          isFeatured: true,
+          onClick: () => onOpenQrScanner?.(),
+        },
+        {
+          id: "produksi",
+          label: "Produksi",
+          icon: ChefHat,
+          isActive: activeTab === "produksi" || activeTab === "opname-etalase",
+          onClick: () => onTabChange("produksi"),
+        },
+        {
+          id: "master",
+          label: "Katalog",
+          icon: Store,
+          isActive: activeTab === "master" || activeTab === "menus" || activeTab === "inventaris",
+          onClick: () => onTabChange("master"),
         },
       ];
     }
@@ -147,7 +186,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       return [
         {
           id: "purchasing",
-          label: "Order PO",
+          label: "Purchasing",
           icon: ShoppingBasket,
           isActive: activeTab === "purchasing",
           badgeCount: purchasingReadyCount,
@@ -220,7 +259,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         },
         {
           id: "menus",
-          label: "Produk & Aset",
+          label: "Produk",
           icon: Store,
           isActive: activeTab === "menus" || activeTab === "inventaris",
           onClick: () => onTabChange("menus"),
@@ -239,11 +278,12 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         },
         {
           id: "transactions",
-          label: "Kas",
-          icon: LayoutDashboard,
+          label: "Transaksi",
+          icon: ReceiptText,
           isActive:
             activeTab === "transactions" ||
             activeTab === "incoming" ||
+            activeTab === "talangan" ||
             activeTab === "tukar-cash-ongkir" ||
             activeTab === "bank-transfers" ||
             activeTab === "transaksi-lanjutan",
@@ -258,19 +298,23 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           onClick: () => onTabChange("unpaid"),
         },
         {
-          id: "talangan",
-          label: "Talangan",
-          icon: HandCoins,
-          isActive: activeTab === "talangan",
-          badgeCount: reimbursePendingCount,
-          onClick: () => onTabChange("talangan"),
-        },
-        {
           id: "laporan-umum",
           label: "Laporan",
-          icon: ReceiptText,
-          isActive: activeTab === "laporan-umum" || activeTab === "suppliers",
+          icon: LayoutDashboard,
+          isActive: activeTab === "laporan-umum",
           onClick: () => onTabChange("laporan-umum"),
+        },
+        {
+          id: "suppliers",
+          label: "Supplier",
+          icon: Store,
+          isActive:
+            activeTab === "suppliers" ||
+            activeTab === "supplier-detail" ||
+            activeTab === "master" ||
+            activeTab === "menus" ||
+            activeTab === "inventaris",
+          onClick: () => onTabChange("suppliers"),
         },
       ];
     }
@@ -279,7 +323,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     return [
       {
         id: "overview",
-        label: "Ringkas",
+        label: "Overview",
         icon: LayoutDashboard,
         isActive: activeTab === "overview",
         onClick: () => onTabChange("overview"),
@@ -304,20 +348,21 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         onClick: () => onTabChange("stok-bahan"),
       },
       {
-        id: "transactions",
-        label: "Transaksi",
-        icon: ReceiptText,
+        id: "accounting",
+        label: "Akuntansi",
+        icon: Scale,
         isActive:
+          activeTab === "accounting" ||
+          activeTab === "laporan-umum" ||
           activeTab === "transactions" ||
           activeTab === "unpaid" ||
-          activeTab === "talangan" ||
-          activeTab === "accounting",
+          activeTab === "talangan",
         badgeCount: unpaidCount,
-        onClick: () => onTabChange("transactions"),
+        onClick: () => onTabChange("accounting"),
       },
       {
         id: "users",
-        label: "User",
+        label: "Staf",
         icon: Users,
         isActive: activeTab === "users" || activeTab === "config",
         onClick: () => onTabChange("users"),

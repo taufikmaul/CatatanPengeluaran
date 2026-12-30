@@ -26,6 +26,55 @@ export type AppTab =
   | "config"
   | "ai-chat";
 
+export interface RolePortalMeta {
+  title: string;
+  badge: string;
+  fallbackName: string;
+}
+
+export const ROLE_PORTAL_META: Record<string, RolePortalMeta> = {
+  admin: {
+    title: "Owner / Admin",
+    badge: "Kendali Penuh",
+    fallbackName: "Owner",
+  },
+  manager: {
+    title: "Staff Manager",
+    badge: "Operasional & Rak",
+    fallbackName: "Manager",
+  },
+  staff: {
+    title: "Staff Biasa",
+    badge: "Dapur & Outlet",
+    fallbackName: "Staf",
+  },
+  warehouse: {
+    title: "Bagian Gudang",
+    badge: "Penerimaan & Stok",
+    fallbackName: "Gudang",
+  },
+  purchasing: {
+    title: "Purchasing",
+    badge: "List Belanja & Vendor",
+    fallbackName: "Purchasing",
+  },
+  admin_input: {
+    title: "Admin Akuntan",
+    badge: "Input Transaksi",
+    fallbackName: "Admin Akuntan",
+  },
+  accountant: {
+    title: "Akuntan",
+    badge: "Jurnal & Laporan",
+    fallbackName: "Akuntan",
+  },
+};
+
+export function getRolePortalMeta(role?: string | null): RolePortalMeta {
+  if (!role) return ROLE_PORTAL_META.admin;
+  return ROLE_PORTAL_META[role] || ROLE_PORTAL_META.staff;
+}
+
 const ROLE_DEFAULT_HOME: Record<string, string> = {
   admin: "/",
   manager: "/stok-bahan",

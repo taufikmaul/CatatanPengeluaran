@@ -46,6 +46,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { formatRupiah, formatRupiahCompact } from "@/lib/formatters";
+import { getRolePortalMeta } from "@/lib/roleAccess";
 import { BackgroundQueuePopover } from "@/components/common/BackgroundQueuePopover";
 
 export interface DashboardHeaderProps {
@@ -250,9 +251,12 @@ export function DashboardHeader({
   };
 
   const currentRoleBadge = roleBadgeMap[userRole || "admin"] || roleBadgeMap.admin;
+  const roleMeta = getRolePortalMeta(userRole);
   const canAddExpense = !userRole || userRole === "admin" || userRole === "admin_input" || userRole === "purchasing";
   const canViewAlerts = !userRole || userRole === "admin" || userRole === "admin_input" || userRole === "purchasing";
+  const showMobilePeriod = !userRole || userRole === "admin" || userRole === "accountant" || userRole === "admin_input" || userRole === "purchasing";
   const isOwnerRole = !userRole || userRole === "admin";
+  const isTgActive = isOwnerRole || telegramConnected;
 
   return (
     <header className="sticky top-0 z-20 flex h-14 md:h-16 shrink-0 items-center justify-between border-b border-[var(--ledger-hairline)] bg-[var(--ledger-surface)]/95 px-2.5 sm:px-5 backdrop-blur-md transition-colors duration-150 md:px-6">
@@ -283,14 +287,23 @@ export function DashboardHeader({
           </TooltipContent>
         </Tooltip>
         <Separator orientation="vertical" className="hidden md:block h-5 shrink-0 bg-[var(--ledger-hairline)]" />
-        <div className="flex items-center gap-1.5 min-w-0">
+        {/* Mobile PWA Topbar: Judul & Identitas User (tanpa menu header) */}
+        <div className="sm:hidden min-w-0">
+          <h1 className="text-xs font-bold text-[var(--ledger-ink)] leading-tight truncate">
+            {currentBreadcrumb.mobileSub || currentBreadcrumb.sub}
+          </h1>
+          <p className="text-[11px] font-medium text-[var(--ledger-muted)] leading-tight truncate">
+            {username || roleMeta.fallbackName} · {roleMeta.badge}
+          </p>
+        </div>
+        {/* Desktop Breadcrumb */}
+        <div className="hidden sm:flex items-center gap-1.5 min-w-0">
           <span className="text-xs font-semibold text-[var(--ledger-muted)] hidden lg:inline shrink-0">
             {currentBreadcrumb.hub}
           </span>
           <span className="text-[var(--ledger-hairline)] hidden lg:inline text-xs font-bold">/</span>
-          <h1 className="font-bold text-[13px] sm:text-base text-[var(--ledger-ink)] leading-tight truncate">
-            <span className="sm:hidden">{currentBreadcrumb.mobileSub || currentBreadcrumb.sub}</span>
-            <span className="hidden sm:inline">{currentBreadcrumb.sub}</span>
+          <h1 className="font-bold text-base text-[var(--ledger-ink)] leading-tight truncate">
+            {currentBreadcrumb.sub}
           </h1>
           <Badge
             variant="outline"
@@ -303,14 +316,33 @@ export function DashboardHeader({
       </div>
 
       {/* Right Controls */}
-      <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        {/* Status Pill Telegram (Sesuai Role UI Showcase) */}
+        {staffId && onOpenTelegramConnect ? (
+          <button
+            type="button"
+            onClick={onOpenTelegramConnect}
+            className={`inline-flex items-center h-7 px-2 rounded-full border text-[11px] font-semibold shrink-0 transition-colors ${
+              isTgActive
+                ? "border-[var(--signal-cleared-border)] bg-[var(--signal-cleared-soft)] text-[var(--signal-cleared)]"
+                : "border-[var(--signal-unpaid-border)] bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)]"
+            }`}
+          >
+            {isTgActive ? "TG Aktif" : "TG Wajib"}
+          </button>
+        ) : (
+          <span className="hidden sm:inline-flex items-center h-7 px-2 rounded-full border border-[var(--signal-cleared-border)] bg-[var(--signal-cleared-soft)] text-[var(--signal-cleared)] text-[11px] font-semibold shrink-0">
+            TG Aktif
+          </span>
+        )}
+
         {/* Multi-Month Range & Year Picker Popover */}
         <Popover open={isPeriodOpen} onOpenChange={setIsPeriodOpen}>
           <PopoverTrigger asChild>
             <Button
               variant="outline"
               size="sm"
-              className="h-9 px-2 sm:px-3 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-xs font-semibold text-[var(--ledger-ink)] gap-1 sm:gap-1.5 hover:bg-[var(--ledger-recessed)]"
+              className={`${showMobilePeriod ? "inline-flex" : "hidden sm:inline-flex"} h-9 px-2 sm:px-3 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-xs font-semibold text-[var(--ledger-ink)] gap-1 sm:gap-1.5 hover:bg-[var(--ledger-recessed)]`}
             >
               <Calendar className="w-3.5 h-3.5 text-[var(--brand-accent-ink)] shrink-0" />
               {month === effectiveMonthEnd ? (
@@ -695,12 +727,12 @@ export function DashboardHeader({
         {/* Background Action Queue Popover (Owner only) */}
         {isOwnerRole && <BackgroundQueuePopover />}
 
-        {/* Theme Dark/Light Mode Toggle */}
+        {/* Theme Dark/Light Mode Toggle (Desktop/Tablet) */}
         <Button
           variant="outline"
           size="sm"
           onClick={onToggleDarkMode}
-          className="h-9 w-9 p-0 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)] hover:bg-[var(--ledger-recessed)]"
+          className="hidden sm:inline-flex h-9 w-9 p-0 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)] hover:bg-[var(--ledger-recessed)]"
           title={isDarkMode ? "Beralih ke Mode Terang" : "Beralih ke Mode Gelap"}
           aria-label={isDarkMode ? "Beralih ke Mode Terang" : "Beralih ke Mode Gelap"}
         >
@@ -730,7 +762,7 @@ export function DashboardHeader({
                 {username || currentRoleBadge.label}
               </div>
               <div className="text-[11px] font-medium text-[var(--ledger-muted)]">
-                {currentRoleBadge.label}
+                {currentRoleBadge.label} · {roleMeta.badge}
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
@@ -746,6 +778,10 @@ export function DashboardHeader({
                 <span>Sidik Jari / Passkey</span>
               </DropdownMenuItem>
             )}
+            <DropdownMenuItem onClick={onToggleDarkMode} className="gap-2 cursor-pointer">
+              {isDarkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              <span>{isDarkMode ? "Mode Terang" : "Mode Gelap"}</span>
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
               onClick={onLogout}

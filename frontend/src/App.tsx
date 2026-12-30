@@ -103,6 +103,7 @@ import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
 import { DashboardSidebar } from "@/components/dashboard-01/dashboard-sidebar";
 import { DashboardHeader } from "@/components/dashboard-01/dashboard-header";
 import { MobileBottomNav } from "@/components/dashboard-01/MobileBottomNav";
+import { RoleQuickActionStrip } from "@/components/dashboard/RoleQuickActionStrip";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast, Toaster } from "sonner";
@@ -1265,6 +1266,34 @@ function MainDashboardApp() {
                 </div>
               </div>
             )}
+            <RoleQuickActionStrip
+              userRole={userRole}
+              activeTab={activeTab as AppTab}
+              pendingApprovalCount={requestStatsData?.pending || 0}
+              purchasingReadyCount={requestStatsData?.approved || 0}
+              draftWarningCount={draftWarningCount}
+              isDraftFilterActive={reviewStatusFilter === "DRAFT_WARNING"}
+              totalPengeluaran={reportData?.total_pengeluaran || 0}
+              expenseCount={reportData?.expense_count || 0}
+              unpaidCount={reportData?.list_hutang?.length || 0}
+              unpaidTotal={totalUnpaidNominal}
+              onNavigate={(t) => handleTabChange(t)}
+              onOpenQrScanner={() => setIsQrScannerOpen(true)}
+              onOpenAddExpense={() => {
+                setEditingExpense(null);
+                setRepeatingExpense(null);
+                setIsFormOpen(true);
+              }}
+              onToggleDraftFilter={() => {
+                setReviewStatusFilter((prev) =>
+                  prev === "DRAFT_WARNING" ? "" : "DRAFT_WARNING"
+                );
+                setPage(1);
+                if (activeTab !== "transactions") {
+                  navigate("/transactions");
+                }
+              }}
+            />
             {/* Hub 1: Kas & Pengeluaran */}
             {isCashflowActive && (
               <React.Suspense fallback={<TabLoadingFallback />}>
