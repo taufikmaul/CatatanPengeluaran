@@ -41,6 +41,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { AdaptiveSelect, type SelectOptionItem } from "@/components/ui/searchable-select";
 import {
   AlertCircle,
   Boxes,
@@ -155,7 +156,7 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
       if (typeFilter !== "all" && r.rack_type !== typeFilter) return false;
       if (zoneFilter !== "all" && r.zone !== zoneFilter) return false;
       if (q) {
-        const hay = `${r.code} ${r.name} ${r.zone} ${(r.item_names || []).join(" ")}`.toLowerCase();
+        const hay = `${r.code} ${r.name} ${r.zone} ${r.asset_code || ""} ${r.asset_name || ""} ${(r.item_names || []).join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -297,6 +298,23 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
       return next;
     });
   };
+
+  const assetSelectOptions = useMemo<SelectOptionItem[]>(() => {
+    return [
+      {
+        value: "none",
+        label: "Rak Manual (Tanpa Tautan Aset)",
+        sublabel: "Buat kode & nama rak sendiri",
+      },
+      ...assetCandidates.map((a) => ({
+        value: String(a.id),
+        label: `${a.name}`,
+        sublabel: `${a.asset_code} · ${a.location}${a.brand_model ? ` · ${a.brand_model}` : ""}`,
+        badge: a.linked_rack_count > 0 ? a.linked_rack_codes.join(", ") : a.asset_group,
+        keywords: `${a.asset_code} ${a.name} ${a.asset_group} ${a.location} ${a.brand_model || ""}`,
+      })),
+    ];
+  }, [assetCandidates]);
 
   const unassignedItems = unassignedQuery.data || [];
 
@@ -592,33 +610,35 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
             }}
             className="space-y-3"
           >
-            {assetCandidates.length > 0 && (
-              <div className="space-y-1">
-                <Label className="text-xs flex items-center gap-1.5">
-                  <Landmark className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
-                  Pilih dari Aset Fisik (opsional)
-                </Label>
-                <Select value={selectedAssetId} onValueChange={handleSelectAssetForRack}>
-                  <SelectTrigger className="h-10 rounded-xl text-xs">
-                    <SelectValue placeholder="Pilih chiller, showcase, atau rak aset..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none" className="text-xs">
-                      Rak Manual (Tanpa Tautan Aset)
-                    </SelectItem>
-                    {assetCandidates.map((a) => (
-                      <SelectItem key={a.id} value={String(a.id)} className="text-xs">
-                        [{a.asset_code}] {a.name} · {a.location}
-                        {a.linked_rack_count > 0 ? ` (${a.linked_rack_codes.join(", ")})` : ""}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-[10.5px] leading-snug text-[var(--ledger-muted)]">
-                  Pilih chiller, showcase, freezer, atau rak aset sebagai tempat bahan, kemasan, atau produk.
-                </p>
-              </div>
-            )}
+            <div className="space-y-1">
+              <Label className="text-xs flex items-center gap-1.5">
+                <Landmark className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
+                Pilih dari Aset Fisik (opsional)
+              </Label>
+              {assetCandidatesQuery.isLoading ? (
+                <div className="h-10 rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-canvas)] px-3 flex items-center text-xs text-[var(--ledger-muted)]">
+                  Memuat daftar aset...
+                </div>
+              ) : assetCandidates.length > 0 ? (
+                <AdaptiveSelect
+                  value={selectedAssetId}
+                  onValueChange={handleSelectAssetForRack}
+                  options={assetSelectOptions}
+                  searchable={true}
+                  placeholder="Pilih chiller, showcase, atau rak aset..."
+                  searchPlaceholder="Cari kode aset, nama, lokasi, atau merk..."
+                  emptyText="Aset fisik tidak ditemukan."
+                  triggerClassName="h-10 rounded-xl text-xs"
+                />
+              ) : (
+                <div className="rounded-xl border border-dashed border-[color:var(--ledger-hairline)] bg-[var(--ledger-canvas)] px-3 py-2 text-[11px] leading-snug text-[var(--ledger-muted)]">
+                  Belum ada aset fisik aktif di Inventaris Aset. Anda tetap bisa buat rak manual di bawah.
+                </div>
+              )}
+              <p className="text-[10.5px] leading-snug text-[var(--ledger-muted)]">
+                Cari &amp; pilih chiller, showcase, freezer, atau rak aset sebagai tempat bahan, kemasan, atau produk.
+              </p>
+            </div>
 
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1">

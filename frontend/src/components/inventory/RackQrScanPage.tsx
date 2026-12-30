@@ -25,6 +25,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { AdaptiveSelect } from "@/components/ui/searchable-select";
 import {
   AlertCircle,
   ArrowLeft,
@@ -598,18 +599,21 @@ export const RackQrScanPage: React.FC<RackQrScanPageProps> = ({
               {activeTx.action === "pindah" && (
                 <div className="space-y-1">
                   <Label className="text-xs">Rak Tujuan</Label>
-                  <Select value={targetRackId} onValueChange={setTargetRackId}>
-                    <SelectTrigger className="h-11 rounded-xl text-xs">
-                      <SelectValue placeholder="Pilih rak tujuan..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {other_racks.map((r) => (
-                        <SelectItem key={r.id} value={String(r.id)} className="text-xs">
-                          [{r.code}] {r.name} ({r.zone})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <AdaptiveSelect
+                    value={targetRackId}
+                    onValueChange={setTargetRackId}
+                    options={other_racks.map((r) => ({
+                      value: String(r.id),
+                      label: `[${r.code}] ${r.name}`,
+                      sublabel: `Zona: ${r.zone}`,
+                      keywords: `${r.code} ${r.name} ${r.zone}`,
+                    }))}
+                    searchable={true}
+                    placeholder="Pilih rak tujuan..."
+                    searchPlaceholder="Cari kode, nama rak, atau zona..."
+                    emptyText="Rak tujuan tidak ditemukan."
+                    triggerClassName="h-11 rounded-xl text-xs"
+                  />
                 </div>
               )}
 
