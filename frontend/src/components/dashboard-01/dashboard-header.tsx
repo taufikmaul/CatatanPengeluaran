@@ -20,6 +20,8 @@ import {
   PenTool,
   Briefcase,
   Scale,
+  Fingerprint,
+  Send,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -56,6 +58,11 @@ export interface DashboardHeaderProps {
   onYearChange: (year: number) => void;
   onOpenAddExpense: () => void;
   userRole?: string | null;
+  username?: string | null;
+  staffId?: number | null;
+  telegramConnected?: boolean;
+  onOpenTelegramConnect?: () => void;
+  onOpenPasskeyManager?: () => void;
   unpaidCount?: number;
   unpaidTotal?: number;
   reimburseCount?: number;
@@ -91,6 +98,11 @@ export function DashboardHeader({
   onYearChange,
   onOpenAddExpense,
   userRole,
+  username,
+  staffId,
+  telegramConnected = false,
+  onOpenTelegramConnect,
+  onOpenPasskeyManager,
   unpaidCount = 0,
   unpaidTotal = 0,
   reimburseCount = 0,
@@ -244,26 +256,15 @@ export function DashboardHeader({
 
   return (
     <header className="sticky top-0 z-20 flex h-14 md:h-16 shrink-0 items-center justify-between border-b border-[var(--ledger-hairline)] bg-[var(--ledger-surface)]/95 px-2.5 sm:px-5 backdrop-blur-md transition-colors duration-150 md:px-6">
-      {/* Left: Sidebar Trigger & Breadcrumb */}
+      {/* Left: Sidebar Trigger (Desktop only, PWA mobile nav stays in footer) & Title */}
       <div className="flex items-center gap-2 sm:gap-3 min-w-0">
         <Tooltip>
           <TooltipTrigger asChild>
             <SidebarTrigger
-              aria-label={
-                isMobile
-                  ? "Buka menu navigasi"
-                  : isSidebarExpanded
-                  ? "Lipat sidebar"
-                  : "Buka sidebar"
-              }
-              className="h-9 w-9 max-md:h-11 max-md:w-auto max-md:px-2.5 gap-1.5 shrink-0 rounded-xl border border-[var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-muted)] hover:bg-[var(--ledger-recessed)] hover:text-[var(--ledger-ink)]"
+              aria-label={isSidebarExpanded ? "Lipat sidebar" : "Buka sidebar"}
+              className="hidden md:inline-flex h-9 w-9 shrink-0 rounded-xl border border-[var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-muted)] hover:bg-[var(--ledger-recessed)] hover:text-[var(--ledger-ink)]"
             >
-              {isMobile ? (
-                <>
-                  <PanelLeft className="h-4 w-4 shrink-0" />
-                  <span className="text-xs font-semibold text-[var(--ledger-ink)]">Menu</span>
-                </>
-              ) : isSidebarExpanded ? (
+              {isSidebarExpanded ? (
                 <PanelLeftClose className="h-4 w-4" />
               ) : (
                 <PanelLeftOpen className="h-4 w-4" />
@@ -281,7 +282,7 @@ export function DashboardHeader({
             </div>
           </TooltipContent>
         </Tooltip>
-        <Separator orientation="vertical" className="hidden h-5 shrink-0 bg-[var(--ledger-hairline)] sm:block" />
+        <Separator orientation="vertical" className="hidden md:block h-5 shrink-0 bg-[var(--ledger-hairline)]" />
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="text-xs font-semibold text-[var(--ledger-muted)] hidden lg:inline shrink-0">
             {currentBreadcrumb.hub}
@@ -709,6 +710,52 @@ export function DashboardHeader({
             <Moon className="w-4 h-4 text-[var(--ledger-muted)]" />
           )}
         </Button>
+
+        {/* Mobile Account Avatar Popover (tanpa navigasi menu; menu PWA tetap di footer) */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label="Akun & Keluar"
+              className="md:hidden h-9 w-9 p-0 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)] font-bold text-xs shrink-0"
+            >
+              {(username || currentRoleBadge.label || "CK").slice(0, 2).toUpperCase()}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56">
+            <DropdownMenuLabel className="space-y-0.5">
+              <div className="text-xs font-bold text-[var(--ledger-ink)] truncate">
+                {username || currentRoleBadge.label}
+              </div>
+              <div className="text-[11px] font-medium text-[var(--ledger-muted)]">
+                {currentRoleBadge.label}
+              </div>
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            {staffId && onOpenTelegramConnect && (
+              <DropdownMenuItem onClick={onOpenTelegramConnect} className="gap-2 cursor-pointer">
+                <Send className="w-3.5 h-3.5" />
+                <span>{telegramConnected ? "Telegram Terhubung" : "Hubungkan Telegram"}</span>
+              </DropdownMenuItem>
+            )}
+            {onOpenPasskeyManager && (
+              <DropdownMenuItem onClick={onOpenPasskeyManager} className="gap-2 cursor-pointer">
+                <Fingerprint className="w-3.5 h-3.5" />
+                <span>Sidik Jari / Passkey</span>
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onClick={onLogout}
+              className="gap-2 text-[var(--signal-unpaid)] focus:text-[var(--signal-unpaid)] cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Keluar Akun</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
 
         {/* Primary Action Button (Desktop/Tablet only, on mobile FAB is used) */}
         {canAddExpense && (

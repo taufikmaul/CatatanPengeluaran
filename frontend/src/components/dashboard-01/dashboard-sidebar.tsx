@@ -395,9 +395,9 @@ export function DashboardSidebar({
         handleSelectTab(
           isCashflowActive
             ? (activeTab as SelectableDashboardTab)
-            : isPurchasing || isAdminInput
-            ? "transactions"
-            : "overview"
+            : isOwner
+            ? "overview"
+            : "transactions"
         ),
     });
   }

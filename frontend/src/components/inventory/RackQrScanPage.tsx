@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { executeRackTransaction, getRackByQrToken } from "@/lib/api";
+import { canRoleAccessRackQr } from "@/lib/roleAccess";
 import { formatDateId, formatUnitShort } from "@/lib/formatters";
 import type { RackActionType, StorageRackItem } from "@/types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -141,7 +142,7 @@ export const RackQrScanPage: React.FC<RackQrScanPageProps> = ({
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["rack-qr-detail", qrToken],
     queryFn: () => getRackByQrToken(qrToken, 50),
-    enabled: isAuthenticated,
+    enabled: isAuthenticated && canRoleAccessRackQr(userRole),
     retry: 1,
   });
 

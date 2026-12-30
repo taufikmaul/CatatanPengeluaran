@@ -16,7 +16,7 @@ from app.services.staff_activity_notifier import notify_staff_activity
 
 router = APIRouter(prefix="/racks", tags=["racks"])
 
-RACK_READ_ROLES = Depends(require_roles("admin", "manager", "warehouse", "staff", "purchasing", "accountant"))
+RACK_READ_ROLES = Depends(require_roles("admin", "manager", "warehouse", "staff", "purchasing"))
 RACK_MANAGE_ROLES = Depends(require_roles("admin", "manager", "warehouse"))
 RACK_TRANSACT_ROLES = Depends(require_roles("admin", "manager", "warehouse", "staff"))
 

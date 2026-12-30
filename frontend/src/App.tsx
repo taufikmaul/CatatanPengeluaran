@@ -25,6 +25,12 @@ import { ExpenseViewMode } from "@/components/common/InvoiceGroupShared";
 import { Spinner } from "@/components/ui/spinner";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { getEffectiveSearchQuery } from "@/lib/searchHighlight";
+import {
+  AppTab,
+  canRoleAccessRackQr,
+  getDefaultHomeRoute,
+  isTabAllowedForRole,
+} from "@/lib/roleAccess";
 
 // Lazy-loaded dashboard sections, tabs & heavy modals untuk optimasi chunk size & fast initial paint
 const StatCards = React.lazy(() => import("@/components/dashboard/StatCards").then(m => ({ default: m.StatCards })));
@@ -148,7 +154,7 @@ function RackQrRouteView({ qrToken }: { qrToken: string }) {
   const queryClient = useQueryClient();
   const [loginPromptOpen, setLoginPromptOpen] = useState(false);
   const [tgDialogOpen, setTgDialogOpen] = useState(false);
-  const { data: authData, refetch: refetchAuth } = useQuery<{
+  const { data: authData, isLoading: isAuthLoading, refetch: refetchAuth } = useQuery<{
     authenticated: boolean;
     role?: string | null;
     staff_id?: number | null;
@@ -170,8 +176,11 @@ function RackQrRouteView({ qrToken }: { qrToken: string }) {
       setLoginPromptOpen(true);
     } else if (authData?.authenticated) {
       setLoginPromptOpen(false);
+      if (!canRoleAccessRackQr(authData.role)) {
+        navigate(getDefaultHomeRoute(authData.role), { replace: true });
+      }
     }
-  }, [authData]);
+  }, [authData, navigate]);
 
   const needsTelegramConnect = Boolean(
     authData?.authenticated &&
@@ -179,6 +188,10 @@ function RackQrRouteView({ qrToken }: { qrToken: string }) {
       authData?.require_telegram_link !== false &&
       !authData?.telegram_connected
   );
+
+  if (isAuthLoading || (authData?.authenticated && !canRoleAccessRackQr(authData.role))) {
+    return <TabLoadingFallback />;
+  }
 
   return (
     <React.Suspense fallback={<TabLoadingFallback />}>
@@ -191,7 +204,9 @@ function RackQrRouteView({ qrToken }: { qrToken: string }) {
         onOpenTelegramConnect={() => setTgDialogOpen(true)}
         onRequireLogin={() => setLoginPromptOpen(true)}
         onBackToDashboard={
-          authData?.authenticated ? () => navigate("/stok-bahan") : undefined
+          authData?.authenticated
+            ? () => navigate(getDefaultHomeRoute(authData?.role), { replace: true })
+            : undefined
         }
       />
       {tgDialogOpen && (
@@ -520,7 +535,7 @@ function MainDashboardApp() {
   }, [queryClient]);
 
   // 1. Auth Status Query
-  const { data: authData, refetch: refetchAuth } = useQuery({
+  const { data: authData, isLoading: isAuthLoading, refetch: refetchAuth } = useQuery({
     queryKey: ["auth-status"],
     queryFn: async () => {
       const res = await api.get("/auth/status");
@@ -548,6 +563,8 @@ function MainDashboardApp() {
   const isPurchasing = userRole === "purchasing";
   const isAdminInput = userRole === "admin_input";
   const isAccountant = userRole === "accountant";
+  const isRouteAllowedForCurrentRole =
+    !authData?.authenticated || isTabAllowedForRole(userRole, activeTab as AppTab);
 
   const canDelete = authData?.permissions?.can_delete ?? isOwner;
   const canViewCharts = authData?.permissions?.can_view_charts ?? (isOwner || isAccountant);
@@ -561,73 +578,28 @@ function MainDashboardApp() {
       !authData?.telegram_connected
   );
 
-  // Proteksi navigasi & pembatasan menu sesuai role -> arahkan ke halaman khusus tiap user
+  // Proteksi navigasi strict allowlist sesuai role -> replace history agar tombol Back tidak balik ke rute terlarang
   useEffect(() => {
     if (!authData?.authenticated) return;
-
-    if (
-      (isStaff || isManager) &&
-      activeTab !== "stok-bahan" &&
-      activeTab !== "requests" &&
-      activeTab !== "gudang" &&
-      activeTab !== "produksi" &&
-      activeTab !== "opname-etalase" &&
-      activeTab !== "master" &&
-      activeTab !== "menus" &&
-      activeTab !== "inventaris"
-    ) {
-      navigate(`/stok-bahan${location.search}`, { replace: true });
-    } else if (
-      isWarehouse &&
-      activeTab !== "gudang" &&
-      activeTab !== "stok-bahan" &&
-      activeTab !== "produksi" &&
-      activeTab !== "opname-etalase" &&
-      activeTab !== "master" &&
-      activeTab !== "inventaris"
-    ) {
-      navigate(`/gudang${location.search}`, { replace: true });
-    } else if (
-      isPurchasing &&
-      activeTab !== "purchasing" &&
-      activeTab !== "requests" &&
-      activeTab !== "stok-bahan" &&
-      activeTab !== "transactions" &&
-      activeTab !== "suppliers" &&
-      activeTab !== "supplier-detail" &&
-      activeTab !== "master" &&
-      activeTab !== "menus"
-    ) {
-      navigate(`/purchasing${location.search}`, { replace: true });
-    } else if (
-      isAdminInput &&
-      (activeTab === "config" ||
-        activeTab === "users" ||
-        activeTab === "accounting" ||
-        activeTab === "laporan-umum" ||
-        activeTab === "approval" ||
-        activeTab === "purchasing" ||
-        activeTab === "gudang" ||
-        activeTab === "suppliers" ||
-        activeTab === "supplier-detail" ||
-        activeTab === "master" ||
-        activeTab === "unpaid" ||
-        activeTab === "ai-chat")
-    ) {
-      navigate("/transactions");
-    } else if (
-      isAccountant &&
-      (activeTab === "config" ||
-        activeTab === "users" ||
-        activeTab === "approval" ||
-        activeTab === "purchasing" ||
-        activeTab === "gudang" ||
-        activeTab === "requests" ||
-        activeTab === "ai-chat")
-    ) {
-      navigate("/accounting");
+    if (!isTabAllowedForRole(userRole, activeTab as AppTab)) {
+      const homeRoute = getDefaultHomeRoute(userRole);
+      const keepSearch =
+        (isStaff || isManager || isWarehouse || isPurchasing) && location.search
+          ? location.search
+          : "";
+      navigate(`${homeRoute}${keepSearch}`, { replace: true });
     }
-  }, [authData?.authenticated, userRole, activeTab, isStaff, isManager, isWarehouse, isPurchasing, isAdminInput, isAccountant, navigate]);
+  }, [
+    authData?.authenticated,
+    userRole,
+    activeTab,
+    isStaff,
+    isManager,
+    isWarehouse,
+    isPurchasing,
+    location.search,
+    navigate,
+  ]);
 
   // Deep-link spesifik transaksi dari Telegram (?expense_id=... atau ?confirm_unit=...)
   useEffect(() => {
@@ -1148,7 +1120,10 @@ function MainDashboardApp() {
     try {
       await api.post("/auth/logout");
       toast.success("Anda telah keluar akun");
-      refetchAuth();
+      await queryClient.cancelQueries();
+      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth-status" });
+      navigate("/", { replace: true });
+      await refetchAuth();
       setIsLoginOpen(true);
     } catch {
       window.location.reload();
@@ -1245,6 +1220,11 @@ function MainDashboardApp() {
               setIsFormOpen(true);
             }}
             userRole={userRole}
+            username={authData?.staff_name || authData?.user || authData?.username}
+            staffId={authData?.staff_id}
+            telegramConnected={Boolean(authData?.telegram_connected)}
+            onOpenTelegramConnect={() => setIsTelegramConnectOpen(true)}
+            onOpenPasskeyManager={() => setIsPasskeyManagerOpen(true)}
             unpaidCount={reportData?.list_hutang?.length || 0}
             unpaidTotal={totalUnpaidNominal}
             reimburseCount={reportData?.reimburse_pending_count || 0}
@@ -1261,6 +1241,10 @@ function MainDashboardApp() {
 
           {/* Main Content Area */}
           <main className="w-full min-w-0 max-w-[1920px] mx-auto px-2.5 sm:px-5 md:px-6 py-2.5 sm:py-4 max-md:pb-[calc(5.25rem+env(safe-area-inset-bottom))] space-y-3 sm:space-y-4">
+            {isAuthLoading || !authData?.authenticated || !isRouteAllowedForCurrentRole ? (
+              <TabLoadingFallback />
+            ) : (
+            <>
             {needsTelegramConnect && (
               <div className="p-3.5 rounded-xl border border-[var(--signal-dp-border)] bg-[var(--signal-dp-soft)] text-[var(--signal-dp)] space-y-2.5">
                 <div className="space-y-0.5">
@@ -2572,6 +2556,8 @@ function MainDashboardApp() {
                 />
               </React.Suspense>
             )}
+            </>
+            )}
           </main>
         </SidebarInset>
 
@@ -2940,9 +2926,15 @@ function MainDashboardApp() {
           <React.Suspense fallback={null}>
             <LoginModal
               isOpen={isLoginOpen}
-              onSuccess={() => {
+              onSuccess={async () => {
                 setIsLoginOpen(false);
-                refetchAuth();
+                await queryClient.cancelQueries();
+                queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth-status" });
+                const refreshed = await refetchAuth();
+                const nextRole = refreshed.data?.role;
+                if (refreshed.data?.authenticated && !isTabAllowedForRole(nextRole, activeTab as AppTab)) {
+                  navigate(getDefaultHomeRoute(nextRole), { replace: true });
+                }
                 refetchReport();
                 refetchExpenses();
                 queryClient.invalidateQueries({ queryKey: ["bank-accounts"] });

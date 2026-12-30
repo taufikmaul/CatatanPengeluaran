@@ -216,13 +216,16 @@ async def test_rbac_matrix_for_accountant_manager_staff_and_admin_input(client, 
     assert (await client.get("/api/v1/accounting-entries", headers=acc_headers)).status_code == 200
     assert (await client.get("/api/v1/staff", headers=acc_headers)).status_code == 403
     assert (await client.get("/api/v1/config", headers=acc_headers)).status_code == 403
+    assert (await client.get("/api/v1/racks", headers=acc_headers)).status_code == 403
 
-    # Admin Akuntan (admin_input) bisa transaksi, ditolak di laporan akuntansi & jurnal penyesuaian
+    # Admin Akuntan (admin_input) bisa transaksi, ditolak di laporan akuntansi, jurnal penyesuaian & rak
     assert (await client.get("/api/v1/accounting-entries", headers=adm_in_headers)).status_code == 200
     assert (await client.get("/api/v1/reports/accounting", headers=adm_in_headers)).status_code == 403
     assert (await client.get("/api/v1/journal-adjustments", headers=adm_in_headers)).status_code == 403
+    assert (await client.get("/api/v1/racks", headers=adm_in_headers)).status_code == 403
 
-    # Staff & Manager bisa akses penerimaan barang & produksi, ditolak di laporan keuangan & staff management
+    # Staff & Manager bisa akses penerimaan barang, produksi & rak QR, ditolak di laporan keuangan & staff management
+    assert (await client.get("/api/v1/racks", headers=staff_headers)).status_code == 200
     assert (await client.get("/api/v1/requests/warehouse/incoming", headers=staff_headers)).status_code == 200
     assert (await client.get("/api/v1/production/entries", headers=staff_headers)).status_code == 200
     assert (await client.get("/api/v1/opname-etalase/skus", headers=staff_headers)).status_code == 200

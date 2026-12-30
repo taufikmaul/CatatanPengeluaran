@@ -219,11 +219,11 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           onClick: () => onTabChange("requests"),
         },
         {
-          id: "master",
-          label: "Katalog",
+          id: "menus",
+          label: "Produk & Aset",
           icon: Store,
-          isActive: activeTab === "master" || activeTab === "suppliers",
-          onClick: () => onTabChange("master"),
+          isActive: activeTab === "menus" || activeTab === "inventaris",
+          onClick: () => onTabChange("menus"),
         },
       ];
     }
@@ -238,11 +238,16 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           onClick: () => onTabChange("accounting"),
         },
         {
-          id: "overview",
+          id: "transactions",
           label: "Kas",
           icon: LayoutDashboard,
-          isActive: activeTab === "overview" || activeTab === "transactions",
-          onClick: () => onTabChange("overview"),
+          isActive:
+            activeTab === "transactions" ||
+            activeTab === "incoming" ||
+            activeTab === "tukar-cash-ongkir" ||
+            activeTab === "bank-transfers" ||
+            activeTab === "transaksi-lanjutan",
+          onClick: () => onTabChange("transactions"),
         },
         {
           id: "unpaid",
