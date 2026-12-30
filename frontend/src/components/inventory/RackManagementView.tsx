@@ -5,6 +5,7 @@ import {
   createRack,
   getRackDetail,
   getStorefrontSkus,
+  listRackAssetCandidates,
   listRacks,
   listUnassignedMaterials,
   setRackItems,
@@ -12,6 +13,7 @@ import {
 } from "@/lib/api";
 import type {
   MasterItem,
+  RackAssetCandidate,
   RackType,
   RackZone,
   StorageRackSummary,
@@ -22,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
@@ -41,8 +44,9 @@ import {
 import {
   AlertCircle,
   Boxes,
-  Check,
   ExternalLink,
+  Landmark,
+  Layers,
   ListChecks,
   Package,
   Pencil,
@@ -83,6 +87,7 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
   // Create / Edit Rack dialog
   const [rackModalOpen, setRackModalOpen] = useState(false);
   const [editingRack, setEditingRack] = useState<StorageRackSummary | null>(null);
+  const [selectedAssetId, setSelectedAssetId] = useState<string>("none");
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [rackType, setRackType] = useState<RackType>("material");
@@ -98,6 +103,7 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
       {
         min_qty: string;
         tracking_mode: "bom_log" | "sync_global" | "display_stock";
+        layer_label: string;
       }
     >
   >({});
@@ -110,6 +116,14 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
     queryKey: ["racks"],
     queryFn: () => listRacks({ include_inactive: false }),
   });
+
+  const assetCandidatesQuery = useQuery({
+    queryKey: ["rack-asset-candidates"],
+    queryFn: () => listRackAssetCandidates(),
+    enabled: canManageRacks,
+  });
+
+  const assetCandidates: RackAssetCandidate[] = assetCandidatesQuery.data || [];
 
   const unassignedQuery = useQuery({
     queryKey: ["unassigned-materials"],
@@ -150,6 +164,7 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
 
   const openCreateModal = () => {
     setEditingRack(null);
+    setSelectedAssetId("none");
     setCode("");
     setName("");
     setRackType("material");
@@ -160,12 +175,30 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
 
   const openEditModal = (r: StorageRackSummary) => {
     setEditingRack(r);
+    setSelectedAssetId(r.fixed_asset_id ? String(r.fixed_asset_id) : "none");
     setCode(r.code);
     setName(r.name);
     setRackType(r.rack_type);
     setZone(r.zone);
     setDescription(r.description || "");
     setRackModalOpen(true);
+  };
+
+  const handleSelectAssetForRack = (val: string) => {
+    setSelectedAssetId(val);
+    if (val === "none") return;
+    const picked = assetCandidates.find((a) => String(a.id) === val);
+    if (!picked) return;
+    if (!editingRack) {
+      if (!code.trim() || code.startsWith("AST-")) {
+        setCode(picked.asset_code);
+      }
+      if (!name.trim() || assetCandidates.some((a) => a.name === name.trim())) {
+        setName(picked.name);
+      }
+      setRackType(picked.suggested_rack_type);
+      setZone(picked.suggested_zone);
+    }
   };
 
   const openAssignModal = async (r: StorageRackSummary) => {
@@ -175,7 +208,7 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
       const detail = await getRackDetail(r.id, 5);
       const next: Record<
         number,
-        { min_qty: string; tracking_mode: "bom_log" | "sync_global" | "display_stock" }
+        { min_qty: string; tracking_mode: "bom_log" | "sync_global" | "display_stock"; layer_label: string }
       > = {};
       for (const it of detail.items || []) {
         const refId = it.master_item_id ?? it.storefront_sku_id;
@@ -183,6 +216,7 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
         next[refId] = {
           min_qty: it.min_qty !== null && it.min_qty !== undefined ? String(it.min_qty) : "",
           tracking_mode: it.tracking_mode,
+          layer_label: it.layer_label || "",
         };
       }
       setSelectedEntries(next);
@@ -193,12 +227,14 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
 
   const saveRackMutation = useMutation({
     mutationFn: () => {
+      const assetId = selectedAssetId !== "none" ? Number(selectedAssetId) : null;
       if (editingRack) {
         return updateRack(editingRack.id, {
           code: code.trim(),
           name: name.trim(),
           rack_type: rackType,
           zone,
+          fixed_asset_id: assetId,
           description: description.trim(),
         });
       }
@@ -207,6 +243,7 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
         name: name.trim(),
         rack_type: rackType,
         zone,
+        fixed_asset_id: assetId,
         description: description.trim(),
       });
     },
@@ -214,6 +251,7 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
       toast.success(editingRack ? "Data rak diperbarui." : "Rak baru berhasil dibuat.");
       setRackModalOpen(false);
       queryClient.invalidateQueries({ queryKey: ["racks"] });
+      queryClient.invalidateQueries({ queryKey: ["rack-asset-candidates"] });
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.detail || "Gagal menyimpan data rak.");
@@ -228,6 +266,7 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
         storefront_sku_id: assignRack.rack_type === "display" ? Number(idStr) : null,
         min_qty: cfg.min_qty ? Number(cfg.min_qty) : null,
         tracking_mode: cfg.tracking_mode,
+        layer_label: cfg.layer_label.trim() || null,
         sort_order: idx,
       }));
       return setRackItems(assignRack.id, { items: entries });
@@ -252,6 +291,7 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
         next[refId] = {
           min_qty: "",
           tracking_mode: assignRack?.rack_type === "display" ? "display_stock" : "bom_log",
+          layer_label: "",
         };
       }
       return next;
@@ -427,6 +467,16 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
                       <Badge variant="outline" className="text-[10px] capitalize">
                         {rack.zone}
                       </Badge>
+                      {rack.asset_code && (
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] gap-1 border-[var(--brand-soft-border)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)]"
+                          title={rack.asset_name || rack.asset_code}
+                        >
+                          <Landmark className="w-2.5 h-2.5" />
+                          {rack.asset_code}
+                        </Badge>
+                      )}
                     </div>
                     <h4 className="text-sm font-bold text-[var(--ledger-ink)] truncate">
                       {rack.name}
@@ -459,7 +509,12 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
                     </p>
                   ) : (
                     <p className="text-[11px] leading-snug text-[var(--ledger-ink)] line-clamp-3">
-                      {rack.item_names.join(" · ")}
+                      {(rack.item_entries && rack.item_entries.length > 0
+                        ? rack.item_entries.map((e) =>
+                            e.layer_label ? `[${e.layer_label}] ${e.name}` : e.name
+                          )
+                        : rack.item_names
+                      ).join(" · ")}
                     </p>
                   )}
                 </div>
@@ -537,6 +592,34 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
             }}
             className="space-y-3"
           >
+            {assetCandidates.length > 0 && (
+              <div className="space-y-1">
+                <Label className="text-xs flex items-center gap-1.5">
+                  <Landmark className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
+                  Pilih dari Aset Fisik (opsional)
+                </Label>
+                <Select value={selectedAssetId} onValueChange={handleSelectAssetForRack}>
+                  <SelectTrigger className="h-10 rounded-xl text-xs">
+                    <SelectValue placeholder="Pilih chiller, showcase, atau rak aset..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none" className="text-xs">
+                      Rak Manual (Tanpa Tautan Aset)
+                    </SelectItem>
+                    {assetCandidates.map((a) => (
+                      <SelectItem key={a.id} value={String(a.id)} className="text-xs">
+                        [{a.asset_code}] {a.name} · {a.location}
+                        {a.linked_rack_count > 0 ? ` (${a.linked_rack_codes.join(", ")})` : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-[10.5px] leading-snug text-[var(--ledger-muted)]">
+                  Pilih chiller, showcase, freezer, atau rak aset sebagai tempat bahan, kemasan, atau produk.
+                </p>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1">
                 <Label className="text-xs">Kode Rak *</Label>
@@ -659,36 +742,50 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => toggleItemSelection(item.id)}
-                      className="flex items-center gap-2.5 text-left flex-1 min-w-0"
+                    <label
+                      htmlFor={`pick-rack-item-${item.id}`}
+                      className="flex items-center gap-2.5 text-left flex-1 min-w-0 cursor-pointer"
                     >
-                      <span
-                        className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
-                          selected
-                            ? "bg-[var(--brand-accent)] border-[var(--brand-accent)] text-white"
-                            : "border-[color:var(--ledger-hairline)] bg-[var(--ledger-canvas)]"
-                        }`}
-                      >
-                        {selected && <Check className="w-3.5 h-3.5" />}
-                      </span>
+                      <Checkbox
+                        id={`pick-rack-item-${item.id}`}
+                        checked={Boolean(selected)}
+                        onCheckedChange={() => toggleItemSelection(item.id)}
+                      />
                       <div className="min-w-0">
                         <div className="font-bold text-[var(--ledger-ink)] truncate">
                           {item.title}
                         </div>
-                        <div className="text-[11px] text-[var(--ledger-muted)] truncate">
+                        <div className="text-[10.5px] text-[var(--ledger-muted)] truncate">
                           {item.subtitle}
                         </div>
                       </div>
-                    </button>
+                    </label>
                   </div>
 
                   {selected && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pl-7">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pl-6 pt-1">
+                      <div>
+                        <label className="text-[10px] font-semibold text-[var(--ledger-muted)] flex items-center gap-1 mb-0.5">
+                          <Layers className="w-3 h-3" />
+                          Layer Rak (opsional)
+                        </label>
+                        <Input
+                          value={selected.layer_label}
+                          onChange={(e) =>
+                            setSelectedEntries((prev) => ({
+                              ...prev,
+                              [item.id]: { ...prev[item.id], layer_label: e.target.value },
+                            }))
+                          }
+                          placeholder="mis: Layer 1, Atas..."
+                          list="rack-layer-presets"
+                          className="h-8 text-xs rounded-lg bg-[var(--ledger-surface)]"
+                        />
+                      </div>
+
                       <div>
                         <label className="text-[10px] font-semibold text-[var(--ledger-muted)] block mb-0.5">
-                          Batas Minimum Rak (opsional)
+                          Batas Minimum (opsional)
                         </label>
                         <Input
                           type="number"
@@ -731,7 +828,7 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
                                 Log Rak (Anti Double-Cut BOM)
                               </SelectItem>
                               <SelectItem value="sync_global" className="text-xs">
-                                Potong Stok Global Langsung (Non-BOM)
+                                Potong Stok Global (Non-BOM)
                               </SelectItem>
                             </SelectContent>
                           </Select>
@@ -742,6 +839,13 @@ export const RackManagementView: React.FC<RackManagementViewProps> = ({
                 </div>
               );
             })}
+            <datalist id="rack-layer-presets">
+              <option value="Layer 1 (Atas)" />
+              <option value="Layer 2" />
+              <option value="Layer 3" />
+              <option value="Layer 4 (Bawah)" />
+              <option value="Rak Pintu" />
+            </datalist>
           </div>
 
           <DialogFooter className="pt-2 border-t border-[color:var(--ledger-hairline)]">

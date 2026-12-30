@@ -47,7 +47,22 @@ const RackLabelCard: React.FC<RackLabelCardProps> = ({
   showActions = false,
 }) => {
   const isThermal = layoutMode === "thermal";
-  const items = rack.item_names || [];
+  const entries =
+    rack.item_entries && rack.item_entries.length > 0
+      ? rack.item_entries
+      : (rack.item_names || []).map((name) => ({ name, layer_label: null }));
+  const hasLayers = entries.some((e) => Boolean(e.layer_label?.trim()));
+  const groupedLayers = useMemo(() => {
+    if (!hasLayers) return [];
+    const map = new Map<string, string[]>();
+    for (const ent of entries) {
+      const key = ent.layer_label?.trim() || "Umum";
+      const list = map.get(key) || [];
+      list.push(ent.name);
+      map.set(key, list);
+    }
+    return Array.from(map.entries());
+  }, [entries, hasLayers]);
 
   return (
     <div
@@ -83,22 +98,38 @@ const RackLabelCard: React.FC<RackLabelCardProps> = ({
             </p>
             <p className="text-[10px] font-semibold text-slate-600 uppercase tracking-wide mt-0.5">
               Zona: {ZONE_LABELS[rack.zone] || rack.zone}
+              {rack.asset_code ? ` · Aset ${rack.asset_code}` : ""}
             </p>
           </div>
         </div>
 
-        {/* Daftar Nama Item di Bawah QR (tanpa posisi slot) */}
+        {/* Daftar Nama Item di Bawah QR (dikelompokkan per Layer bila diisi) */}
         <div className="pt-2 border-t border-slate-200 text-left">
           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-            Isi Rak ({items.length} item)
+            Isi Rak ({entries.length} item)
           </p>
-          {items.length === 0 ? (
+          {entries.length === 0 ? (
             <p className="text-[10px] italic text-slate-400">Belum ada item di-set.</p>
+          ) : hasLayers ? (
+            <div className="space-y-1.5">
+              {groupedLayers.map(([layerName, names]) => (
+                <div key={`${rack.id}-lyr-${layerName}`}>
+                  <p className="text-[10px] font-bold text-slate-700">{layerName}:</p>
+                  <ul className="text-[10.5px] text-slate-800 space-y-0.5 list-disc pl-3.5">
+                    {names.map((itemName, idx) => (
+                      <li key={`${rack.id}-${layerName}-${idx}`} className="leading-snug font-medium">
+                        {itemName}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
           ) : (
             <ul className="text-[11px] text-slate-800 space-y-0.5 list-disc pl-3.5">
-              {items.map((itemName, idx) => (
+              {entries.map((ent, idx) => (
                 <li key={`${rack.id}-lbl-${idx}`} className="leading-snug font-medium">
-                  {itemName}
+                  {ent.name}
                 </li>
               ))}
             </ul>

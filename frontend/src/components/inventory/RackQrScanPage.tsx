@@ -32,6 +32,8 @@ import {
   Boxes,
   ClipboardCheck,
   History,
+  Landmark,
+  Layers,
   Loader2,
   PackageMinus,
   PackagePlus,
@@ -116,6 +118,7 @@ export const RackQrScanPage: React.FC<RackQrScanPageProps> = ({
     item: StorageRackItem;
     action: RackActionType;
   } | null>(null);
+  const [layerFilter, setLayerFilter] = useState<string>("ALL");
 
   const [qty, setQty] = useState("1");
   const [unitSelection, setUnitSelection] = useState("");
@@ -252,6 +255,13 @@ export const RackQrScanPage: React.FC<RackQrScanPageProps> = ({
 
   const { rack, items, movements, other_racks } = data;
   const canTransact = ["admin", "manager", "warehouse", "staff"].includes(userRole || "");
+  const availableLayers = Array.from(
+    new Set(items.map((it) => (it.layer_label || "").trim()).filter(Boolean))
+  );
+  const visibleItems =
+    layerFilter === "ALL"
+      ? items
+      : items.filter((it) => (it.layer_label?.trim() || "Umum") === layerFilter);
 
   return (
     <div className="min-h-screen bg-[var(--ledger-canvas)] text-[var(--ledger-ink)] px-3 sm:px-5 pb-16">
@@ -271,10 +281,25 @@ export const RackQrScanPage: React.FC<RackQrScanPageProps> = ({
                 <Badge variant="outline" className="text-[11px] capitalize hidden xs:inline-flex sm:inline-flex">
                   Zona: {rack.zone}
                 </Badge>
+                {rack.asset_code && (
+                  <Badge
+                    variant="outline"
+                    className="text-[10.5px] gap-1 border-[var(--brand-soft-border)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)]"
+                  >
+                    <Landmark className="w-3 h-3" />
+                    {rack.asset_code}
+                  </Badge>
+                )}
               </div>
               <h1 className="text-base sm:text-xl font-extrabold text-[var(--ledger-ink)] truncate mt-0.5">
                 {rack.name}
               </h1>
+              {rack.asset_name && (
+                <p className="text-[10.5px] text-[var(--ledger-muted)] truncate">
+                  Aset: {rack.asset_name}
+                  {rack.asset_location ? ` · ${rack.asset_location}` : ""}
+                </p>
+              )}
             </div>
           </div>
 
@@ -328,12 +353,39 @@ export const RackQrScanPage: React.FC<RackQrScanPageProps> = ({
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            {items.length === 0 ? (
+            {availableLayers.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={layerFilter === "ALL" ? "default" : "outline"}
+                  onClick={() => setLayerFilter("ALL")}
+                  className="h-8 px-2.5 rounded-lg text-[11px] font-semibold shrink-0"
+                >
+                  Semua Layer ({items.length})
+                </Button>
+                {availableLayers.map((lyr) => (
+                  <Button
+                    key={lyr}
+                    type="button"
+                    size="sm"
+                    variant={layerFilter === lyr ? "default" : "outline"}
+                    onClick={() => setLayerFilter(lyr)}
+                    className="h-8 px-2.5 rounded-lg text-[11px] font-semibold gap-1 shrink-0"
+                  >
+                    <Layers className="w-3 h-3" />
+                    {lyr}
+                  </Button>
+                ))}
+              </div>
+            )}
+
+            {visibleItems.length === 0 ? (
               <div className="py-8 text-center text-[11px] leading-snug text-[var(--ledger-muted)]">
                 Rak masih kosong. Minta Staff Manager mengatur item rak.
               </div>
             ) : (
-              items.map((item) => (
+              visibleItems.map((item) => (
                 <div
                   key={item.id}
                   className="p-3.5 rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-recessed)] space-y-3"
@@ -344,6 +396,15 @@ export const RackQrScanPage: React.FC<RackQrScanPageProps> = ({
                         <span className="text-sm font-bold text-[var(--ledger-ink)]">
                           {item.item_name}
                         </span>
+                        {item.layer_label && (
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] gap-1 bg-[var(--ledger-surface)] border-[color:var(--ledger-hairline)]"
+                          >
+                            <Layers className="w-2.5 h-2.5" />
+                            {item.layer_label}
+                          </Badge>
+                        )}
                         {item.is_low_stock && (
                           <Badge
                             variant="outline"

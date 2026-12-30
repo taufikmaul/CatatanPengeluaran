@@ -26,6 +26,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database.connection import Base
 
 if TYPE_CHECKING:
+    from app.models.fixed_asset import FixedAsset
     from app.models.master_item import MasterItem
     from app.models.staff_auth import StaffAccount
     from app.models.storefront_opname import StorefrontSku
@@ -50,6 +51,12 @@ class StorageRack(Base):
     zone: Mapped[str] = mapped_column(
         String(40), nullable=False, default="gudang", server_default=text("'gudang'"), index=True
     )
+    fixed_asset_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("fixed_assets.id", name="fk_storage_racks_fixed_asset_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     qr_token: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     is_active: Mapped[bool] = mapped_column(
@@ -66,6 +73,11 @@ class StorageRack(Base):
         server_default=func.now(),
     )
 
+    fixed_asset: Mapped["FixedAsset | None"] = relationship(
+        "FixedAsset",
+        foreign_keys=[fixed_asset_id],
+        lazy="selectin",
+    )
     items: Mapped[list["StorageRackItem"]] = relationship(
         "StorageRackItem",
         back_populates="rack",
@@ -110,6 +122,7 @@ class StorageRackItem(Base):
     tracking_mode: Mapped[str] = mapped_column(
         String(20), nullable=False, default="bom_log", server_default=text("'bom_log'")
     )
+    layer_label: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
     sort_order: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )

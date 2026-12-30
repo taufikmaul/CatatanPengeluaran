@@ -47,7 +47,7 @@ import { formatRupiah, formatRupiahCompact } from "@/lib/formatters";
 import { BackgroundQueuePopover } from "@/components/common/BackgroundQueuePopover";
 
 export interface DashboardHeaderProps {
-  activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "steward" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "stok-bahan" | "config" | "ai-chat";
+  activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "steward" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "stok-bahan" | "users" | "config" | "ai-chat";
   month: number;
   monthEnd?: number;
   year: number;
@@ -155,6 +155,7 @@ export function DashboardHeader({
     produksi: "Catatan Produksi Dapur",
     "opname-etalase": "Opname Etalase Harian",
     "stok-bahan": "Stok Bahan Baku & Opname Gudang",
+    users: "Manajemen User & Hak Akses",
     config: "Konfigurasi Sistem",
     "ai-chat": "Asisten AI Keuangan",
   };
@@ -182,6 +183,7 @@ export function DashboardHeader({
     inventaris: { hub: "Katalog & Margin", sub: "Inventaris Aset", mobileSub: "Aset" },
     accounting: { hub: "Laporan & Kontrol", sub: "Laporan Akuntansi", mobileSub: "Akuntansi" },
     "laporan-umum": { hub: "Laporan & Kontrol", sub: "Laporan Umum" },
+    users: { hub: "Laporan & Kontrol", sub: "Manajemen User & Akses", mobileSub: "User & Akses" },
     config: { hub: "Laporan & Kontrol", sub: "Pengaturan Sistem", mobileSub: "Pengaturan" },
     "ai-chat": { hub: "Asisten AI", sub: "Tanya Data Keuangan", mobileSub: "Asisten AI" },
   };

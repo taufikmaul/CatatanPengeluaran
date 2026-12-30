@@ -48,6 +48,7 @@ const ExpenseFormDrawer = React.lazy(() => import("@/components/forms/ExpenseFor
 const DpPaymentModal = React.lazy(() => import("@/components/unpaid/DpPaymentModal").then(m => ({ default: m.DpPaymentModal })));
 const LoginModal = React.lazy(() => import("@/components/auth/LoginModal").then(m => ({ default: m.LoginModal })));
 const ConfigTab = React.lazy(() => import("@/components/config/ConfigTab").then(m => ({ default: m.ConfigTab })));
+const UserAccessManagementPage = React.lazy(() => import("@/components/config/UserAccessManagementPage").then(m => ({ default: m.UserAccessManagementPage })));
 const IncomingTransactionsTab = React.lazy(() => import("@/components/incoming/IncomingTransactionsTab").then(m => ({ default: m.IncomingTransactionsTab })));
 const BankTransferPanel = React.lazy(() => import("@/components/incoming/BankTransferPanel").then(m => ({ default: m.BankTransferPanel })));
 const AdvancedTransactionsPanel = React.lazy(() => import("@/components/cashflow/AdvancedTransactionsPanel").then(m => ({ default: m.AdvancedTransactionsPanel })));
@@ -252,7 +253,7 @@ function MainDashboardApp() {
   const supplierMatch = pathname.match(/^\/suppliers\/(\d+)$/);
   const selectedSupplierId = supplierMatch ? parseInt(supplierMatch[1], 10) : null;
 
-  let activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "steward" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "stok-bahan" | "config" | "ai-chat" = "overview";
+  let activeTab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "steward" | "menus" | "suppliers" | "supplier-detail" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "stok-bahan" | "users" | "config" | "ai-chat" = "overview";
   if (selectedSupplierId) {
     activeTab = "supplier-detail";
   } else if (pathname === "/suppliers") {
@@ -301,6 +302,8 @@ function MainDashboardApp() {
     activeTab = "talangan";
   } else if (pathname === "/unpaid" || pathname === "/belum-lunas" || pathname === "/hutang") {
     activeTab = "unpaid";
+  } else if (pathname === "/users" || pathname === "/staff" || pathname === "/akses") {
+    activeTab = "users";
   } else if (pathname === "/config") {
     activeTab = "config";
   } else if (pathname === "/ai-chat") {
@@ -309,7 +312,7 @@ function MainDashboardApp() {
     activeTab = "overview";
   }
 
-  const handleTabChange = (tab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "steward" | "menus" | "suppliers" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "stok-bahan" | "config" | "ai-chat") => {
+  const handleTabChange = (tab: "overview" | "transactions" | "incoming" | "accounting" | "laporan-umum" | "master" | "steward" | "menus" | "suppliers" | "inventaris" | "tukar-cash-ongkir" | "bank-transfers" | "transaksi-lanjutan" | "talangan" | "unpaid" | "requests" | "approval" | "purchasing" | "gudang" | "produksi" | "opname-etalase" | "stok-bahan" | "users" | "config" | "ai-chat") => {
     if (tab === "overview") {
       navigate("/");
     } else {
@@ -347,6 +350,7 @@ function MainDashboardApp() {
   const isGovernanceActive = [
     "accounting",
     "laporan-umum",
+    "users",
     "config",
   ].includes(activeTab);
 
@@ -598,6 +602,7 @@ function MainDashboardApp() {
     } else if (
       isAdminInput &&
       (activeTab === "config" ||
+        activeTab === "users" ||
         activeTab === "accounting" ||
         activeTab === "laporan-umum" ||
         activeTab === "approval" ||
@@ -613,6 +618,7 @@ function MainDashboardApp() {
     } else if (
       isAccountant &&
       (activeTab === "config" ||
+        activeTab === "users" ||
         activeTab === "approval" ||
         activeTab === "purchasing" ||
         activeTab === "gudang" ||
@@ -2498,6 +2504,8 @@ function MainDashboardApp() {
                   activeSubTab={
                     activeTab === "config"
                       ? "config"
+                      : activeTab === "users"
+                      ? "users"
                       : activeTab === "laporan-umum"
                       ? "laporan-umum"
                       : "accounting"
@@ -2535,6 +2543,10 @@ function MainDashboardApp() {
                       }}
                       onYearChange={setYear}
                     />
+                  )}
+
+                  {activeTab === "users" && canManageConfig && (
+                    <UserAccessManagementPage onOpenConfig={() => navigate("/config")} />
                   )}
 
                   {activeTab === "config" && canManageConfig && (

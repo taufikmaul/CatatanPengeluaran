@@ -9,13 +9,13 @@ import {
   QrCode,
   ReceiptText,
   Scale,
-  Settings2,
   ShoppingBag,
   ShoppingBasket,
   Store,
   Wallet,
   HandCoins,
   CalendarClock,
+  Users,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -311,11 +311,11 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         onClick: () => onTabChange("transactions"),
       },
       {
-        id: "config",
-        label: "Staf",
-        icon: Settings2,
-        isActive: activeTab === "config",
-        onClick: () => onTabChange("config"),
+        id: "users",
+        label: "User",
+        icon: Users,
+        isActive: activeTab === "users" || activeTab === "config",
+        onClick: () => onTabChange("users"),
       },
     ];
   })();

@@ -30,6 +30,7 @@ class RackCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=160)
     rack_type: str = Field("material")
     zone: Optional[str] = None
+    fixed_asset_id: Optional[int] = None
     description: Optional[str] = None
     is_active: bool = True
 
@@ -39,6 +40,7 @@ class RackUpdateRequest(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=160)
     rack_type: Optional[str] = None
     zone: Optional[str] = None
+    fixed_asset_id: Optional[int] = None
     description: Optional[str] = None
     is_active: Optional[bool] = None
 
@@ -49,6 +51,7 @@ class RackItemAssignIn(BaseModel):
     min_qty: Optional[float] = Field(None, ge=0)
     max_qty: Optional[float] = Field(None, ge=0)
     tracking_mode: Optional[str] = None
+    layer_label: Optional[str] = Field(None, max_length=80)
     sort_order: Optional[int] = None
 
 
@@ -93,6 +96,16 @@ async def api_list_unassigned_materials(
 ):
     items = await rack_service.get_unassigned_materials(db, search=search)
     return {"ok": True, "items": items}
+
+
+@router.get("/asset-candidates", dependencies=[RACK_READ_ROLES])
+async def api_list_asset_rack_candidates(
+    search: Optional[str] = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Daftar aset tetap aktif yang bisa dipilih sebagai lokasi rak/display bahan, kemasan, atau produk."""
+    items = await rack_service.list_asset_rack_candidates(db, search=search)
+    return {"ok": True, "assets": items}
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, dependencies=[RACK_MANAGE_ROLES])

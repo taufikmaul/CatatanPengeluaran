@@ -13,6 +13,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.fixed_asset import FixedAsset
 from app.models.inventory import InventoryMovement
 from app.models.master_item import MasterItem
 from app.models.storage_rack import RackStockMovement, StorageRack, StorageRackItem
@@ -33,6 +34,34 @@ VALID_TRACKING_MODES = {"bom_log", "sync_global", "display_stock"}
 
 def _utcnow_naive() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _infer_rack_defaults_from_asset(asset: FixedAsset) -> tuple[str, str]:
+    """Tebak tipe rak ('material'|'display') dan zona default dari profil aset fisik."""
+    name_l = (asset.name or "").lower()
+    loc_l = (asset.location or "").lower()
+    grp_l = (asset.asset_group or "").lower()
+
+    if any(k in loc_l for k in ("display", "etalase", "kasir", "outlet", "depan")):
+        zone = "display"
+    elif any(k in loc_l for k in ("packing", "kemas")):
+        zone = "packing"
+    elif any(k in loc_l for k in ("dapur", "produksi", "kitchen")):
+        zone = "dapur"
+    elif any(k in loc_l for k in ("gudang", "warehouse", "storage")):
+        zone = "gudang"
+    elif any(k in name_l for k in ("showcase", "etalase", "display")):
+        zone = "display"
+    else:
+        zone = "lainnya"
+
+    is_display_asset = any(k in name_l for k in ("showcase", "etalase", "display")) or (
+        zone == "display" and "pendingin" in grp_l
+    )
+    rack_type = "display" if is_display_asset else "material"
+    if rack_type == "display" and zone == "lainnya":
+        zone = "display"
+    return rack_type, zone
 
 
 def _to_dec(val: Any, default: str = "0") -> Decimal:
@@ -78,6 +107,7 @@ def _build_master_unit_options(mi: MasterItem) -> list[dict[str, Any]]:
 
 async def _load_rack_with_items(db: AsyncSession, *, rack_id: int | None = None, qr_token: str | None = None) -> StorageRack | None:
     stmt = select(StorageRack).options(
+        selectinload(StorageRack.fixed_asset),
         selectinload(StorageRack.items).selectinload(StorageRackItem.master_item).selectinload(MasterItem.packagings),
         selectinload(StorageRack.items).selectinload(StorageRackItem.storefront_sku),
     )
@@ -125,29 +155,113 @@ async def _get_global_stock_totals_by_master(db: AsyncSession, master_ids: list[
 def _serialize_rack_summary(rack: StorageRack) -> dict[str, Any]:
     active_items = [it for it in (rack.items or []) if it.is_active]
     item_names: list[str] = []
+    item_entries: list[dict[str, Any]] = []
     low_stock_count = 0
     for it in active_items:
+        label_name = None
         if it.item_kind == "storefront_sku" and it.storefront_sku:
-            item_names.append(it.storefront_sku.name)
+            label_name = it.storefront_sku.name
         elif it.master_item:
-            item_names.append(it.master_item.item_name)
+            label_name = it.master_item.item_name
+        if label_name:
+            item_names.append(label_name)
+            item_entries.append(
+                {
+                    "name": label_name,
+                    "layer_label": it.layer_label,
+                }
+            )
         if it.min_qty is not None and _to_dec(it.current_qty_base) <= _to_dec(it.min_qty):
             low_stock_count += 1
+    asset = getattr(rack, "fixed_asset", None)
     return {
         "id": rack.id,
         "code": rack.code,
         "name": rack.name,
         "rack_type": rack.rack_type,
         "zone": rack.zone,
+        "fixed_asset_id": rack.fixed_asset_id,
+        "asset_code": asset.asset_code if asset else None,
+        "asset_name": asset.name if asset else None,
+        "asset_group": asset.asset_group if asset else None,
+        "asset_location": asset.location if asset else None,
         "description": rack.description or "",
         "qr_token": rack.qr_token,
         "is_active": bool(rack.is_active),
         "item_count": len(active_items),
         "low_stock_count": low_stock_count,
         "item_names": item_names,
+        "item_entries": item_entries,
         "created_at": rack.created_at.isoformat() if rack.created_at else None,
         "updated_at": rack.updated_at.isoformat() if rack.updated_at else None,
     }
+
+
+async def list_asset_rack_candidates(
+    db: AsyncSession,
+    *,
+    search: str | None = None,
+) -> list[dict[str, Any]]:
+    """Daftar inventaris aset aktif (tanpa data finansial) yang dapat dipilih sebagai rak atau display."""
+    stmt = (
+        select(FixedAsset)
+        .where(
+            FixedAsset.disposed_at.is_(None),
+            func.lower(FixedAsset.status).notin_(("dihapus", "disposed", "rusak berat")),
+        )
+        .order_by(FixedAsset.asset_group.asc(), FixedAsset.asset_code.asc())
+    )
+    if search and search.strip():
+        q = f"%{search.strip()}%"
+        stmt = stmt.where(
+            or_(
+                FixedAsset.asset_code.ilike(q),
+                FixedAsset.name.ilike(q),
+                FixedAsset.asset_group.ilike(q),
+                FixedAsset.location.ilike(q),
+                FixedAsset.brand_model.ilike(q),
+            )
+        )
+    assets = (await db.execute(stmt)).scalars().all()
+    if not assets:
+        return []
+
+    linked_rows = (
+        await db.execute(
+            select(StorageRack.fixed_asset_id, StorageRack.code)
+            .where(
+                StorageRack.fixed_asset_id.is_not(None),
+                StorageRack.is_active == True,  # noqa: E712
+            )
+            .order_by(StorageRack.code.asc())
+        )
+    ).all()
+    linked_map: dict[int, list[str]] = {}
+    for aid, rcode in linked_rows:
+        if aid is not None:
+            linked_map.setdefault(int(aid), []).append(str(rcode))
+
+    candidates: list[dict[str, Any]] = []
+    for a in assets:
+        sugg_type, sugg_zone = _infer_rack_defaults_from_asset(a)
+        codes = linked_map.get(a.id, [])
+        candidates.append(
+            {
+                "id": a.id,
+                "asset_code": a.asset_code,
+                "name": a.name,
+                "asset_group": a.asset_group,
+                "brand_model": a.brand_model or "",
+                "location": a.location,
+                "condition": a.condition,
+                "status": a.status,
+                "suggested_rack_type": sugg_type,
+                "suggested_zone": sugg_zone,
+                "linked_rack_count": len(codes),
+                "linked_rack_codes": codes,
+            }
+        )
+    return candidates
 
 
 async def list_racks(
@@ -161,6 +275,7 @@ async def list_racks(
     stmt = (
         select(StorageRack)
         .options(
+            selectinload(StorageRack.fixed_asset),
             selectinload(StorageRack.items).selectinload(StorageRackItem.master_item),
             selectinload(StorageRack.items).selectinload(StorageRackItem.storefront_sku),
         )
@@ -190,6 +305,12 @@ async def create_rack(db: AsyncSession, payload: dict[str, Any]) -> StorageRack:
     name = (payload.get("name") or "").strip()
     rack_type = (payload.get("rack_type") or "material").strip().lower()
     zone = (payload.get("zone") or ("display" if rack_type == "display" else "gudang")).strip().lower()
+    fixed_asset_id = payload.get("fixed_asset_id")
+    if fixed_asset_id is not None:
+        asset = await db.get(FixedAsset, int(fixed_asset_id))
+        if not asset:
+            raise HTTPException(status_code=404, detail=f"Aset fisik #{fixed_asset_id} tidak ditemukan.")
+        fixed_asset_id = asset.id
 
     if not code or not name:
         raise HTTPException(status_code=400, detail="Kode rak dan nama rak wajib diisi.")
@@ -207,6 +328,7 @@ async def create_rack(db: AsyncSession, payload: dict[str, Any]) -> StorageRack:
         name=name,
         rack_type=rack_type,
         zone=zone,
+        fixed_asset_id=fixed_asset_id,
         description=(payload.get("description") or "").strip() or None,
         qr_token=secrets.token_hex(12),
         is_active=bool(payload.get("is_active", True)),
@@ -257,6 +379,16 @@ async def update_rack(db: AsyncSession, rack_id: int, payload: dict[str, Any]) -
 
     if "description" in payload:
         rack.description = (payload["description"] or "").strip() or None
+
+    if "fixed_asset_id" in payload:
+        raw_asset_id = payload["fixed_asset_id"]
+        if raw_asset_id is None:
+            rack.fixed_asset_id = None
+        else:
+            asset = await db.get(FixedAsset, int(raw_asset_id))
+            if not asset:
+                raise HTTPException(status_code=404, detail=f"Aset fisik #{raw_asset_id} tidak ditemukan.")
+            rack.fixed_asset_id = asset.id
 
     if "is_active" in payload and payload["is_active"] is not None:
         rack.is_active = bool(payload["is_active"])
@@ -316,6 +448,7 @@ async def set_rack_items(
 
         min_qty = _to_dec(entry["min_qty"]).quantize(Decimal("0.0001")) if entry.get("min_qty") is not None else None
         max_qty = _to_dec(entry["max_qty"]).quantize(Decimal("0.0001")) if entry.get("max_qty") is not None else None
+        layer_label = (entry.get("layer_label") or "").strip()[:80] or None
         sort_order = int(entry.get("sort_order") if entry.get("sort_order") is not None else idx)
 
         existing = existing_by_key.get(key)
@@ -324,6 +457,7 @@ async def set_rack_items(
             existing.min_qty = min_qty
             existing.max_qty = max_qty
             existing.tracking_mode = tracking_mode
+            existing.layer_label = layer_label
             existing.sort_order = sort_order
         else:
             db.add(
@@ -336,6 +470,7 @@ async def set_rack_items(
                     min_qty=min_qty,
                     max_qty=max_qty,
                     tracking_mode=tracking_mode,
+                    layer_label=layer_label,
                     sort_order=sort_order,
                     is_active=True,
                 )
@@ -452,6 +587,7 @@ async def get_rack_detail(
                 "max_qty": float(it.max_qty) if it.max_qty is not None else None,
                 "is_low_stock": bool(it.min_qty is not None and cur_qty <= _to_dec(it.min_qty)),
                 "tracking_mode": it.tracking_mode,
+                "layer_label": it.layer_label,
                 "sort_order": it.sort_order,
                 "unit_options": _build_master_unit_options(mi),
             }
@@ -477,6 +613,7 @@ async def get_rack_detail(
                 "max_qty": float(it.max_qty) if it.max_qty is not None else None,
                 "is_low_stock": bool(it.min_qty is not None and cur_qty <= _to_dec(it.min_qty)),
                 "tracking_mode": "display_stock",
+                "layer_label": it.layer_label,
                 "sort_order": it.sort_order,
                 "unit_options": [{"unit": sku.unit or "pcs", "label": sku.unit or "pcs", "packaging_id": None}],
             }

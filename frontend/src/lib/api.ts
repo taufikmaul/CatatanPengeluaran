@@ -2927,11 +2927,22 @@ export async function listUnassignedMaterials(
   return res.data.items || [];
 }
 
+export async function listRackAssetCandidates(
+  search?: string
+): Promise<import("@/types").RackAssetCandidate[]> {
+  const res = await api.get<{ ok: boolean; assets: import("@/types").RackAssetCandidate[] }>(
+    "/racks/asset-candidates",
+    { params: search ? { search } : undefined }
+  );
+  return res.data.assets || [];
+}
+
 export async function createRack(payload: {
   code: string;
   name: string;
   rack_type: import("@/types").RackType;
   zone?: import("@/types").RackZone;
+  fixed_asset_id?: number | null;
   description?: string;
   is_active?: boolean;
 }): Promise<import("@/types").RackDetailResponse> {
@@ -2946,6 +2957,7 @@ export async function updateRack(
     name?: string;
     rack_type?: import("@/types").RackType;
     zone?: import("@/types").RackZone;
+    fixed_asset_id?: number | null;
     description?: string;
     is_active?: boolean;
   }
@@ -2963,6 +2975,7 @@ export async function setRackItems(
       min_qty?: number | null;
       max_qty?: number | null;
       tracking_mode?: string;
+      layer_label?: string | null;
       sort_order?: number;
     }>;
     force_remove_nonzero?: boolean;

@@ -19,6 +19,7 @@ import {
   X,
   Fingerprint,
   QrCode,
+  Users,
   type LucideIcon,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -81,6 +82,7 @@ export type DashboardTab =
   | "produksi"
   | "opname-etalase"
   | "stok-bahan"
+  | "users"
   | "config"
   | "ai-chat";
 
@@ -507,6 +509,17 @@ export function DashboardSidebar({
               ? "accounting"
               : "config"
           ),
+      });
+    }
+
+    if (isOwner || canManageConfig) {
+      businessItems.push({
+        id: "users",
+        label: "User & Akses",
+        subtitle: "Akun Staf, Role RBAC, Passkey & Telegram",
+        icon: Users,
+        isActive: activeTab === "users",
+        onClick: () => handleSelectTab("users"),
       });
     }
 

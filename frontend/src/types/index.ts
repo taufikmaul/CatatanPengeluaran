@@ -932,18 +932,44 @@ export interface RackUnitOption {
   packaging_id?: number | null;
 }
 
+export interface RackItemLayerEntry {
+  name: string;
+  layer_label?: string | null;
+}
+
+export interface RackAssetCandidate {
+  id: number;
+  asset_code: string;
+  name: string;
+  asset_group: string;
+  brand_model?: string;
+  location: string;
+  condition: string;
+  status: string;
+  suggested_rack_type: RackType;
+  suggested_zone: RackZone;
+  linked_rack_count: number;
+  linked_rack_codes: string[];
+}
+
 export interface StorageRackSummary {
   id: number;
   code: string;
   name: string;
   rack_type: RackType;
   zone: RackZone;
+  fixed_asset_id?: number | null;
+  asset_code?: string | null;
+  asset_name?: string | null;
+  asset_group?: string | null;
+  asset_location?: string | null;
   description: string;
   qr_token: string;
   is_active: boolean;
   item_count: number;
   low_stock_count: number;
   item_names: string[];
+  item_entries?: RackItemLayerEntry[];
   created_at?: string | null;
   updated_at?: string | null;
 }
@@ -963,6 +989,7 @@ export interface StorageRackItem {
   max_qty?: number | null;
   is_low_stock: boolean;
   tracking_mode: "bom_log" | "sync_global" | "display_stock";
+  layer_label?: string | null;
   sort_order: number;
   unit_options: RackUnitOption[];
   avg_cost_base?: number;

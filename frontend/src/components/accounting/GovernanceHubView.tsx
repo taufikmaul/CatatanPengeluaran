@@ -8,9 +8,10 @@ import {
   ShieldAlert,
   Settings,
   Upload,
+  Users,
 } from "lucide-react";
 
-export type GovernanceSubTab = "accounting" | "laporan-umum" | "config";
+export type GovernanceSubTab = "accounting" | "laporan-umum" | "users" | "config";
 
 export interface GovernanceHubViewProps {
   activeSubTab: GovernanceSubTab;
@@ -81,7 +82,25 @@ export const GovernanceHubView: React.FC<GovernanceHubViewProps> = ({
             </button>
           )}
 
-          {/* Tab 3: Pengaturan Sistem */}
+          {/* Tab 3: Manajemen User & Akses */}
+          {canManageConfig && (
+            <button
+              type="button"
+              onClick={() => onSubTabChange("users")}
+              aria-current={activeSubTab === "users" ? "page" : undefined}
+              className={cn(
+                "inline-flex items-center gap-1.5 px-2.5 min-h-[44px] sm:min-h-[38px] text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset rounded-t-md",
+                activeSubTab === "users"
+                  ? "border-[var(--brand-accent-ink)] text-[var(--ledger-ink)]"
+                  : "border-transparent text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
+              )}
+            >
+              <Users className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
+              <span>User &amp; Akses</span>
+            </button>
+          )}
+
+          {/* Tab 4: Pengaturan Sistem */}
           {canManageConfig && (
             <button
               type="button"

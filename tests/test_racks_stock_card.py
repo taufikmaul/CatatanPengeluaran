@@ -9,6 +9,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import func, select
 
+from app.models.fixed_asset import FixedAsset
 from app.models.inventory import InventoryMovement
 from app.models.master_item import MasterItem, MasterItemPackaging
 from app.models.staff_auth import StaffAccount
@@ -272,3 +273,96 @@ async def test_display_rack_opname_syncs_to_daily_storefront_opname(client, db):
     ).scalar_one_or_none()
     assert sf_line is not None
     assert float(sf_line.closing_physical_qty) == 7.0
+
+
+@pytest.mark.asyncio
+async def test_asset_linked_rack_and_optional_layer_placement(client, db):
+    chiller_asset = FixedAsset(
+        asset_code="AST-2026-0009",
+        qr_token="qr-ast-chiller-9",
+        name="Chiller Showcase Utama",
+        asset_group="Pendingin & Showcase",
+        location="Area Display Depan",
+        purchase_date=date(2026, 6, 1),
+        depreciation_start_date=date(2026, 6, 1),
+        acquisition_cost=Decimal("12500000"),
+    )
+    butter = MasterItem(
+        item_name="Butter Anchor",
+        category="Bahan Kue",
+        satuan_beli="Karton",
+        satuan_ecer="Gram",
+        satuan_resep="Gram",
+        konversi_resep=1000,
+        is_stocked=True,
+    )
+    box_pkg = MasterItem(
+        item_name="Box Tart 20x20",
+        category="Kemasan",
+        satuan_beli="Pcs",
+        satuan_ecer="Pcs",
+        satuan_resep="Pcs",
+        konversi_resep=1,
+        is_stocked=True,
+    )
+    db.add_all([chiller_asset, butter, box_pkg])
+    await db.commit()
+    await db.refresh(chiller_asset)
+    await db.refresh(butter)
+    await db.refresh(box_pkg)
+
+    mgr_headers = {"Authorization": f"Bearer {create_session_token(role='manager')}"}
+
+    # 1. Manager bisa memilih aset fisik sebagai kandidat rak/display tanpa bocor nilai finansial
+    r_cand = await client.get("/api/v1/racks/asset-candidates", headers=mgr_headers)
+    assert r_cand.status_code == 200
+    cands = r_cand.json()["assets"]
+    assert len(cands) == 1
+    assert cands[0]["asset_code"] == "AST-2026-0009"
+    assert cands[0]["suggested_rack_type"] == "display"
+    assert cands[0]["suggested_zone"] == "display"
+    assert "acquisition_cost" not in cands[0]
+
+    # 2. Buat rak bahan/kemasan yang ditautkan ke asset fisik (aset chiller boleh dipakai utk bahan/kemasan)
+    r_create = await client.post(
+        "/api/v1/racks",
+        json={
+            "code": "AST-2026-0009",
+            "name": "Chiller Bahan Dapur",
+            "rack_type": "material",
+            "zone": "dapur",
+            "fixed_asset_id": chiller_asset.id,
+        },
+        headers=mgr_headers,
+    )
+    assert r_create.status_code == 201
+    rack_data = r_create.json()["rack"]
+    rack_id = rack_data["id"]
+    qr_token = rack_data["qr_token"]
+    assert rack_data["fixed_asset_id"] == chiller_asset.id
+    assert rack_data["asset_code"] == "AST-2026-0009"
+    assert rack_data["asset_name"] == "Chiller Showcase Utama"
+
+    # 3. Assign item dengan penempatan layer opsional (1 pakai layer, 1 tanpa layer)
+    r_set = await client.put(
+        f"/api/v1/racks/{rack_id}/items",
+        json={
+            "items": [
+                {"master_item_id": butter.id, "layer_label": "Layer 1 (Atas)"},
+                {"master_item_id": box_pkg.id, "layer_label": None},
+            ]
+        },
+        headers=mgr_headers,
+    )
+    assert r_set.status_code == 200
+    items_resp = {it["master_item_id"]: it for it in r_set.json()["items"]}
+    assert items_resp[butter.id]["layer_label"] == "Layer 1 (Atas)"
+    assert items_resp[box_pkg.id]["layer_label"] is None
+
+    # 4. Verifikasi QR label endpoint mengembalikan asset link + item_entries per layer
+    r_qr = await client.get(f"/api/v1/racks/label/{qr_token}", headers=mgr_headers)
+    assert r_qr.status_code == 200
+    qr_rack = r_qr.json()["rack"]
+    assert qr_rack["asset_code"] == "AST-2026-0009"
+    assert {"name": "Butter Anchor", "layer_label": "Layer 1 (Atas)"} in qr_rack["item_entries"]
+    assert {"name": "Box Tart 20x20", "layer_label": None} in qr_rack["item_entries"]
