@@ -64,7 +64,23 @@ def _to_master_item_response(m: MasterItem, h: dict | None = None) -> MasterItem
     stats = h or {}
     last_price = float(stats.get("last_unit_price") or 0.0)
     last_base_price = stats.get("last_base_unit_price")
+    raw_est = getattr(m, "estimated_price", None)
+    est_price = float(raw_est) if raw_est is not None and float(raw_est) > 0 else None
     pkg_prices = stats.get("packaging_last_prices") or {}
+
+    if last_price > 0:
+        price_source = "expense"
+        recipe_price = _compute_recipe_unit_price(last_price, m.konversi_resep, last_base_price)
+        last_price_date = stats.get("latest_price_date") or stats.get("last_date")
+    elif est_price is not None:
+        price_source = "estimated"
+        recipe_price = _compute_recipe_unit_price(est_price, m.konversi_resep, None)
+        last_price_date = None
+    else:
+        price_source = "none"
+        recipe_price = None
+        last_price_date = None
+
     return MasterItemResponse(
         id=m.id,
         item_name=m.item_name,
@@ -79,8 +95,11 @@ def _to_master_item_response(m: MasterItem, h: dict | None = None) -> MasterItem
         konversi_resep=m.konversi_resep,
         is_stocked=bool(getattr(m, "is_stocked", True)),
         min_stock=float(m.min_stock) if getattr(m, "min_stock", None) is not None else None,
-        recipe_unit_price=_compute_recipe_unit_price(last_price, m.konversi_resep, last_base_price),
+        estimated_price=est_price,
+        price_source=price_source,
+        recipe_unit_price=recipe_price,
         last_unit_price=last_price,
+        last_price_date=last_price_date,
         last_supplier=stats.get("last_supplier") or m.default_supplier or "-",
         tx_count=int(stats.get("tx_count") or 0),
         packagings=serialize_master_item_packagings(m, pkg_prices),
@@ -158,6 +177,7 @@ async def add_master_item(
         packagings=[p.model_dump() for p in payload.packagings] if payload.packagings is not None else None,
         is_stocked=payload.is_stocked,
         min_stock=payload.min_stock,
+        estimated_price=payload.estimated_price,
     )
     await db.commit()
     await db.refresh(item, ["packagings"])
@@ -419,6 +439,11 @@ async def update_master_item(
             item.min_stock = Decimal(str(round(float(payload.min_stock), 4)))
         else:
             item.min_stock = None
+    if "estimated_price" in payload.model_fields_set:
+        if payload.estimated_price is not None and float(payload.estimated_price) > 0:
+            item.estimated_price = Decimal(str(round(float(payload.estimated_price), 2)))
+        else:
+            item.estimated_price = None
     if "packagings" in payload.model_fields_set and payload.packagings is not None:
         await sync_master_item_packagings(
             db,

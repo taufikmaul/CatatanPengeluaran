@@ -27,6 +27,8 @@ class MasterItem(Base):
     konversi_resep: Mapped[float | None] = mapped_column(Float, nullable=True)
     is_stocked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"), index=True)
     min_stock: Mapped[Decimal | None] = mapped_column(Numeric(14, 4), nullable=True, default=None)
+    # Harga perkiraan beli (dipakai saat belum ada transaksi belanja/latest price)
+    estimated_price: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     packagings: Mapped[list["MasterItemPackaging"]] = relationship(

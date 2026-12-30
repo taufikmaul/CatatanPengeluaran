@@ -722,9 +722,12 @@ export interface MasterItem {
   konversi_resep?: number | null;
   is_stocked?: boolean;
   min_stock?: number | null;
+  estimated_price?: number | null;
+  price_source?: "expense" | "estimated" | "none" | string;
   recipe_unit_price?: number | null;
   packagings?: MasterItemPackaging[];
   last_unit_price: number;
+  last_price_date?: string | null;
   last_supplier: string;
   tx_count: number;
   created_at?: string;

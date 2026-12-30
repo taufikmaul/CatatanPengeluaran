@@ -773,6 +773,7 @@ class MasterItemCreate(BaseModel):
     konversi_resep: float | None = Field(None, gt=0)
     is_stocked: bool | None = None
     min_stock: float | None = Field(None, ge=0)
+    estimated_price: float | None = Field(None, ge=0)
     packagings: list[MasterItemPackagingCreate] | None = None
 
 
@@ -789,6 +790,7 @@ class MasterItemUpdate(BaseModel):
     konversi_resep: float | None = Field(None, gt=0)
     is_stocked: bool | None = None
     min_stock: float | None = Field(None, ge=0)
+    estimated_price: float | None = Field(None, ge=0)
     packagings: list[MasterItemPackagingCreate] | None = None
 
 
@@ -813,8 +815,11 @@ class MasterItemResponse(BaseModel):
     konversi_resep: float | None = None
     is_stocked: bool = True
     min_stock: float | None = None
+    estimated_price: float | None = None
+    price_source: str = "none"  # "expense" | "estimated" | "none"
     recipe_unit_price: float | None = None
     last_unit_price: float = 0.0
+    last_price_date: str | None = None
     last_supplier: str = "-"
     tx_count: int = 0
     packagings: list[MasterItemPackagingResponse] = []

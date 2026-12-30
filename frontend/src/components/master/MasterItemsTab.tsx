@@ -27,6 +27,12 @@ import {
   buildItemUnitPayload,
 } from "./PackagingVariantsEditor";
 import {
+  SimpleMasterItemDialog,
+  type SimpleMasterItemSubmitPayload,
+} from "./SimpleMasterItemDialog";
+import { ViewModeToggle } from "@/components/common/ViewModeToggle";
+import { useCatalogSimpleMode } from "@/hooks/useCatalogSimpleMode";
+import {
   MasterItem,
   DuplicatePair,
   MasterItemAuditResponse,
@@ -69,7 +75,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuLabel,
 } from "@/components/ui/dropdown-menu";
-import { formatRupiah } from "@/lib/formatters";
+import { formatRupiah, formatUnitRupiah, formatDateId } from "@/lib/formatters";
+import { formatConversionQty } from "@/lib/packagingConversion";
 import { toast } from "sonner";
 import {
   PackageCheck,
@@ -122,6 +129,7 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
   canDelete = false,
 }) => {
   const queryClient = useQueryClient();
+  const { mode: viewMode, isSimple, setMode: setViewMode } = useCatalogSimpleMode();
 
   // Form states for single add dialog
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
@@ -253,6 +261,7 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
     aliases: "",
     default_supplier: "",
     satuan_resep: "",
+    estimated_price: "",
   });
   const [initialAddSnapshot, setInitialAddSnapshot] = useState<string | null>(null);
   const [initialEditSnapshot, setInitialEditSnapshot] = useState<string | null>(null);
@@ -358,6 +367,10 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
       aliases: found.aliases || "",
       default_supplier: found.default_supplier === "-" ? "" : found.default_supplier,
       satuan_resep: found.satuan_resep || "",
+      estimated_price:
+        found.estimated_price && found.estimated_price > 0
+          ? String(found.estimated_price)
+          : "",
     });
     setIsEditDialogOpen(true);
     params.delete("edit_id");
@@ -804,9 +817,65 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
       aliases: item.aliases || "",
       default_supplier: item.default_supplier === "-" ? "" : item.default_supplier,
       satuan_resep: item.satuan_resep || "",
+      estimated_price:
+        item.estimated_price && item.estimated_price > 0
+          ? String(item.estimated_price)
+          : "",
     });
     setIsEditDialogOpen(true);
   };
+
+  const editUnitPreview = useMemo(
+    () => buildItemUnitPayload(editPackagings, editForm.satuan_resep),
+    [editPackagings, editForm.satuan_resep]
+  );
+
+  const editHasLatestPrice = Boolean(editingItem && editingItem.last_unit_price > 0);
+  const editEstimatedPriceRaw = editForm.estimated_price.trim();
+  const editParsedEstimatedPrice =
+    editEstimatedPriceRaw === "" ? 0 : Number(editEstimatedPriceRaw);
+  const editActivePurchaseUnit =
+    editUnitPreview.satuan_beli || editingItem?.satuan_beli || "Pcs";
+  const editActiveRecipeUnit = editUnitPreview.satuan_resep || "";
+  const editActiveKonversi = editUnitPreview.konversi_resep || 0;
+  const editConversionUnchanged = Boolean(
+    editingItem &&
+      editingItem.konversi_resep &&
+      editActiveKonversi > 0 &&
+      Math.abs(editActiveKonversi - editingItem.konversi_resep) < 1e-6 &&
+      editActiveRecipeUnit.toLowerCase() === (editingItem.satuan_resep || "").toLowerCase() &&
+      editActivePurchaseUnit.toLowerCase() === (editingItem.satuan_beli || "").toLowerCase()
+  );
+  const editLiveRecipeUnitPrice = useMemo(() => {
+    if (!editingItem) return null;
+    if (editHasLatestPrice) {
+      if (
+        editConversionUnchanged &&
+        editingItem.recipe_unit_price &&
+        editingItem.recipe_unit_price > 0
+      ) {
+        return editingItem.recipe_unit_price;
+      }
+      if (editActiveKonversi > 0) {
+        return editingItem.last_unit_price / editActiveKonversi;
+      }
+      return null;
+    }
+    if (
+      Number.isFinite(editParsedEstimatedPrice) &&
+      editParsedEstimatedPrice > 0 &&
+      editActiveKonversi > 0
+    ) {
+      return editParsedEstimatedPrice / editActiveKonversi;
+    }
+    return null;
+  }, [
+    editingItem,
+    editHasLatestPrice,
+    editConversionUnchanged,
+    editActiveKonversi,
+    editParsedEstimatedPrice,
+  ]);
 
   const [tablePagination, setTablePagination] = useState<PaginationState>({
     pageIndex: 0,
@@ -899,8 +968,195 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
     setFilterTipeSatuan(newTipeSatuan);
   };
 
+  const addSimpleMutation = useMutation({
+    mutationFn: async (payload: SimpleMasterItemSubmitPayload) => {
+      return (await api.post("/master-items", payload)).data;
+    },
+    onSuccess: () => {
+      toast.success("Item berhasil disimpan!");
+      setIsAddDialogOpen(false);
+      invalidateAll();
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.detail || "Gagal menyimpan item");
+    },
+  });
+
   const masterColumns = useMemo<ColumnDef<DataGridFeatures, MasterItem>[]>(
-    () => [
+    () => {
+      if (isSimple) {
+        return [
+          {
+            accessorKey: "item_name",
+            id: "item_name",
+            header: ({ column }) => <DataGridColumnHeader title="Nama Item" column={column} />,
+            cell: ({ row }) => {
+              const item = row.original;
+              return onInspectItemPrice ? (
+                <button
+                  type="button"
+                  onClick={() => onInspectItemPrice(item.item_name, item.id)}
+                  className="text-left font-semibold text-slate-900 dark:text-slate-100 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                  title="Lihat riwayat harga"
+                >
+                  {item.item_name}
+                </button>
+              ) : (
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  {item.item_name}
+                </span>
+              );
+            },
+            size: 230,
+            enableSorting: true,
+          },
+          {
+            accessorKey: "category",
+            id: "category",
+            header: ({ column }) => <DataGridColumnHeader title="Kategori" column={column} />,
+            cell: ({ row }) => (
+              <Badge variant="outline" className="text-[10px] font-medium">
+                {row.original.category}
+              </Badge>
+            ),
+            size: 130,
+            enableSorting: true,
+          },
+          {
+            id: "konversi_simple",
+            header: () => <span>Konversi</span>,
+            cell: ({ row }) => {
+              const item = row.original;
+              const hasRecipe = Boolean(
+                item.satuan_resep && item.konversi_resep && item.konversi_resep > 0
+              );
+              if (!hasRecipe) {
+                return (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs text-slate-500">Belum diatur</span>
+                    {canEdit && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => startEdit(item)}
+                        className="h-6 px-2 text-[10px]"
+                      >
+                        Atur
+                      </Button>
+                    )}
+                  </div>
+                );
+              }
+              return (
+                <span className="text-xs text-slate-800 dark:text-slate-200 tabular-nums">
+                  1 {item.satuan_beli || "Pcs"} = {formatConversionQty(item.konversi_resep!)}{" "}
+                  {item.satuan_resep}
+                </span>
+              );
+            },
+            size: 170,
+          },
+          {
+            accessorKey: "last_unit_price",
+            id: "last_unit_price",
+            header: ({ column }) => (
+              <DataGridColumnHeader
+                title="Harga Terakhir"
+                column={column}
+                className="justify-end text-right"
+              />
+            ),
+            cell: ({ row }) => {
+              const item = row.original;
+              if (item.last_unit_price > 0) {
+                return (
+                  <div className="text-right font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                    {formatRupiah(item.last_unit_price)}
+                  </div>
+                );
+              }
+              if (item.estimated_price && item.estimated_price > 0) {
+                return (
+                  <div
+                    className="text-right tabular-nums text-slate-700 dark:text-slate-300"
+                    title="Harga perkiraan"
+                  >
+                    ~{formatRupiah(item.estimated_price)}
+                  </div>
+                );
+              }
+              return <div className="text-right text-slate-400">-</div>;
+            },
+            size: 125,
+            enableSorting: true,
+          },
+          {
+            id: "recipe_unit_price",
+            header: () => <div className="text-right">Harga / Resep</div>,
+            cell: ({ row }) => {
+              const item = row.original;
+              const isEst = item.price_source === "estimated" && item.last_unit_price <= 0;
+              const unitPrice =
+                item.recipe_unit_price ??
+                (item.last_unit_price > 0 && item.konversi_resep
+                  ? item.last_unit_price / item.konversi_resep
+                  : item.estimated_price && item.estimated_price > 0 && item.konversi_resep
+                  ? item.estimated_price / item.konversi_resep
+                  : 0);
+              if (!(unitPrice > 0 && item.satuan_resep)) {
+                return <div className="text-right text-slate-400">-</div>;
+              }
+              return (
+                <div
+                  className="text-right text-xs font-medium tabular-nums text-slate-800 dark:text-slate-200"
+                  title={isEst ? "Estimasi dari harga perkiraan" : "Dari harga belanja terakhir"}
+                >
+                  {isEst ? "~" : ""}
+                  {formatUnitRupiah(unitPrice)} / {item.satuan_resep}
+                </div>
+              );
+            },
+            size: 135,
+          },
+          {
+            id: "actions",
+            header: () => <div className="text-right">Aksi</div>,
+            cell: ({ row }) => {
+              const item = row.original;
+              return (
+                <div className="flex items-center justify-end gap-1">
+                  {canEdit && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => startEdit(item)}
+                      className="h-7 px-2 text-xs text-slate-600 hover:text-blue-600"
+                      title="Edit item"
+                    >
+                      Edit
+                    </Button>
+                  )}
+                  {canDelete && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => deleteMutation.mutate(item.id)}
+                      className="h-7 w-7 p-0 text-slate-500 hover:text-rose-600"
+                      title="Hapus"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </Button>
+                  )}
+                </div>
+              );
+            },
+            size: 95,
+          },
+        ] as ColumnDef<DataGridFeatures, MasterItem>[];
+      }
+
+      return [
       ...(canDelete
         ? [
             {
@@ -1068,10 +1324,14 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
             );
           }
 
+          const isEstimatedPrice =
+            item.price_source === "estimated" && item.last_unit_price <= 0;
           const computedUnitPrice =
             item.recipe_unit_price ??
             (item.last_unit_price > 0 && item.konversi_resep
               ? item.last_unit_price / item.konversi_resep
+              : item.estimated_price && item.estimated_price > 0 && item.konversi_resep
+              ? item.estimated_price / item.konversi_resep
               : 0);
 
           return (
@@ -1084,8 +1344,12 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
                 {item.satuan_resep}
               </Badge>
               {computedUnitPrice > 0 && (
-                <div className="text-[11px] font-medium text-slate-700 tabular-nums">
-                  {formatRupiah(computedUnitPrice)} / {item.satuan_resep}
+                <div
+                  className="text-[11px] font-medium text-slate-700 tabular-nums"
+                  title={isEstimatedPrice ? "Estimasi dari harga perkiraan" : "Dari harga belanja terakhir"}
+                >
+                  {isEstimatedPrice ? "~" : ""}
+                  {formatUnitRupiah(computedUnitPrice)} / {item.satuan_resep}
                 </div>
               )}
             </div>
@@ -1128,11 +1392,30 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
         accessorKey: "last_unit_price",
         id: "last_unit_price",
         header: ({ column }) => <DataGridColumnHeader title="Harga Terakhir" column={column} className="justify-end text-right" />,
-        cell: ({ row }) => (
-          <div className="text-right font-semibold tabular-nums text-emerald-700">
-            {row.original.last_unit_price > 0 ? formatRupiah(row.original.last_unit_price) : "-"}
-          </div>
-        ),
+        cell: ({ row }) => {
+          const item = row.original;
+          if (item.last_unit_price > 0) {
+            return (
+              <div className="text-right font-semibold tabular-nums text-emerald-700">
+                {formatRupiah(item.last_unit_price)}
+              </div>
+            );
+          }
+          if (item.estimated_price && item.estimated_price > 0) {
+            return (
+              <div
+                className="text-right tabular-nums"
+                title="Harga perkiraan (belum ada transaksi belanja)"
+              >
+                <div className="font-medium text-slate-700">
+                  ~{formatRupiah(item.estimated_price)}
+                </div>
+                <div className="text-[10px] text-slate-500">Perkiraan</div>
+              </div>
+            );
+          }
+          return <div className="text-right text-slate-400">-</div>;
+        },
         size: 120,
         enableSorting: true,
       },
@@ -1202,8 +1485,9 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
         },
         size: 110,
       },
-    ],
-    [filteredItems, selectedIds, categories, units, recipeUnitOptions, canEdit, canDelete, handleToggleSelectAllVisible, toggleSelectItem, onInspectItemPrice, deleteMutation]
+    ];
+    },
+    [isSimple, filteredItems, selectedIds, categories, units, recipeUnitOptions, canEdit, canDelete, handleToggleSelectAllVisible, toggleSelectItem, onInspectItemPrice, deleteMutation]
   );
 
   const masterTable = useTable({
@@ -1224,15 +1508,18 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5">
         <div className="space-y-0.5 min-w-0">
           <h2 className="text-lg font-bold tracking-tight text-[var(--ledger-ink)]">
-            Katalog Master Item &amp; Satuan Baku
+            {isSimple ? "Item & Satuan" : "Katalog Master Item & Satuan Baku"}
           </h2>
           <p className="text-xs text-[var(--ledger-muted)] tabular-nums">
-            {bentoStats.total} master item di {bentoStats.categoriesCount} kategori • Standarisasi nama &amp; konversi satuan resep
+            {isSimple
+              ? `${bentoStats.total} item di ${bentoStats.categoriesCount} kategori`
+              : `${bentoStats.total} master item di ${bentoStats.categoriesCount} kategori • Standarisasi nama & konversi satuan resep`}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-auto">
-          {canDelete && (
+          <ViewModeToggle mode={viewMode} onChange={setViewMode} />
+          {!isSimple && canDelete && (
             <>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -1375,6 +1662,7 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
       </div>
 
       {/* 2. Unified Asymmetric Metric Strip (Zero Nested Cards) */}
+      {!isSimple && (
       <LedgerMetricStrip
         isLoading={isLoading && masterItems.length === 0}
         primary={{
@@ -1441,9 +1729,10 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
           },
         ]}
       />
+      )}
 
       {/* Bulk Paste Box */}
-      {canDelete && showBulkBox && (
+      {!isSimple && canDelete && showBulkBox && (
         <Card className="border-blue-200 bg-blue-50/40 rounded-2xl shadow-xs">
           <CardContent className="p-5 space-y-3">
             <div className="flex items-center justify-between">
@@ -1504,9 +1793,34 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
         </Card>
       )}
 
+      {/* Dialog Simple Tambah / Edit Master Item */}
+      <SimpleMasterItemDialog
+        open={isSimple && (isAddDialogOpen || isEditDialogOpen)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setIsAddDialogOpen(false);
+            setIsEditDialogOpen(false);
+            setEditingItem(null);
+          }
+        }}
+        editingItem={isEditDialogOpen ? editingItem : null}
+        categories={categories}
+        units={units}
+        recipeUnitOptions={recipeUnitOptions}
+        isSubmitting={addSimpleMutation.isPending || updateMutation.isPending}
+        onSubmit={(payload) => {
+          if (isEditDialogOpen && editingItem) {
+            updateMutation.mutate({ id: editingItem.id, payload });
+          } else {
+            addSimpleMutation.mutate(payload);
+          }
+        }}
+        onSwitchToFull={() => setViewMode("full")}
+      />
+
       {/* Dialog Tambah Master Item (Zero Nested Card, Hairline Sections) */}
       <Dialog
-        open={isAddDialogOpen}
+        open={!isSimple && isAddDialogOpen}
         onOpenChange={(open) => {
           if (!open) addMasterCloseGuard.requestClose();
         }}
@@ -1644,7 +1958,7 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
 
       {/* Dialog Edit Master Item (Zero Nested Card, Hairline Sections) */}
       <Dialog
-        open={isEditDialogOpen}
+        open={!isSimple && isEditDialogOpen}
         onOpenChange={(open) => {
           if (!open) editMasterCloseGuard.requestClose();
         }}
@@ -1672,6 +1986,14 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
                 toast.error("Isi ukuran kemasan agar konversi ke satuan resep terhitung.");
                 return;
               }
+              if (
+                !editHasLatestPrice &&
+                editEstimatedPriceRaw !== "" &&
+                (!Number.isFinite(editParsedEstimatedPrice) || editParsedEstimatedPrice < 0)
+              ) {
+                toast.error("Harga perkiraan harus berupa angka valid (0 atau lebih).");
+                return;
+              }
               updateMutation.mutate({
                 id: editingItem.id,
                 payload: {
@@ -1685,6 +2007,14 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
                   isi_paket: derived.isi_paket,
                   satuan_resep: derived.satuan_resep,
                   konversi_resep: derived.konversi_resep,
+                  ...(!editHasLatestPrice
+                    ? {
+                        estimated_price:
+                          editEstimatedPriceRaw !== "" && editParsedEstimatedPrice > 0
+                            ? editParsedEstimatedPrice
+                            : null,
+                      }
+                    : {}),
                   packagings: derived.packagings,
                 },
               });
@@ -1778,6 +2108,113 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
               perRetailUnits={perRetailUnitOptions}
             />
 
+            {/* Ringkasan Harga Terakhir & Harga per Resep */}
+            {editingItem && (
+              <div className="pt-3 border-t border-border/70 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs font-semibold text-foreground">
+                    Harga Terakhir &amp; Harga per Resep
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {editHasLatestPrice
+                      ? `Dari transaksi belanja${
+                          editingItem.last_price_date
+                            ? ` (${formatDateId(editingItem.last_price_date)})`
+                            : ""
+                        }`
+                      : "Belum ada transaksi belanja"}
+                  </span>
+                </div>
+
+                <div className="rounded-lg border border-border/80 bg-muted/25 p-3 grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                  {editHasLatestPrice ? (
+                    <div className="space-y-0.5 min-w-0">
+                      <span className="text-[11px] font-medium text-muted-foreground block">
+                        Harga Terakhir (per {editActivePurchaseUnit})
+                      </span>
+                      <div className="text-sm font-semibold text-foreground tabular-nums">
+                        {formatRupiah(editingItem.last_unit_price)}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        {editingItem.tx_count > 0
+                          ? `${editingItem.tx_count} transaksi tercatat`
+                          : "Dari riwayat belanja"}
+                        {editingItem.last_supplier && editingItem.last_supplier !== "-"
+                          ? `, ${editingItem.last_supplier}`
+                          : ""}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-1 min-w-0">
+                      <label
+                        htmlFor="edit-master-estimated-price"
+                        className="text-[11px] font-medium text-muted-foreground block"
+                      >
+                        Harga Perkiraan (per {editActivePurchaseUnit})
+                      </label>
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground pointer-events-none">
+                          Rp
+                        </span>
+                        <Input
+                          id="edit-master-estimated-price"
+                          type="number"
+                          inputMode="decimal"
+                          min={0}
+                          step="any"
+                          placeholder="Contoh: 45000"
+                          value={editForm.estimated_price}
+                          onChange={(e) =>
+                            setEditForm({
+                              ...editForm,
+                              estimated_price: e.target.value,
+                            })
+                          }
+                          className="h-9 pl-8 text-xs tabular-nums bg-background"
+                        />
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        Dipakai sementara sebelum ada harga terbaru dari belanja.
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="space-y-0.5 min-w-0">
+                    <span className="text-[11px] font-medium text-muted-foreground block">
+                      Harga per Resep
+                      {editActiveRecipeUnit ? ` (per ${editActiveRecipeUnit})` : ""}
+                    </span>
+                    {editLiveRecipeUnitPrice !== null && editActiveRecipeUnit ? (
+                      <>
+                        <div className="text-sm font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                          {editHasLatestPrice ? "" : "~"}
+                          {formatUnitRupiah(editLiveRecipeUnitPrice)} / {editActiveRecipeUnit}
+                        </div>
+                        <p className="text-[11px] text-muted-foreground tabular-nums">
+                          {editHasLatestPrice
+                            ? editConversionUnchanged &&
+                              editingItem.recipe_unit_price &&
+                              editingItem.recipe_unit_price > 0
+                              ? `Dari konversi 1 ${editActivePurchaseUnit} = ${formatConversionQty(editActiveKonversi)} ${editActiveRecipeUnit}`
+                              : `Hitung ulang: ${formatRupiah(editingItem.last_unit_price)} ÷ ${formatConversionQty(editActiveKonversi)} ${editActiveRecipeUnit}`
+                            : `Estimasi: ${formatRupiah(editParsedEstimatedPrice)} ÷ ${formatConversionQty(editActiveKonversi)} ${editActiveRecipeUnit}`}
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <div className="text-sm font-medium text-muted-foreground">-</div>
+                        <p className="text-[11px] text-muted-foreground">
+                          {!editActiveRecipeUnit || !(editActiveKonversi > 0)
+                            ? "Atur satuan resep & isi kemasan di atas untuk menghitung otomatis."
+                            : "Isi harga perkiraan untuk melihat estimasi per satuan resep."}
+                        </p>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
             <DialogFooter className="gap-2 pt-3 border-t border-border/70 flex justify-end">
               <Button
                 type="button"
@@ -1867,16 +2304,18 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
                 <SearchMinCharHint query={search} />
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Filters
-                  variant="advanced"
-                  advancedMode="popover"
-                  advancedAlign="end"
-                  reorderable
-                  fields={masterFilterFields}
-                  query={masterFilterQuery}
-                  onQueryChange={handleMasterQueryChange}
-                  className="[--filter-field-width:9rem] [--filter-operator-width:6.5rem] [--filter-value-width:11rem]"
-                />
+                {!isSimple && (
+                  <Filters
+                    variant="advanced"
+                    advancedMode="popover"
+                    advancedAlign="end"
+                    reorderable
+                    fields={masterFilterFields}
+                    query={masterFilterQuery}
+                    onQueryChange={handleMasterQueryChange}
+                    className="[--filter-field-width:9rem] [--filter-operator-width:6.5rem] [--filter-value-width:11rem]"
+                  />
+                )}
                 <AdaptiveSelect
                   value={filterCat}
                   onValueChange={setFilterCat}
@@ -1905,23 +2344,25 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
                     { value: "unconfigured", label: "Resep: Belum Diatur" },
                   ]}
                 />
-                <AdaptiveSelect
-                  value={filterTipeSatuan}
-                  onValueChange={(val) =>
-                    setFilterTipeSatuan(
-                      val as "" | "keduanya" | "paket" | "ecer"
-                    )
-                  }
-                  aria-label="Filter tipe satuan master item"
-                  placeholder="Semua Tipe Satuan"
-                  className="w-40 text-xs"
-                  options={[
-                    { value: "", label: "Semua Tipe Satuan" },
-                    { value: "keduanya", label: "Paket & Ecer" },
-                    { value: "paket", label: "Hanya Paket" },
-                    { value: "ecer", label: "Hanya Ecer" },
-                  ]}
-                />
+                {!isSimple && (
+                  <AdaptiveSelect
+                    value={filterTipeSatuan}
+                    onValueChange={(val) =>
+                      setFilterTipeSatuan(
+                        val as "" | "keduanya" | "paket" | "ecer"
+                      )
+                    }
+                    aria-label="Filter tipe satuan master item"
+                    placeholder="Semua Tipe Satuan"
+                    className="w-40 text-xs"
+                    options={[
+                      { value: "", label: "Semua Tipe Satuan" },
+                      { value: "keduanya", label: "Paket & Ecer" },
+                      { value: "paket", label: "Hanya Paket" },
+                      { value: "ecer", label: "Hanya Ecer" },
+                    ]}
+                  />
+                )}
               </div>
             </div>
 
@@ -2007,7 +2448,7 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
           )}
 
           {/* Selected Items Merge Action Bar */}
-          {selectedIds.length > 0 && (
+          {!isSimple && selectedIds.length > 0 && (
             <div className="bg-blue-50/80 dark:bg-blue-950/40 border-b border-blue-100 dark:border-blue-900 px-4 py-2.5 flex items-center justify-between gap-3 text-xs animate-in fade-in">
               <div className="flex items-center gap-2 text-blue-900 dark:text-blue-200 font-medium">
                 <Layers className="w-4 h-4 text-blue-600 dark:text-blue-400" />
@@ -2051,7 +2492,7 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
       />
 
       {/* Floating Action Bar ketika item dipilih */}
-      {selectedIds.length >= 2 && (
+      {!isSimple && selectedIds.length >= 2 && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 backdrop-blur-md text-white px-5 py-3 rounded-2xl shadow-xl flex items-center gap-4 border border-slate-700/80 animate-in fade-in slide-in-from-bottom-4">
           <div className="flex items-center gap-2">
             <Layers className="w-4 h-4 text-blue-400" />

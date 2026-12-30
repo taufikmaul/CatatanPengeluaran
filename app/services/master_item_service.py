@@ -1895,6 +1895,7 @@ async def create_master_item(
     packagings: list[dict[str, Any]] | None = None,
     is_stocked: bool | None = None,
     min_stock: float | None = None,
+    estimated_price: float | None = None,
 ) -> MasterItem:
     """Buat satu MasterItem baru atau update jika nama sudah ada."""
     clean_name = item_name.strip()
@@ -1909,6 +1910,11 @@ async def create_master_item(
     clean_min_stock = (
         Decimal(str(round(float(min_stock), 4)))
         if min_stock is not None and float(min_stock) >= 0
+        else None
+    )
+    clean_estimated_price = (
+        Decimal(str(round(float(estimated_price), 2)))
+        if estimated_price is not None and float(estimated_price) > 0
         else None
     )
 
@@ -1938,6 +1944,8 @@ async def create_master_item(
             existing.is_stocked = bool(is_stocked)
         if clean_min_stock is not None:
             existing.min_stock = clean_min_stock
+        if clean_estimated_price is not None:
+            existing.estimated_price = clean_estimated_price
         if not existing.satuan_resep and existing.konversi_resep is None:
             inf_u, inf_f = infer_recipe_unit_conversion(
                 existing.satuan_beli,
@@ -1980,6 +1988,7 @@ async def create_master_item(
         konversi_resep=clean_konv,
         is_stocked=resolved_stocked,
         min_stock=clean_min_stock,
+        estimated_price=clean_estimated_price,
     )
     db.add(item)
     await db.flush()

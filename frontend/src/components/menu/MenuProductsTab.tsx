@@ -33,6 +33,9 @@ import {
   SubMenuBreakdownItem,
 } from "@/types";
 import { MenuFormDialog } from "./MenuFormDialog";
+import { SimpleMenuFormDialog } from "./SimpleMenuFormDialog";
+import { ViewModeToggle } from "@/components/common/ViewModeToggle";
+import { useCatalogSimpleMode } from "@/hooks/useCatalogSimpleMode";
 import { PriceSimulatorDialog } from "./PriceSimulatorDialog";
 import { CloneScaleDialog } from "./CloneScaleDialog";
 import { PricingChannelsDialog } from "./PricingChannelsDialog";
@@ -576,6 +579,7 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
   units,
 }) => {
   const queryClient = useQueryClient();
+  const { mode: viewMode, isSimple, setMode: setViewMode } = useCatalogSimpleMode();
 
   const [anonymizeMode, setAnonymizeMode] = useState(false);
   const [itemTypeFilter, setItemTypeFilter] = useState<"all" | MenuItemType>("all");
@@ -1131,7 +1135,200 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
   const displayedTotal = useMemo(() => summary?.total_menus || 0, [summary]);
 
   const menuColumns = useMemo<ColumnDef<DataGridFeatures, MenuProduct>[]>(
-    () => [
+    () => {
+      if (isSimple) {
+        return [
+          {
+            id: "expand",
+            header: () => null,
+            cell: ({ row }) => {
+              const menu = row.original;
+              return row.getCanExpand() ? (
+                <button
+                  type="button"
+                  onClick={row.getToggleExpandedHandler()}
+                  className="p-1 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400"
+                  aria-label={`Lihat rincian resep ${menu.display_name}`}
+                  aria-expanded={row.getIsExpanded()}
+                >
+                  {row.getIsExpanded() ? (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              ) : null;
+            },
+            size: 38,
+            enableSorting: false,
+            meta: {
+              expandedContent: (menu: MenuProduct) => (
+                <div className="bg-slate-50/80 dark:bg-slate-900/60 px-6 py-3">
+                  <MenuExpandedRecipePanel
+                    menu={menu}
+                    expandedSubIds={expandedSubIds}
+                    onToggleSub={toggleSubExpand}
+                  />
+                </div>
+              ),
+            },
+          },
+          {
+            accessorKey: "display_name",
+            id: "display_name",
+            header: ({ column }) => (
+              <DataGridColumnHeader title="Nama Menu / Resep" column={column} />
+            ),
+            cell: ({ row }) => {
+              const menu = row.original;
+              const typeMeta = getItemTypeMeta(menu.item_type || "finished");
+              return (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                    {menu.display_name}
+                  </span>
+                  {menu.item_type && menu.item_type !== "finished" && (
+                    <Badge variant="outline" className={`text-[10px] ${typeMeta.className}`}>
+                      {typeMeta.label}
+                    </Badge>
+                  )}
+                </div>
+              );
+            },
+            size: 220,
+          },
+          {
+            accessorKey: "category",
+            id: "category",
+            header: ({ column }) => <DataGridColumnHeader title="Kategori" column={column} />,
+            cell: ({ row }) => (
+              <Badge variant="outline" className="text-[10px] font-medium">
+                {row.original.category}
+              </Badge>
+            ),
+            size: 120,
+          },
+          {
+            id: "bahan_count",
+            header: () => <div className="text-center">Bahan</div>,
+            cell: ({ row }) => (
+              <div className="text-center text-xs tabular-nums text-slate-700 dark:text-slate-300">
+                {row.original.ingredient_count || 0} item
+              </div>
+            ),
+            size: 85,
+          },
+          {
+            accessorKey: "selling_price",
+            id: "selling_price",
+            header: ({ column }) => (
+              <DataGridColumnHeader
+                title="Harga Jual"
+                column={column}
+                className="justify-end text-right"
+              />
+            ),
+            cell: ({ row }) => {
+              const menu = row.original;
+              return (
+                <div className="text-right tabular-nums text-slate-900 dark:text-slate-100">
+                  {!menu.is_sellable
+                    ? "-"
+                    : menu.selling_price > 0
+                    ? formatRupiah(menu.selling_price)
+                    : "-"}
+                </div>
+              );
+            },
+            size: 115,
+          },
+          {
+            accessorKey: "effective_hpp",
+            id: "effective_hpp",
+            header: ({ column }) => (
+              <DataGridColumnHeader
+                title="HPP"
+                column={column}
+                className="justify-end text-right"
+              />
+            ),
+            cell: ({ row }) => (
+              <div className="text-right font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                {row.original.effective_hpp > 0
+                  ? formatRupiah(row.original.effective_hpp)
+                  : "-"}
+              </div>
+            ),
+            size: 115,
+          },
+          {
+            accessorKey: "gross_margin",
+            id: "gross_margin",
+            header: ({ column }) => (
+              <DataGridColumnHeader
+                title="Margin"
+                column={column}
+                className="justify-end text-right"
+              />
+            ),
+            cell: ({ row }) => {
+              const menu = row.original;
+              if (!menu.is_sellable || !(menu.selling_price > 0)) {
+                return <div className="text-right text-slate-400">-</div>;
+              }
+              return (
+                <div
+                  className={`text-right font-semibold tabular-nums ${
+                    menu.gross_margin >= 0
+                      ? "text-emerald-700 dark:text-emerald-400"
+                      : "text-rose-700 dark:text-rose-400"
+                  }`}
+                >
+                  {formatRupiah(menu.gross_margin)}
+                </div>
+              );
+            },
+            size: 110,
+          },
+          {
+            id: "actions",
+            header: () => <div className="text-right w-full">Aksi</div>,
+            cell: ({ row }) => {
+              const menu = row.original;
+              return (
+                <div className="inline-flex items-center justify-end gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => openEditModal(menu)}
+                    disabled={effectiveAnonymized}
+                    className="h-7 px-2 text-xs text-slate-600 hover:text-blue-700 dark:text-slate-400 dark:hover:text-blue-300"
+                  >
+                    Edit
+                  </Button>
+                  {isAdmin && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={isLockedReadOnly}
+                      onClick={() => setDeleteTarget(menu)}
+                      aria-label={`Hapus ${menu.display_name}`}
+                      className="h-7 w-7 p-0 text-slate-500 hover:text-rose-700 dark:text-slate-400 dark:hover:text-rose-400"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </Button>
+                  )}
+                </div>
+              );
+            },
+            size: 95,
+          },
+        ] as ColumnDef<DataGridFeatures, MenuProduct>[];
+      }
+
+      return [
       {
         id: "expand",
         header: () => null,
@@ -1443,8 +1640,10 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
         },
         size: 115,
       },
-    ],
+    ];
+    },
     [
+      isSimple,
       effectiveAnonymized,
       quickEditMode,
       quickEdits,
@@ -1496,9 +1695,9 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
         <div className="space-y-0.5 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-lg font-bold tracking-tight text-[var(--ledger-ink)]">
-              Katalog Menu &amp; Margin HPP
+              {isSimple ? "Menu & Resep" : "Katalog Menu & Margin HPP"}
             </h2>
-            {effectiveAnonymized && (
+            {!isSimple && effectiveAnonymized && (
               <Badge className="bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-[10px] font-semibold gap-1 px-2 py-0.5 rounded-md">
                 {isLockedReadOnly && <Lock className="w-3 h-3" />}
                 {isLockedReadOnly ? "Anonim Terkunci" : "Mode Anonim"}
@@ -1512,6 +1711,20 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 self-start lg:self-center">
+          <ViewModeToggle mode={viewMode} onChange={setViewMode} />
+          {isSimple ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => openCreateModal("finished")}
+              disabled={effectiveAnonymized}
+              className="h-8 rounded-lg text-xs font-semibold gap-1.5 bg-slate-900 hover:bg-slate-800 text-white dark:bg-slate-100 dark:hover:bg-slate-200 dark:text-slate-900"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Tambah Resep</span>
+            </Button>
+          ) : (
+          <>
           {/* Master Kategori Menu & Mapping Custom Cake */}
           {isAdmin && !effectiveAnonymized && (
             <>
@@ -1837,6 +2050,8 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
             <Plus className="w-3.5 h-3.5" />
             <span>Tambah Menu</span>
           </Button>
+          </>
+          )}
         </div>
       </div>
 
@@ -1877,7 +2092,7 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
       )}
 
       {/* Quick-Edit Massal Action Bar */}
-      {quickEditMode && !effectiveAnonymized && (
+      {!isSimple && quickEditMode && !effectiveAnonymized && (
         <div className="rounded-xl border border-blue-300 bg-blue-50 dark:border-blue-800 dark:bg-blue-950/40 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
           <div className="text-blue-900 dark:text-blue-200">
             <strong>Mode Quick-Edit Massal aktif:</strong> Ubah Harga Jual, HPP Manual, Mode HPP, atau Status Aktif langsung pada tabel di bawah lalu simpan sekaligus.
@@ -1915,6 +2130,7 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
       )}
 
       {/* 2. Unified Asymmetric Metric Strip (Zero Nested Cards) */}
+      {!isSimple && (
       <LedgerMetricStrip
         isLoading={isLoading && !summary}
         primary={{
@@ -2007,6 +2223,7 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
           },
         ]}
       />
+      )}
 
       {/* 3. Type Tabs + Unified Ledger Surface */}
       <section aria-label="Daftar menu dan resep HPP" className="space-y-2">
@@ -2059,21 +2276,23 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
               </select>
 
               <div className="flex gap-2">
-                <select
-                  value={hppStatusFilter}
-                  onChange={(e) => setHppStatusFilter(e.target.value)}
-                  aria-label="Filter status food cost"
-                  className="h-9 flex-1 min-w-0 rounded-lg border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] px-2.5 text-xs text-[var(--ledger-ink)]"
-                >
-                  <option value="all">Semua Status Food Cost</option>
-                  <option value="ideal">Ideal (&le;35%)</option>
-                  <option value="moderate">Sedang (35% - 45%)</option>
-                  <option value="high">Tinggi (&gt;45%)</option>
-                  <option value="not_sellable">Pemakaian Internal (Prepared)</option>
-                  <option value="price_drift">Harga Bahan Naik (&ge;5%)</option>
-                  <option value="missing_hpp">Belum Ada HPP</option>
-                  <option value="no_price">Belum Ada Harga Jual</option>
-                </select>
+                {!isSimple && (
+                  <select
+                    value={hppStatusFilter}
+                    onChange={(e) => setHppStatusFilter(e.target.value)}
+                    aria-label="Filter status food cost"
+                    className="h-9 flex-1 min-w-0 rounded-lg border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] px-2.5 text-xs text-[var(--ledger-ink)]"
+                  >
+                    <option value="all">Semua Status Food Cost</option>
+                    <option value="ideal">Ideal (&le;35%)</option>
+                    <option value="moderate">Sedang (35% - 45%)</option>
+                    <option value="high">Tinggi (&gt;45%)</option>
+                    <option value="not_sellable">Pemakaian Internal (Prepared)</option>
+                    <option value="price_drift">Harga Bahan Naik (&ge;5%)</option>
+                    <option value="missing_hpp">Belum Ada HPP</option>
+                    <option value="no_price">Belum Ada Harga Jual</option>
+                  </select>
+                )}
 
                 {hasFilters && (
                   <Button
@@ -2384,9 +2603,33 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
         </div>
       </section>
 
+      {/* Form Modal Simple */}
+      <SimpleMenuFormDialog
+        open={isSimple && formOpen}
+        onOpenChange={(val) => {
+          setFormOpen(val);
+          if (!val) setEditingMenu(null);
+        }}
+        editingMenu={editingMenu}
+        masterItems={masterItems}
+        allMenus={allMenusForRecipe}
+        defaultItemType={defaultFormItemType}
+        units={units}
+        existingCategories={categories}
+        isSubmitting={isMutating}
+        onSubmit={(payload) => {
+          if (editingMenu) {
+            updateMutation.mutate({ id: editingMenu.id, payload });
+          } else {
+            createMutation.mutate(payload);
+          }
+        }}
+        onSwitchToFull={() => setViewMode("full")}
+      />
+
       {/* Form Modal */}
       <MenuFormDialog
-        open={formOpen}
+        open={!isSimple && formOpen}
         onOpenChange={(val) => {
           setFormOpen(val);
           if (!val) setEditingMenu(null);
