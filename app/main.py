@@ -121,7 +121,7 @@ async def add_security_headers(request: Request, call_next):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(), geolocation=()")
     response.headers.setdefault(
         "Content-Security-Policy",
         "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
@@ -148,6 +148,30 @@ frontend_dist = os.path.join(os.path.dirname(os.path.dirname(__file__)), "fronte
 if os.path.exists(os.path.join(frontend_dist, "assets")):
     app.mount("/app/assets", CachedStaticFiles(directory=os.path.join(frontend_dist, "assets")), name="app_assets")
     app.mount("/assets", CachedStaticFiles(directory=os.path.join(frontend_dist, "assets")), name="assets")
+if os.path.exists(os.path.join(frontend_dist, "icons")):
+    app.mount("/app/icons", CachedStaticFiles(directory=os.path.join(frontend_dist, "icons")), name="app_icons")
+
+@app.get("/app/manifest.webmanifest", include_in_schema=False)
+async def serve_pwa_manifest():
+    manifest_file = os.path.join(frontend_dist, "manifest.webmanifest")
+    if os.path.exists(manifest_file):
+        return FileResponse(
+            manifest_file,
+            media_type="application/manifest+json",
+            headers={"Cache-Control": "no-cache"},
+        )
+    return JSONResponse({"detail": "Manifest not found"}, status_code=404)
+
+@app.get("/app/sw.js", include_in_schema=False)
+async def serve_pwa_sw():
+    sw_file = os.path.join(frontend_dist, "sw.js")
+    if os.path.exists(sw_file):
+        return FileResponse(
+            sw_file,
+            media_type="application/javascript",
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate", "Service-Worker-Allowed": "/app/"},
+        )
+    return JSONResponse({"detail": "Service worker not found"}, status_code=404)
 
 @app.get("/app", response_class=FileResponse)
 @app.get("/app/{full_path:path}", response_class=FileResponse)

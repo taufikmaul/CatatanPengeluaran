@@ -78,6 +78,10 @@ const AiChatWidget = React.lazy(() => import("@/components/ai-chat/AiChatWidget"
 const ProductionTab = React.lazy(() => import("@/components/production/ProductionTab").then(m => ({ default: m.ProductionTab })));
 const StorefrontOpnameTab = React.lazy(() => import("@/components/opname/StorefrontOpnameTab").then(m => ({ default: m.StorefrontOpnameTab })));
 const MaterialInventoryTab = React.lazy(() => import("@/components/inventory/MaterialInventoryTab").then(m => ({ default: m.MaterialInventoryTab })));
+const RackQrScanPage = React.lazy(() => import("@/components/inventory/RackQrScanPage").then(m => ({ default: m.RackQrScanPage })));
+const QrCameraScannerModal = React.lazy(() => import("@/components/inventory/QrCameraScannerModal").then(m => ({ default: m.QrCameraScannerModal })));
+const PasskeyManagerDialog = React.lazy(() => import("@/components/auth/PasskeyManagerDialog").then(m => ({ default: m.PasskeyManagerDialog })));
+const TelegramConnectDialog = React.lazy(() => import("@/components/auth/TelegramConnectDialog").then(m => ({ default: m.TelegramConnectDialog })));
 
 function TabLoadingFallback() {
   return (
@@ -91,6 +95,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
 import { DashboardSidebar } from "@/components/dashboard-01/dashboard-sidebar";
 import { DashboardHeader } from "@/components/dashboard-01/dashboard-header";
+import { MobileBottomNav } from "@/components/dashboard-01/MobileBottomNav";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast, Toaster } from "sonner";
@@ -137,6 +142,81 @@ function AssetQrRouteView({ qrToken }: { qrToken: string }) {
   );
 }
 
+function RackQrRouteView({ qrToken }: { qrToken: string }) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [loginPromptOpen, setLoginPromptOpen] = useState(false);
+  const [tgDialogOpen, setTgDialogOpen] = useState(false);
+  const { data: authData, refetch: refetchAuth } = useQuery<{
+    authenticated: boolean;
+    role?: string | null;
+    staff_id?: number | null;
+    staff_name?: string | null;
+    telegram_connected?: boolean;
+    telegram_username?: string | null;
+    require_telegram_link?: boolean;
+  }>({
+    queryKey: ["auth-status"],
+    queryFn: async () => {
+      const res = await api.get("/auth/status");
+      return res.data;
+    },
+    retry: false,
+  });
+
+  useEffect(() => {
+    if (authData && !authData.authenticated) {
+      setLoginPromptOpen(true);
+    } else if (authData?.authenticated) {
+      setLoginPromptOpen(false);
+    }
+  }, [authData]);
+
+  const needsTelegramConnect = Boolean(
+    authData?.authenticated &&
+      authData?.staff_id &&
+      authData?.require_telegram_link !== false &&
+      !authData?.telegram_connected
+  );
+
+  return (
+    <React.Suspense fallback={<TabLoadingFallback />}>
+      <Toaster position="top-right" richColors closeButton />
+      <RackQrScanPage
+        qrToken={qrToken}
+        isAuthenticated={Boolean(authData?.authenticated)}
+        userRole={authData?.role}
+        needsTelegramConnect={needsTelegramConnect}
+        onOpenTelegramConnect={() => setTgDialogOpen(true)}
+        onRequireLogin={() => setLoginPromptOpen(true)}
+        onBackToDashboard={
+          authData?.authenticated ? () => navigate("/stok-bahan") : undefined
+        }
+      />
+      {tgDialogOpen && (
+        <TelegramConnectDialog
+          isOpen={tgDialogOpen}
+          onClose={() => setTgDialogOpen(false)}
+          staffName={authData?.staff_name}
+          telegramConnected={Boolean(authData?.telegram_connected)}
+          telegramUsername={authData?.telegram_username}
+          onRefreshStatus={() => refetchAuth()}
+        />
+      )}
+      {loginPromptOpen && (
+        <LoginModal
+          isOpen={loginPromptOpen}
+          onSuccess={() => {
+            setLoginPromptOpen(false);
+            refetchAuth();
+            queryClient.invalidateQueries({ queryKey: ["rack-qr-detail", qrToken] });
+          }}
+        />
+      )}
+    </React.Suspense>
+  );
+}
+
 export function App() {
   const location = useLocation();
   const pathname = location.pathname.replace(/\/+$/, "") || "/";
@@ -153,6 +233,10 @@ export function App() {
   const assetLabelMatch = pathname.match(/^\/inventaris\/label\/([^/]+)$/);
   if (assetLabelMatch) {
     return <AssetQrRouteView qrToken={decodeURIComponent(assetLabelMatch[1])} />;
+  }
+  const rackQrMatch = pathname.match(/^\/stok-bahan\/rak\/([^/]+)$/);
+  if (rackQrMatch) {
+    return <RackQrRouteView qrToken={decodeURIComponent(rackQrMatch[1])} />;
   }
   return <MainDashboardApp />;
 }
@@ -333,6 +417,9 @@ function MainDashboardApp() {
   const [inspectedItemName, setInspectedItemName] = useState<string | null>(null);
   const [inspectedItemId, setInspectedItemId] = useState<number | null>(null);
   const [highlightedExpenseId, setHighlightedExpenseId] = useState<number | null>(null);
+  const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
+  const [isPasskeyManagerOpen, setIsPasskeyManagerOpen] = useState(false);
+  const [isTelegramConnectOpen, setIsTelegramConnectOpen] = useState(false);
 
   // Bersihkan highlight ID secara otomatis setelah beberapa detik
   useEffect(() => {
@@ -448,37 +535,48 @@ function MainDashboardApp() {
     }
   }, [authData]);
 
-  // Perizinan & Peran Pengguna (Owner, Purchasing, Gudang, Staf Dapur, Admin Input)
+  // Perizinan & Peran Pengguna (Owner, Manager, Akuntan, Purchasing, Gudang, Staf Biasa, Admin Akuntan)
   const userRole = authData?.role || "staff";
   const isOwner = userRole === "admin";
+  const isManager = userRole === "manager";
   const isStaff = userRole === "staff";
   const isWarehouse = userRole === "warehouse";
   const isPurchasing = userRole === "purchasing";
   const isAdminInput = userRole === "admin_input";
+  const isAccountant = userRole === "accountant";
 
   const canDelete = authData?.permissions?.can_delete ?? isOwner;
-  const canViewCharts = authData?.permissions?.can_view_charts ?? isOwner;
+  const canViewCharts = authData?.permissions?.can_view_charts ?? (isOwner || isAccountant);
   const canManageConfig = authData?.permissions?.can_manage_config ?? isOwner;
-  const canSettleTalangan = (authData?.permissions?.can_settle_talangan ?? isOwner) && !isAdminInput;
-  const canViewFinancialData = isOwner || isAdminInput || isPurchasing;
+  const canSettleTalangan = (authData?.permissions?.can_settle_talangan ?? (isOwner || isAccountant)) && !isAdminInput;
+  const canViewFinancialData = isOwner || isAccountant || isAdminInput || isPurchasing;
+  const needsTelegramConnect = Boolean(
+    authData?.authenticated &&
+      authData?.staff_id &&
+      authData?.require_telegram_link !== false &&
+      !authData?.telegram_connected
+  );
 
   // Proteksi navigasi & pembatasan menu sesuai role -> arahkan ke halaman khusus tiap user
   useEffect(() => {
     if (!authData?.authenticated) return;
 
     if (
-      isStaff &&
+      (isStaff || isManager) &&
+      activeTab !== "stok-bahan" &&
       activeTab !== "requests" &&
+      activeTab !== "gudang" &&
       activeTab !== "produksi" &&
       activeTab !== "opname-etalase" &&
       activeTab !== "master" &&
       activeTab !== "menus" &&
       activeTab !== "inventaris"
     ) {
-      navigate(`/requests${location.search}`, { replace: true });
+      navigate(`/stok-bahan${location.search}`, { replace: true });
     } else if (
       isWarehouse &&
       activeTab !== "gudang" &&
+      activeTab !== "stok-bahan" &&
       activeTab !== "produksi" &&
       activeTab !== "opname-etalase" &&
       activeTab !== "master" &&
@@ -489,7 +587,7 @@ function MainDashboardApp() {
       isPurchasing &&
       activeTab !== "purchasing" &&
       activeTab !== "requests" &&
-      activeTab !== "produksi" &&
+      activeTab !== "stok-bahan" &&
       activeTab !== "transactions" &&
       activeTab !== "suppliers" &&
       activeTab !== "supplier-detail" &&
@@ -511,9 +609,19 @@ function MainDashboardApp() {
         activeTab === "unpaid" ||
         activeTab === "ai-chat")
     ) {
-      navigate("/");
+      navigate("/transactions");
+    } else if (
+      isAccountant &&
+      (activeTab === "config" ||
+        activeTab === "approval" ||
+        activeTab === "purchasing" ||
+        activeTab === "gudang" ||
+        activeTab === "requests" ||
+        activeTab === "ai-chat")
+    ) {
+      navigate("/accounting");
     }
-  }, [authData?.authenticated, userRole, activeTab, isStaff, isWarehouse, isPurchasing, isAdminInput, navigate]);
+  }, [authData?.authenticated, userRole, activeTab, isStaff, isManager, isWarehouse, isPurchasing, isAdminInput, isAccountant, navigate]);
 
   // Deep-link spesifik transaksi dari Telegram (?expense_id=... atau ?confirm_unit=...)
   useEffect(() => {
@@ -1090,7 +1198,13 @@ function MainDashboardApp() {
           reimbursePendingCount={reportData?.reimburse_pending_count || 0}
           pendingApprovalCount={requestStatsData?.pending || 0}
           purchasingReadyCount={requestStatsData?.approved || 0}
-          username={authData?.username}
+          username={authData?.staff_name || authData?.user || authData?.username}
+          staffId={authData?.staff_id}
+          telegramConnected={Boolean(authData?.telegram_connected)}
+          telegramUsername={authData?.telegram_username}
+          onOpenTelegramConnect={() => setIsTelegramConnectOpen(true)}
+          onOpenPasskeyManager={() => setIsPasskeyManagerOpen(true)}
+          onOpenQrScanner={() => setIsQrScannerOpen(true)}
           onLogout={handleLogout}
           isDarkMode={isDarkMode}
           onToggleDarkMode={handleToggleDarkMode}
@@ -1140,7 +1254,27 @@ function MainDashboardApp() {
           />
 
           {/* Main Content Area */}
-          <main className="w-full min-w-0 max-w-[1920px] mx-auto px-2.5 sm:px-5 md:px-6 py-2.5 sm:py-4 space-y-3 sm:space-y-4">
+          <main className="w-full min-w-0 max-w-[1920px] mx-auto px-2.5 sm:px-5 md:px-6 py-2.5 sm:py-4 max-md:pb-[calc(5.25rem+env(safe-area-inset-bottom))] space-y-3 sm:space-y-4">
+            {needsTelegramConnect && (
+              <div className="p-3.5 rounded-xl border border-[var(--signal-dp-border)] bg-[var(--signal-dp-soft)] text-[var(--signal-dp)] space-y-2.5">
+                <div className="space-y-0.5">
+                  <strong className="text-xs font-bold block">Bot Telegram Wajib Terhubung</strong>
+                  <span className="text-[11px] leading-snug block">
+                    Tautkan akun untuk mengirim notifikasi tiap input Anda.
+                  </span>
+                </div>
+                <div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setIsTelegramConnectOpen(true)}
+                    className="w-full sm:w-auto min-h-[40px] rounded-xl bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white font-semibold"
+                  >
+                    Hubungkan Telegram
+                  </Button>
+                </div>
+              </div>
+            )}
             {/* Hub 1: Kas & Pengeluaran */}
             {isCashflowActive && (
               <React.Suspense fallback={<TabLoadingFallback />}>
@@ -2247,9 +2381,9 @@ function MainDashboardApp() {
                     />
                   )}
 
-                  {activeTab === "gudang" && (isOwner || isWarehouse) && (
+                  {activeTab === "gudang" && (isOwner || isManager || isWarehouse || isStaff) && (
                     <WarehouseReceivingPage
-                      currentUser={authData?.user || authData?.username || ""}
+                      currentUser={authData?.staff_name || authData?.user || authData?.username || ""}
                     />
                   )}
                 </UnifiedProcurementHub>
@@ -2289,10 +2423,12 @@ function MainDashboardApp() {
                   units={activeUnits}
                   defaultMonth={monthStart}
                   defaultYear={year}
-                  defaultActorName={authData?.user || authData?.username || "Gudang"}
+                  defaultActorName={authData?.staff_name || authData?.user || authData?.username || "Gudang"}
                   onNavigateToRequests={() =>
                     navigate(isOwner ? "/approval" : isPurchasing ? "/purchasing" : "/requests")
                   }
+                  onOpenRackScan={(token) => navigate(`/stok-bahan/rak/${token}`)}
+                  onOpenQrScanner={() => setIsQrScannerOpen(true)}
                 />
               </React.Suspense>
             )}
@@ -2348,7 +2484,7 @@ function MainDashboardApp() {
                     <AssetsTab
                       isOwner={isOwner}
                       canCreate={isOwner || isAdminInput}
-                      canEdit={isOwner || isAdminInput || isWarehouse}
+                      canEdit={isOwner || isManager || isAdminInput || isWarehouse}
                     />
                   )}
                 </CatalogHubView>
@@ -2444,6 +2580,25 @@ function MainDashboardApp() {
               }
             />
           </React.Suspense>
+        )}
+
+        {/* Mobile Sticky Bottom Navigation (Semua Tipe User) */}
+        {authData?.authenticated && (
+          <MobileBottomNav
+            activeTab={activeTab}
+            userRole={userRole}
+            pendingApprovalCount={requestStatsData?.pending || 0}
+            purchasingReadyCount={requestStatsData?.approved || 0}
+            unpaidCount={reportData?.list_hutang?.length || 0}
+            reimbursePendingCount={reportData?.reimburse_pending_count || 0}
+            onTabChange={handleTabChange}
+            onOpenQrScanner={() => setIsQrScannerOpen(true)}
+            onOpenAddExpense={() => {
+              setEditingExpense(null);
+              setRepeatingExpense(null);
+              setIsFormOpen(true);
+            }}
+          />
         )}
 
         {/* Monthly Budget Setup Modal (Persentase per Kategori & Preview Rupiah) */}
@@ -2730,6 +2885,40 @@ function MainDashboardApp() {
               currentYear={year}
               onDeleteExpense={(id) => deleteMutation.mutate(id)}
               canDelete={canDelete}
+            />
+          </React.Suspense>
+        )}
+
+        {/* Scanner QR Kamera & Kelola Sidik Jari Staf */}
+        {isQrScannerOpen && (
+          <React.Suspense fallback={null}>
+            <QrCameraScannerModal
+              isOpen={isQrScannerOpen}
+              onClose={() => setIsQrScannerOpen(false)}
+              onDetectedToken={(token) => navigate(`/stok-bahan/rak/${token}`)}
+            />
+          </React.Suspense>
+        )}
+
+        {isPasskeyManagerOpen && (
+          <React.Suspense fallback={null}>
+            <PasskeyManagerDialog
+              isOpen={isPasskeyManagerOpen}
+              onClose={() => setIsPasskeyManagerOpen(false)}
+              staffName={authData?.staff_name || authData?.user}
+            />
+          </React.Suspense>
+        )}
+
+        {isTelegramConnectOpen && (
+          <React.Suspense fallback={null}>
+            <TelegramConnectDialog
+              isOpen={isTelegramConnectOpen}
+              onClose={() => setIsTelegramConnectOpen(false)}
+              staffName={authData?.staff_name || authData?.user}
+              telegramConnected={Boolean(authData?.telegram_connected)}
+              telegramUsername={authData?.telegram_username}
+              onRefreshStatus={() => refetchAuth()}
             />
           </React.Suspense>
         )}

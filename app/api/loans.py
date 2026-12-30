@@ -22,7 +22,7 @@ from app.services.loan_service import (
 router = APIRouter(
     prefix="/loans",
     tags=["loans"],
-    dependencies=[Depends(require_roles("admin", "admin_input"))],
+    dependencies=[Depends(require_roles("admin", "accountant", "admin_input"))],
 )
 
 

@@ -44,6 +44,7 @@ export const CashflowHubView: React.FC<CashflowHubViewProps> = ({
   children,
 }) => {
   const isStaff = userRole === "staff";
+  const isManager = userRole === "manager";
   const isWarehouse = userRole === "warehouse";
   const isPurchasing = userRole === "purchasing";
   const [isExportDialogOpen, setIsExportDialogOpen] = useState<boolean>(false);
@@ -56,8 +57,8 @@ export const CashflowHubView: React.FC<CashflowHubViewProps> = ({
           aria-label="Sub-navigasi kas dan pengeluaran"
           className="flex items-center gap-0.5 xl:gap-1 w-full sm:w-auto sm:flex-1 sm:min-w-0 overflow-x-auto no-scrollbar -mb-px pr-1"
         >
-          {/* Tab 0: Ringkasan Kas (Owner & Admin Input) */}
-          {!isStaff && !isWarehouse && !isPurchasing && (
+          {/* Tab 0: Ringkasan Kas (Owner, Accountant, Admin Input) */}
+          {!isStaff && !isManager && !isWarehouse && !isPurchasing && (
             <button
               type="button"
               onClick={() => onSubTabChange("overview")}

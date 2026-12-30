@@ -18,6 +18,8 @@ import {
   PackageCheck,
   ChefHat,
   PenTool,
+  Briefcase,
+  Scale,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -41,7 +43,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { formatRupiah } from "@/lib/formatters";
+import { formatRupiah, formatRupiahCompact } from "@/lib/formatters";
 import { BackgroundQueuePopover } from "@/components/common/BackgroundQueuePopover";
 
 export interface DashboardHeaderProps {
@@ -201,6 +203,16 @@ export function DashboardHeader({
       icon: <Crown className="w-3 h-3 shrink-0" />,
       color: "bg-[var(--brand-soft)] text-[var(--brand-soft-ink)] border-[var(--brand-soft-border)]",
     },
+    manager: {
+      label: "Staff Manager",
+      icon: <Briefcase className="w-3 h-3 shrink-0" />,
+      color: "bg-[var(--brand-soft)] text-[var(--brand-soft-ink)] border-[var(--brand-soft-border)]",
+    },
+    accountant: {
+      label: "Akuntan",
+      icon: <Scale className="w-3 h-3 shrink-0" />,
+      color: "bg-[var(--signal-cleared-soft)] text-[var(--signal-cleared)] border-[var(--signal-cleared-border)]",
+    },
     purchasing: {
       label: "Purchasing",
       icon: <ShoppingBasket className="w-3 h-3 shrink-0" />,
@@ -217,7 +229,7 @@ export function DashboardHeader({
       color: "bg-[var(--signal-dp-soft)] text-[var(--signal-dp)] border-[var(--signal-dp-border)]",
     },
     admin_input: {
-      label: "Admin Input",
+      label: "Admin Akuntan",
       icon: <PenTool className="w-3 h-3 shrink-0" />,
       color: "bg-[var(--ledger-recessed)] text-[var(--ledger-ink)] border-[color:var(--ledger-hairline)]",
     },
@@ -229,7 +241,7 @@ export function DashboardHeader({
   const isOwnerRole = !userRole || userRole === "admin";
 
   return (
-    <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between border-b border-[var(--ledger-hairline)] bg-[var(--ledger-surface)]/92 px-3 sm:px-5 backdrop-blur-md transition-colors duration-150 md:px-6">
+    <header className="sticky top-0 z-20 flex h-14 md:h-16 shrink-0 items-center justify-between border-b border-[var(--ledger-hairline)] bg-[var(--ledger-surface)]/95 px-2.5 sm:px-5 backdrop-blur-md transition-colors duration-150 md:px-6">
       {/* Left: Sidebar Trigger & Breadcrumb */}
       <div className="flex items-center gap-2 sm:gap-3 min-w-0">
         <Tooltip>
@@ -614,8 +626,8 @@ export function DashboardHeader({
                         <div className="font-semibold text-[var(--ledger-ink)]">
                           {unpaidCount} Tagihan Belum Lunas
                         </div>
-                        <div className="text-[11px] text-[var(--signal-dp)] font-semibold tabular-nums">
-                          Total {formatRupiah(unpaidTotal)}
+                        <div className="text-[11px] text-[var(--signal-dp)] font-semibold tabular-nums" title={formatRupiah(unpaidTotal)}>
+                          Total <span className="sm:hidden">{formatRupiahCompact(unpaidTotal)}</span><span className="hidden sm:inline">{formatRupiah(unpaidTotal)}</span>
                         </div>
                       </div>
                     </div>

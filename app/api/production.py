@@ -11,7 +11,8 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_role, require_roles, validate_upload_file
+from app.api.deps import ensure_telegram_linked_for_request, get_current_actor_info, get_current_role, require_roles, validate_upload_file
+from app.services.staff_activity_notifier import notify_staff_activity
 from app.database.connection import get_db
 from app.services.google_sheet_fetch import fetch_google_sheet_as_xlsx
 from app.services.production_ai_service import (
@@ -42,8 +43,8 @@ from app.services.production_service import (
 
 router = APIRouter(prefix="/production", tags=["Production"])
 
-_READ_ROLES = ("admin", "admin_input", "staff", "warehouse", "purchasing")
-_WRITE_ROLES = ("admin", "admin_input", "staff", "warehouse")
+_READ_ROLES = ("admin", "manager", "admin_input", "staff", "warehouse", "purchasing")
+_WRITE_ROLES = ("admin", "manager", "admin_input", "staff", "warehouse")
 _ADMIN_CATALOG_ROLES = ("admin", "admin_input")
 
 
@@ -194,13 +195,29 @@ async def api_create_production_batch(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    role = get_current_role(request)
+    await ensure_telegram_linked_for_request(db, request)
+    actor_info = get_current_actor_info(request)
+    role = actor_info["role"]
     res = await create_production_batch(
         db,
         payload.model_dump(),
-        actor=f"dashboard:{role}",
+        actor=actor_info["actor"],
     )
     await db.commit()
+    item_summary = ", ".join(
+        f"{it.product_name} (+{it.qty_good:g}{f', waste {it.qty_reject:g}' if it.qty_reject else ''})"
+        for it in (payload.entries or [])[:5]
+    )
+    await notify_staff_activity(
+        db,
+        actor_info=actor_info,
+        title="Catatan Produksi",
+        lines=[
+            f"📅 *Tanggal:* {payload.production_date}",
+            f"🎂 *Item ({len(payload.entries or [])}):* {item_summary or '-'}",
+        ],
+        channel="produksi",
+    )
     return {"ok": True, **res}
 
 
@@ -233,7 +250,9 @@ async def api_update_production_entry(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    role = get_current_role(request)
+    await ensure_telegram_linked_for_request(db, request)
+    actor_info = get_current_actor_info(request)
+    role = actor_info["role"]
     if role in ("staff", "warehouse"):
         existing = await db.get(ProductionEntry, entry_id)
         if not existing:
@@ -247,9 +266,16 @@ async def api_update_production_entry(
         db,
         entry_id,
         payload.model_dump(exclude_unset=True),
-        actor=f"dashboard:{role}",
+        actor=actor_info["actor"],
     )
     await db.commit()
+    await notify_staff_activity(
+        db,
+        actor_info=actor_info,
+        title="Update Produksi",
+        lines=[f"🎂 *Entry ID:* #{entry_id}"],
+        channel="produksi",
+    )
     return {"ok": True, **res}
 
 
@@ -323,7 +349,8 @@ async def api_adjust_base_stock(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    role = get_current_role(request)
+    await ensure_telegram_linked_for_request(db, request)
+    actor_info = get_current_actor_info(request)
     res = await adjust_base_cake_stock(
         db,
         base_menu_product_id=payload.base_menu_product_id,
@@ -332,9 +359,20 @@ async def api_adjust_base_stock(
         delta_qty=payload.delta_qty,
         target_physical_qty=payload.target_physical_qty,
         notes=payload.notes,
-        actor=f"dashboard:{role}",
+        actor=actor_info["actor"],
     )
     await db.commit()
+    await notify_staff_activity(
+        db,
+        actor_info=actor_info,
+        title="Penyesuaian Stock Prepared",
+        lines=[
+            f"🍰 *Menu ID:* #{payload.base_menu_product_id}",
+            f"🔄 *Tipe:* {payload.ledger_type}",
+            *(["📝 *Catatan:* " + payload.notes] if payload.notes else []),
+        ],
+        channel="produksi",
+    )
     return {"ok": True, **res}
 
 

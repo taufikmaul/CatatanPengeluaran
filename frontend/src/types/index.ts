@@ -824,7 +824,14 @@ export interface ItemSuggestion {
   is_master: boolean;
 }
 
-export type UserRole = "admin" | "admin_input" | "purchasing" | "warehouse" | "staff";
+export type UserRole =
+  | "admin"
+  | "manager"
+  | "accountant"
+  | "admin_input"
+  | "purchasing"
+  | "warehouse"
+  | "staff";
 
 export interface AuthPermissions {
   can_edit: boolean;
@@ -837,13 +844,182 @@ export interface AuthPermissions {
   can_receive_warehouse?: boolean;
   can_settle_talangan?: boolean;
   can_access_warehouse?: boolean;
+  can_view_accounting?: boolean;
+  can_manage_racks?: boolean;
+  can_manage_staff?: boolean;
+  can_view_stock_card?: boolean;
+  can_view_storefront_opname?: boolean;
+  can_view_suppliers?: boolean;
+  can_view_production?: boolean;
+  can_view_assets?: boolean;
 }
 
 export interface AuthStatusResponse {
   authenticated: boolean;
   user?: string | null;
   role?: UserRole | null;
+  staff_id?: number | null;
+  staff_name?: string | null;
+  auth_method?: string | null;
+  telegram_connected?: boolean;
+  telegram_username?: string | null;
+  require_telegram_link?: boolean;
   permissions?: AuthPermissions | null;
+}
+
+export interface WebAuthnCredentialInfo {
+  id: number;
+  credential_id: string;
+  device_name: string;
+  transports: string[];
+  is_backed_up: boolean;
+  created_at?: string | null;
+  last_used_at?: string | null;
+  revoked_at?: string | null;
+  is_active: boolean;
+}
+
+export interface StaffAccount {
+  id: number;
+  staff_code: string;
+  name: string;
+  role: UserRole;
+  is_active: boolean;
+  auth_source: string;
+  external_ref?: string | null;
+  telegram_id?: number | null;
+  telegram_username?: string | null;
+  telegram_connected?: boolean;
+  telegram_linked_at?: string | null;
+  passkey_count: number;
+  credentials: WebAuthnCredentialInfo[];
+  last_login_at?: string | null;
+  created_at?: string | null;
+}
+
+export interface StaffTelegramLinkResponse {
+  ok: boolean;
+  staff_id: number;
+  staff_name: string;
+  token: string;
+  command: string;
+  deep_link?: string | null;
+  bot_username?: string | null;
+  expires_at: string;
+}
+
+export interface StaffLoginDirectoryItem {
+  id: number;
+  staff_code: string;
+  name: string;
+  role: UserRole;
+  has_passkey: boolean;
+}
+
+export type RackType = "material" | "display";
+export type RackZone = "gudang" | "dapur" | "packing" | "display" | "lainnya";
+export type RackActionType =
+  | "ambil"
+  | "kembalikan"
+  | "restock"
+  | "waste"
+  | "opname"
+  | "pindah";
+
+export interface RackUnitOption {
+  unit: string;
+  label: string;
+  packaging_id?: number | null;
+}
+
+export interface StorageRackSummary {
+  id: number;
+  code: string;
+  name: string;
+  rack_type: RackType;
+  zone: RackZone;
+  description: string;
+  qr_token: string;
+  is_active: boolean;
+  item_count: number;
+  low_stock_count: number;
+  item_names: string[];
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface StorageRackItem {
+  id: number;
+  item_kind: "master_item" | "storefront_sku";
+  master_item_id?: number | null;
+  storefront_sku_id?: number | null;
+  item_name: string;
+  category: string;
+  base_unit: string;
+  current_qty_base: number;
+  global_qty_base?: number | null;
+  unassigned_qty_base?: number | null;
+  min_qty?: number | null;
+  max_qty?: number | null;
+  is_low_stock: boolean;
+  tracking_mode: "bom_log" | "sync_global" | "display_stock";
+  sort_order: number;
+  unit_options: RackUnitOption[];
+  avg_cost_base?: number;
+  value_estimate?: number;
+  default_price?: number;
+}
+
+export interface RackStockMovement {
+  id: number;
+  rack_id: number;
+  rack_item_id: number;
+  item_kind: string;
+  master_item_id?: number | null;
+  storefront_sku_id?: number | null;
+  item_name: string;
+  action: string;
+  qty_input: number;
+  unit_input: string;
+  qty_base_delta: number;
+  balance_after_base: number;
+  pair_rack_id?: number | null;
+  pair_rack_code?: string | null;
+  pair_rack_name?: string | null;
+  actor_name: string;
+  auth_source: string;
+  notes?: string | null;
+  created_at?: string | null;
+}
+
+export interface RackDetailResponse {
+  ok: boolean;
+  rack: StorageRackSummary;
+  items: StorageRackItem[];
+  movements: RackStockMovement[];
+  other_racks: Array<{
+    id: number;
+    code: string;
+    name: string;
+    zone: RackZone;
+    rack_type: RackType;
+  }>;
+  transaction?: {
+    movement_id: number;
+    action: string;
+    balance_after_base: number;
+    warning?: string | null;
+  };
+}
+
+export interface UnassignedMaterialItem {
+  master_item_id: number;
+  item_name: string;
+  category: string;
+  base_unit: string;
+  global_qty_base: number;
+  allocated_rack_qty_base: number;
+  unassigned_qty_base: number;
 }
 
 export interface SuggestionsResponse {

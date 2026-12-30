@@ -26,6 +26,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { MasterDataSection } from "./MasterDataSection";
 import { MonthlyBudgetConfigSection } from "./MonthlyBudgetConfigSection";
 import { BankAccountSection } from "./BankAccountSection";
+import { StaffManagementSection } from "./StaffManagementSection";
 import {
   AiErrorLogPanel,
   AiProviderStatusBadge,
@@ -55,6 +56,7 @@ import {
   Shield,
   Landmark,
   MessageSquare,
+  Users,
 } from "lucide-react";
 
 interface ConfigTabProps {
@@ -460,7 +462,7 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({ config, onRefreshConfig })
       </div>
 
       <Tabs value={activeSection} onValueChange={setActiveSection} className="w-full space-y-3.5">
-        <TabsList className="grid grid-cols-2 sm:grid-cols-5 w-full h-auto p-1 gap-1 bg-slate-100/90 rounded-2xl border border-slate-200/70">
+        <TabsList className="grid grid-cols-2 sm:grid-cols-6 w-full h-auto p-1 gap-1 bg-slate-100/90 rounded-2xl border border-slate-200/70">
           <TabsTrigger
             value="master-data"
             className="gap-1.5 py-2 text-xs font-semibold rounded-xl data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm"
@@ -495,6 +497,13 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({ config, onRefreshConfig })
           >
             <FlaskConical className="w-4 h-4 text-purple-600" />
             <span>Uji Coba AI</span>
+          </TabsTrigger>
+          <TabsTrigger
+            value="staff-access"
+            className="gap-1.5 py-2 text-xs font-semibold rounded-xl data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm"
+          >
+            <Users className="w-4 h-4 text-emerald-700" />
+            <span>Staf &amp; Akses</span>
           </TabsTrigger>
         </TabsList>
 
@@ -1471,6 +1480,11 @@ export const ConfigTab: React.FC<ConfigTabProps> = ({ config, onRefreshConfig })
               )}
             </CardContent>
           </Card>
+        </TabsContent>
+
+        {/* Tab 5: Staf & Akses Sidik Jari */}
+        <TabsContent value="staff-access" className="pt-1">
+          <StaffManagementSection />
         </TabsContent>
       </Tabs>
     </div>

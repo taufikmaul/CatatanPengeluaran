@@ -5,7 +5,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_role, require_admin_role, require_auth
+from app.api.deps import get_current_role, require_admin_role, require_auth, require_roles
 from app.api.schemas import AccountingPeriodLockPayload
 from app.database.connection import get_db
 from app.services.accounting_lock_service import (
@@ -51,7 +51,7 @@ async def api_check_period_lock(
     }
 
 
-@router.post("/lock", dependencies=[Depends(require_admin_role)])
+@router.post("/lock", dependencies=[Depends(require_roles("admin", "accountant"))])
 async def api_lock_period(
     payload: AccountingPeriodLockPayload,
     request: Request,

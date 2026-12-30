@@ -38,7 +38,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { formatRupiah } from "@/lib/formatters";
+import { formatRupiah, formatRupiahCompact, formatUnitShort } from "@/lib/formatters";
 import { TelegramIcon } from "@/components/ui/TelegramIcon";
 import { HighlightText, SearchMinCharHint } from "@/components/common/HighlightText";
 import { getEffectiveSearchQuery } from "@/lib/searchHighlight";
@@ -835,7 +835,7 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
                             {isReceived && (
                               <Badge variant="outline" className="text-[10px] gap-1 border-emerald-300 text-emerald-800 dark:text-emerald-300">
                                 <PackageCheck className="w-3 h-3" />
-                                Gudang: {item.receiving_status} ({item.qty_received ?? item.qty} {item.unit})
+                                Gudang: {item.receiving_status} ({item.qty_received ?? item.qty} {formatUnitShort(item.unit)})
                               </Badge>
                             )}
                             {item.invoice_qty_variance !== null &&
@@ -876,8 +876,13 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
                             )}
                             <span>Kategori: {item.category || "Bahan Kue"}</span>
                             {item.estimated_price && item.estimated_price > 0 && (
-                              <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                                Est: {formatRupiah(item.estimated_price * item.qty)}
+                              <span
+                                className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums"
+                                title={formatRupiah(item.estimated_price * item.qty)}
+                              >
+                                Est:{" "}
+                                <span className="sm:hidden">{formatRupiahCompact(item.estimated_price * item.qty)}</span>
+                                <span className="hidden sm:inline">{formatRupiah(item.estimated_price * item.qty)}</span>
                               </span>
                             )}
                             {item.notes && item.notes !== "-" && (
@@ -888,7 +893,7 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5 self-end sm:self-center shrink-0">
+                        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-zinc-100 dark:border-zinc-800/80 sm:border-t-0 sm:pt-0 sm:self-center shrink-0">
                           <Button
                             size="sm"
                             variant="ghost"

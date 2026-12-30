@@ -42,7 +42,7 @@ import {
   updateInventoryOpnameTemplates,
   updateInventoryStockConfig,
 } from "@/lib/api";
-import { formatDateId, formatRupiah } from "@/lib/formatters";
+import { formatDateId, formatRupiah, formatRupiahCompact, formatUnitShort } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 import {
   LedgerMetricStrip,
@@ -51,6 +51,7 @@ import {
 } from "@/components/common/LedgerPrimitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -74,6 +75,7 @@ import type {
   OpnameDivisionTemplate,
   ParsedOpnameUploadResponse,
 } from "@/types";
+import { RackManagementView } from "./RackManagementView";
 
 export interface MaterialInventoryTabProps {
   userRole?: string | null;
@@ -83,9 +85,11 @@ export interface MaterialInventoryTabProps {
   defaultYear: number;
   defaultActorName?: string;
   onNavigateToRequests?: () => void;
+  onOpenRackScan?: (qrToken: string) => void;
+  onOpenQrScanner?: () => void;
 }
 
-type InventorySubTab = "stok" | "opname" | "alerts" | "hpp";
+type InventorySubTab = "rak" | "stok" | "opname" | "alerts" | "hpp";
 
 const MOVEMENT_LABEL_MAP: Record<string, string> = {
   opening_balance: "Saldo Awal",
@@ -159,18 +163,24 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
   defaultYear,
   defaultActorName = "Gudang",
   onNavigateToRequests,
+  onOpenRackScan,
+  onOpenQrScanner,
 }) => {
   const queryClient = useQueryClient();
   const isOwner = !userRole || userRole === "admin";
+  const isManager = userRole === "manager";
+  const canManageRacks = isOwner || isManager || userRole === "warehouse";
   const canOpname =
-    isOwner || userRole === "admin_input" || userRole === "warehouse" || userRole === "staff";
-  const canOpeningBalance = isOwner || userRole === "admin_input" || userRole === "warehouse";
-  const canConfigStock = isOwner || userRole === "purchasing" || userRole === "warehouse";
+    isOwner || isManager || userRole === "admin_input" || userRole === "warehouse" || userRole === "staff";
+  const canOpeningBalance = isOwner || isManager || userRole === "admin_input" || userRole === "warehouse";
+  const canConfigStock = isOwner || isManager || userRole === "purchasing" || userRole === "warehouse";
   const canReorder =
-    isOwner || userRole === "admin_input" || userRole === "purchasing" || userRole === "warehouse";
+    isOwner || isManager || userRole === "admin_input" || userRole === "purchasing" || userRole === "warehouse";
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const [subTab, setSubTab] = useState<InventorySubTab>("stok");
+  const [subTab, setSubTab] = useState<InventorySubTab>(
+    userRole === "staff" || userRole === "manager" ? "rak" : "stok"
+  );
   const [search, setSearch] = useState(() => {
     try {
       return new URLSearchParams(window.location.search).get("q") || "";
@@ -761,6 +771,7 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
   };
 
   const statusTabs = [
+    { value: "rak" as InventorySubTab, label: "Rak & QR" },
     { value: "stok" as InventorySubTab, label: "Saldo & Kartu Stok", count: items.length },
     ...(canOpname ? [{ value: "opname" as InventorySubTab, label: "Opname Divisi & Staff" }] : []),
     {
@@ -769,14 +780,18 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
       count:
         (alertsData?.low_stock_items.length || 0) + (alertsData?.expiring_lots.length || 0),
     },
-    ...(isOwner ? [{ value: "hpp" as InventorySubTab, label: "HPP & Paralel Akuntansi" }] : []),
+    ...(isOwner || userRole === "accountant"
+      ? [{ value: "hpp" as InventorySubTab, label: "HPP & Paralel Akuntansi" }]
+      : []),
   ];
 
   const totalAlertsCount =
     (alertsData?.low_stock_items.length || 0) + (alertsData?.expiring_lots.length || 0);
 
   const searchPlaceholder =
-    subTab === "stok"
+    subTab === "rak"
+      ? "Cari kode rak, nama rak, zona, atau item di dalam rak..."
+      : subTab === "stok"
       ? "Cari bahan baku, alias, kategori, supplier, satuan, atau kode lot (tekan /)"
       : subTab === "opname"
       ? "Cari bahan di template divisi ini untuk isi qty fisik..."
@@ -785,7 +800,9 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
       : "Cari bahan pada tabel perbandingan HPP...";
 
   const searchCounterLabel =
-    subTab === "stok"
+    subTab === "rak"
+      ? "Manajemen Rak & Kartu Stok QR"
+      : subTab === "stok"
       ? `Menampilkan ${items.length} dari ${allItems.length} bahan`
       : subTab === "opname"
       ? `Menampilkan ${visibleOpnameEntries.length} dari ${divisionOpnameEntries.length} bahan divisi · ${divisionCountedCount} diisi`
@@ -906,6 +923,15 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
         </div>
       </div>
 
+      {subTab === "rak" && (
+        <RackManagementView
+          canManageRacks={canManageRacks}
+          searchQuery={search}
+          onOpenRackScan={(token) => onOpenRackScan?.(token)}
+          onOpenQrScanner={onOpenQrScanner}
+        />
+      )}
+
       {subTab === "stok" && (
         <section className="space-y-3" aria-label="Daftar saldo bahan baku">
           <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-3">
@@ -943,12 +969,14 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
                 </Select>
               </div>
 
-              <label className="flex items-center gap-2 text-xs text-[var(--ledger-muted)] md:col-span-3 cursor-pointer min-h-[44px] sm:min-h-[38px] px-1">
-                <input
-                  type="checkbox"
+              <label
+                htmlFor="inv-include-unstocked"
+                className="flex items-center gap-2 text-[11px] leading-snug text-[var(--ledger-muted)] md:col-span-3 cursor-pointer min-h-[44px] sm:min-h-[38px] px-1"
+              >
+                <Checkbox
+                  id="inv-include-unstocked"
                   checked={includeUnstocked}
-                  onChange={(e) => setIncludeUnstocked(e.target.checked)}
-                  className="h-4 w-4 rounded border-[var(--ledger-hairline)] accent-[var(--brand-accent)]"
+                  onCheckedChange={(checked) => setIncludeUnstocked(checked === true)}
                 />
                 <span>Tampilkan item non-stok</span>
               </label>
@@ -1150,11 +1178,14 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
                               : "text-[var(--ledger-ink)]"
                           )}
                         >
-                          {fmtQty(item.qty_base)} {item.base_unit}
+                          {fmtQty(item.qty_base)} {formatUnitShort(item.base_unit)}
                         </div>
                         {canViewFin && (
-                          <div className="font-mono-ledger tabular-nums text-[11px] text-[var(--ledger-muted)]">
-                            {formatRupiah(item.value_total)}
+                          <div
+                            className="font-mono-ledger tabular-nums text-[11px] text-[var(--ledger-muted)]"
+                            title={formatRupiah(item.value_total)}
+                          >
+                            {formatRupiahCompact(item.value_total)}
                           </div>
                         )}
                       </div>
@@ -1168,7 +1199,7 @@ export const MaterialInventoryTab: React.FC<MaterialInventoryTabProps> = ({
                       )}
                       {!item.is_deficit && item.is_low_stock && (
                         <Badge className="bg-[var(--signal-dp-soft)] text-[var(--signal-dp)] border-0">
-                          Di bawah min ({fmtQty(item.min_stock || 0)} {item.base_unit})
+                          Di bawah min ({fmtQty(item.min_stock || 0)} {formatUnitShort(item.base_unit)})
                         </Badge>
                       )}
                       {item.nearest_expired_date && (

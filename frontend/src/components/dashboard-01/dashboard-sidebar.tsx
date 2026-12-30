@@ -17,6 +17,8 @@ import {
   ClipboardCheck,
   Boxes,
   X,
+  Fingerprint,
+  QrCode,
   type LucideIcon,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -51,6 +53,7 @@ import {
 } from "@/components/ui/tooltip";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { BrandMark } from "@/components/common/BrandLogo";
+import { TelegramIcon } from "@/components/ui/TelegramIcon";
 import { formatRupiah } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 
@@ -100,6 +103,12 @@ export interface DashboardSidebarProps {
   pendingApprovalCount?: number;
   purchasingReadyCount?: number;
   username?: string;
+  staffId?: number | null;
+  telegramConnected?: boolean;
+  telegramUsername?: string | null;
+  onOpenTelegramConnect?: () => void;
+  onOpenPasskeyManager?: () => void;
+  onOpenQrScanner?: () => void;
   onLogout: () => void;
   isDarkMode: boolean;
   onToggleDarkMode: () => void;
@@ -263,6 +272,12 @@ export function DashboardSidebar({
   pendingApprovalCount = 0,
   purchasingReadyCount = 0,
   username,
+  staffId,
+  telegramConnected = true,
+  telegramUsername,
+  onOpenTelegramConnect,
+  onOpenPasskeyManager,
+  onOpenQrScanner,
   onLogout,
   isDarkMode,
   onToggleDarkMode,
@@ -286,28 +301,39 @@ export function DashboardSidebar({
 
   const roleLabel =
     userRole === "staff"
-      ? "Staf Dapur"
+      ? "Staff Biasa"
+      : userRole === "manager"
+      ? "Staff Manager"
       : userRole === "purchasing"
       ? "Purchasing"
       : userRole === "warehouse"
       ? "Gudang"
       : userRole === "admin_input"
-      ? "Admin Input"
+      ? "Admin Akuntan"
+      : userRole === "accountant"
+      ? "Akuntan"
       : "Owner / Admin Utama";
 
   const isStaff = userRole === "staff";
+  const isManager = userRole === "manager";
   const isWarehouse = userRole === "warehouse";
   const isPurchasing = userRole === "purchasing";
   const isAdminInput = userRole === "admin_input";
+  const isAccountant = userRole === "accountant";
   const isOwner = !userRole || userRole === "admin";
 
-  const homeTab: SelectableDashboardTab = isStaff
-    ? "requests"
-    : isWarehouse
-    ? "gudang"
-    : isPurchasing
-    ? "purchasing"
-    : "overview";
+  const homeTab: SelectableDashboardTab =
+    isStaff || isManager
+      ? "stok-bahan"
+      : isWarehouse
+      ? "gudang"
+      : isPurchasing
+      ? "purchasing"
+      : isAccountant
+      ? "accounting"
+      : isAdminInput
+      ? "transactions"
+      : "overview";
 
   const userInitials = (username || roleLabel || "CK")
     .slice(0, 2)
@@ -336,6 +362,7 @@ export function DashboardSidebar({
 
   const isCatalogActive = [
     "master",
+    "steward",
     "menus",
     "suppliers",
     "supplier-detail",
@@ -348,11 +375,16 @@ export function DashboardSidebar({
   const totalProcurementBadge =
     (pendingApprovalCount || 0) + (purchasingReadyCount || 0);
 
-  const operationalItems: SidebarNavItemConfig[] = [
-    {
+  const operationalItems: SidebarNavItemConfig[] = [];
+
+  if (isOwner || isAccountant || isAdminInput || isPurchasing) {
+    operationalItems.push({
       id: "cashflow",
       label: "Kas & Pengeluaran",
-      subtitle: "Ringkasan, Transaksi, Tempo, Talangan, Arus Kas",
+      subtitle:
+        isAdminInput
+          ? "Input & Daftar Transaksi Harian"
+          : "Ringkasan, Transaksi, Tempo, Talangan, Arus Kas",
       icon: Wallet,
       isActive: isCashflowActive,
       badgeCount: totalCashflowBadge,
@@ -361,15 +393,18 @@ export function DashboardSidebar({
         handleSelectTab(
           isCashflowActive
             ? (activeTab as SelectableDashboardTab)
-            : isPurchasing
+            : isPurchasing || isAdminInput
             ? "transactions"
             : "overview"
         ),
-    },
-    {
+    });
+  }
+
+  if (isOwner || isManager || isStaff || isWarehouse || isPurchasing || isAdminInput) {
+    operationalItems.push({
       id: "procurement",
       label: "Alur Pengadaan",
-      subtitle: "Pengajuan Staf, Approval Owner, PO, Gudang",
+      subtitle: "Pengajuan Belanja, Approval Owner, PO, Penerimaan",
       icon: ShoppingBag,
       isActive: isProcurementActive,
       badgeCount: totalProcurementBadge,
@@ -386,42 +421,59 @@ export function DashboardSidebar({
             ? "gudang"
             : "requests"
         ),
-    },
-    {
-      id: "produksi",
-      label: "Catatan Produksi",
-      subtitle: "Input Dapur, Stok Base Cake, & Rekap Mingguan",
-      icon: ChefHat,
-      isActive: activeTab === "produksi",
-      onClick: () => handleSelectTab("produksi"),
-    },
-    ...(!isPurchasing
-      ? [
-          {
-            id: "opname-etalase",
-            label: "Opname Etalase",
-            subtitle: "Closing Fisik Harian, Retur, & Selisih",
-            icon: ClipboardCheck,
-            isActive: activeTab === "opname-etalase",
-            onClick: () => handleSelectTab("opname-etalase"),
-          },
-        ]
-      : []),
-    {
+    });
+  }
+
+  if (isOwner || isManager || isStaff || isWarehouse) {
+    operationalItems.push(
+      {
+        id: "produksi",
+        label: "Catatan Produksi",
+        subtitle: "Input Dapur, Waste, & Stock Prepared",
+        icon: ChefHat,
+        isActive: activeTab === "produksi",
+        onClick: () => handleSelectTab("produksi"),
+      },
+      {
+        id: "opname-etalase",
+        label: "Opname Etalase",
+        subtitle: "Closing Fisik Harian, Retur, & Selisih",
+        icon: ClipboardCheck,
+        isActive: activeTab === "opname-etalase",
+        onClick: () => handleSelectTab("opname-etalase"),
+      }
+    );
+  }
+
+  if (isOwner || isManager || isStaff || isWarehouse || isPurchasing) {
+    operationalItems.push({
       id: "stok-bahan",
-      label: "Stok Bahan",
-      subtitle: "Saldo Bahan, Lot FEFO, & Opname Gudang",
+      label: "Rak & Stok Bahan",
+      subtitle: "QR Rak / Display, Saldo Bahan, Lot FEFO, & Alert",
       icon: Boxes,
       isActive: activeTab === "stok-bahan",
       onClick: () => handleSelectTab("stok-bahan"),
-    },
-  ];
+    });
+  }
+
+  if (onOpenQrScanner && (isOwner || isManager || isStaff || isWarehouse)) {
+    operationalItems.push({
+      id: "scan-qr-rak",
+      label: "Scan QR Rak",
+      subtitle: "Buka kamera HP untuk scan stiker rak",
+      icon: QrCode,
+      onClick: () => {
+        onOpenQrScanner();
+        if (isMobile) setOpenMobile(false);
+      },
+    });
+  }
 
   const businessItems: SidebarNavItemConfig[] = [];
-  if (isOwner || isPurchasing || isWarehouse || isAdminInput || isStaff) {
+  if (isOwner || isManager || isPurchasing || isWarehouse || isAdminInput || isAccountant || isStaff) {
     businessItems.push({
       id: "catalog",
-      label: "Katalog & Margin",
+      label: "Katalog & Aset",
       subtitle: "Item Bahan, Menu HPP, Supplier, Inventaris Aset",
       icon: PackageCheck,
       isActive: isCatalogActive,
@@ -429,24 +481,29 @@ export function DashboardSidebar({
         handleSelectTab(
           isCatalogActive
             ? (activeTab as SelectableDashboardTab)
+            : isAccountant
+            ? "suppliers"
             : isWarehouse
             ? "inventaris"
             : "master"
         ),
     });
 
-    if (isOwner || canManageConfig) {
+    if (isOwner || isAccountant || canManageConfig) {
       businessItems.push({
         id: "governance",
         label: "Laporan & Kontrol",
-        subtitle: "Akuntansi SAK EMKM, Laporan Umum, Pengaturan",
+        subtitle:
+          isAccountant
+            ? "Akuntansi SAK EMKM & Laporan Umum"
+            : "Akuntansi SAK EMKM, Laporan Umum, Pengaturan",
         icon: Scale,
         isActive: isGovernanceActive,
         onClick: () =>
           handleSelectTab(
             isGovernanceActive
               ? (activeTab as SelectableDashboardTab)
-              : isOwner
+              : isOwner || isAccountant
               ? "accounting"
               : "config"
           ),
@@ -677,6 +734,31 @@ export function DashboardSidebar({
                   </div>
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
+                {staffId && onOpenPasskeyManager && (
+                  <>
+                    <DropdownMenuItem
+                      onClick={onOpenPasskeyManager}
+                      className="cursor-pointer gap-2 rounded-lg text-xs"
+                    >
+                      <Fingerprint className="h-4 w-4 text-[var(--brand-accent-ink)]" />
+                      <span>Kelola Sidik Jari / Passkey</span>
+                    </DropdownMenuItem>
+                    {onOpenTelegramConnect && (
+                      <DropdownMenuItem
+                        onClick={onOpenTelegramConnect}
+                        className="cursor-pointer gap-2 rounded-lg text-xs"
+                      >
+                        <TelegramIcon className="h-4 w-4 text-sky-600" />
+                        <span>
+                          {telegramConnected
+                            ? `Telegram: ${telegramUsername ? `@${telegramUsername}` : "Terhubung"}`
+                            : "Hubungkan Bot Telegram (Wajib)"}
+                        </span>
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuSeparator />
+                  </>
+                )}
                 <DropdownMenuItem
                   onClick={onToggleDarkMode}
                   className="cursor-pointer gap-2 rounded-lg text-xs"

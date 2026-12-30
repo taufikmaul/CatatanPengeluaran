@@ -15,7 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.database.connection import get_db
-from app.api.deps import require_auth, require_roles, get_current_role
+from app.api.deps import ensure_telegram_linked_for_request, get_current_actor_info, require_auth, require_roles, get_current_role
+from app.services.staff_activity_notifier import notify_staff_activity
 from app.api.schemas import (
     PurchaseRequestCreate,
     PurchaseRequestUpdate,
@@ -219,14 +220,17 @@ async def get_stats(db: AsyncSession = Depends(get_db)):
     "",
     response_model=PurchaseRequestResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_roles("admin", "staff", "admin_input", "purchasing"))],
+    dependencies=[Depends(require_roles("admin", "manager", "warehouse", "staff", "admin_input", "purchasing"))],
 )
 async def create_purchase_request(
     payload: PurchaseRequestCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     role: str = Depends(get_current_role),
 ):
     """Buat pengajuan belanja baru (bisa multi-item sekaligus, atau simpan sebagai DRAFT)."""
+    await ensure_telegram_linked_for_request(db, request)
+    actor_info = get_current_actor_info(request)
     parsed_date = None
     if payload.request_date:
         try:
@@ -264,6 +268,17 @@ async def create_purchase_request(
         )
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err))
+    await notify_staff_activity(
+        db,
+        actor_info=actor_info,
+        title="Pengajuan Belanja",
+        lines=[
+            f"🛒 *Nomor:* {req.request_number}",
+            f"📋 *Judul:* {req.title}",
+            f"📌 *Status:* {req.status}",
+        ],
+        send_group=False,
+    )
     return PurchaseRequestResponse(**_to_response_dict(req))
 
 
@@ -717,10 +732,10 @@ async def get_warehouse_incoming_endpoint(
 ):
     """Daftar item belanjaan yang sedang dalam status ORDERED (menunggu barang datang di gudang)."""
     role = get_current_role(request)
-    if role not in ("admin", "warehouse"):
+    if role not in ("admin", "manager", "warehouse", "staff"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Akses ditolak: Admin Input tidak memiliki akses ke bagian gudang.",
+            detail="Akses ditolak: Anda tidak memiliki izin akses penerimaan barang.",
         )
     items = await purchase_request_service.get_warehouse_incoming_items(db, search=search)
     return [_item_to_dict(i) for i in items]
@@ -738,11 +753,13 @@ async def receive_item_endpoint(
     Input qty datang, cek kesesuaian (sesuai/kurang/lebih), dan catat tanggal expired.
     """
     role = get_current_role(request)
-    if role not in ("admin", "warehouse"):
+    if role not in ("admin", "manager", "warehouse", "staff"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Akses ditolak: Admin Input tidak memiliki izin untuk melakukan penerimaan barang gudang.",
+            detail="Akses ditolak: Anda tidak memiliki izin untuk melakukan penerimaan barang gudang.",
         )
+    await ensure_telegram_linked_for_request(db, request)
+    actor_info = get_current_actor_info(request)
     exp_date = None
     if payload.expired_date:
         try:
@@ -755,11 +772,21 @@ async def receive_item_endpoint(
         item_id=item_id,
         qty_received=payload.qty_received,
         expired_date=exp_date,
-        received_by=payload.received_by,
+        received_by=payload.received_by or actor_info["actor_name"],
         receiving_notes=payload.receiving_notes,
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Item belanjaan tidak ditemukan")
+    await notify_staff_activity(
+        db,
+        actor_info=actor_info,
+        title="Penerimaan Barang",
+        lines=[
+            f"📦 *Item:* {updated.item_name}",
+            f"🔢 *Diterima:* {payload.qty_received:g} {updated.unit or 'Pcs'}",
+        ],
+        send_group=False,
+    )
     return PurchaseRequestItemResponse(**_item_to_dict(updated))
 
 
@@ -783,7 +810,7 @@ async def get_purchase_request_detail(
 @router.patch(
     "/{request_id}",
     response_model=PurchaseRequestResponse,
-    dependencies=[Depends(require_roles("admin", "staff", "admin_input", "purchasing"))],
+    dependencies=[Depends(require_roles("admin", "manager", "warehouse", "staff", "admin_input", "purchasing"))],
 )
 async def update_purchase_request(
     request_id: int,
@@ -923,13 +950,15 @@ async def update_purchase_request(
 @router.post(
     "/{request_id}/submit",
     response_model=PurchaseRequestResponse,
-    dependencies=[Depends(require_roles("admin", "staff", "admin_input", "purchasing"))],
+    dependencies=[Depends(require_roles("admin", "manager", "warehouse", "staff", "admin_input", "purchasing"))],
 )
 async def submit_draft_request(
     request_id: int,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     """Kirim pengajuan belanja yang masih berstatus DRAFT menjadi PENDING (masuk antrean approval)."""
+    await ensure_telegram_linked_for_request(db, request)
     try:
         req = await purchase_request_service.submit_purchase_request(db, request_id)
     except ValueError as err:
@@ -1016,7 +1045,7 @@ async def fulfill_request_endpoint(
 @router.delete(
     "/{request_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_roles("admin", "staff", "admin_input", "purchasing"))],
+    dependencies=[Depends(require_roles("admin", "manager", "warehouse", "staff", "admin_input", "purchasing"))],
 )
 async def delete_request(
     request_id: int,

@@ -20,7 +20,7 @@ from app.services.inventory_opname_service import (
 router = APIRouter(
     prefix="/inventory-adjustments",
     tags=["inventory-adjustments"],
-    dependencies=[Depends(require_roles("admin", "admin_input", "warehouse"))],
+    dependencies=[Depends(require_roles("admin", "accountant", "admin_input", "warehouse", "manager"))],
 )
 
 

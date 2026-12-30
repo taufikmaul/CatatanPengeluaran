@@ -349,6 +349,34 @@ async def get_file_base64(file_id: str) -> str | None:
     return None
 
 
+_cached_bot_username: str | None = None
+
+
+async def get_bot_username() -> str | None:
+    """Ambil username bot Telegram (dari config atau API getMe, di-cache di memori)."""
+    global _cached_bot_username
+    configured = (getattr(settings, "telegram_bot_username", "") or "").strip().lstrip("@")
+    if configured:
+        return configured
+    if _cached_bot_username:
+        return _cached_bot_username
+    token = (getattr(settings, "telegram_token", "") or "").strip()
+    if not token or token.startswith("123456:") or token.startswith("123:"):
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=8) as client:
+            res = await client.get(f"{_get_base_url()}/getMe")
+            if res.status_code == 200:
+                data = res.json()
+                uname = (data.get("result") or {}).get("username")
+                if uname:
+                    _cached_bot_username = str(uname).strip().lstrip("@")
+                    return _cached_bot_username
+    except Exception:
+        pass
+    return None
+
+
 async def set_webhook(url: str) -> dict:
     """Set webhook URL ke Telegram (beserta secret_token bila dikonfigurasi)."""
     base_url = _get_base_url()

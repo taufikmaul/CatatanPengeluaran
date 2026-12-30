@@ -49,6 +49,15 @@ class TestUtilityEndpoints:
         assert app_resp.status_code == 200
         assert app_resp.headers.get("cache-control") == "no-cache, must-revalidate"
 
+        manifest_resp = await client.get("/app/manifest.webmanifest")
+        assert manifest_resp.status_code == 200
+        assert "application/manifest+json" in (manifest_resp.headers.get("content-type") or "")
+
+        sw_resp = await client.get("/app/sw.js")
+        assert sw_resp.status_code == 200
+        assert "javascript" in (sw_resp.headers.get("content-type") or "")
+        assert "no-cache" in (sw_resp.headers.get("cache-control") or "")
+
         asset_files = list((Path(frontend_dist) / "assets").glob("*.js"))
         assert asset_files, "JS assets harus tersedia setelah build"
         asset_name = asset_files[0].name
@@ -164,4 +173,13 @@ class TestSchemaConsistency:
             "inventory_movements",
             "material_opname_sessions",
             "material_opname_lines",
+            "master_item_steward_runs",
+            "master_item_cleanup_proposals",
+            "master_item_duplicate_rejections",
+            "staff_accounts",
+            "webauthn_credentials",
+            "webauthn_challenges",
+            "storage_racks",
+            "storage_rack_items",
+            "rack_stock_movements",
         }

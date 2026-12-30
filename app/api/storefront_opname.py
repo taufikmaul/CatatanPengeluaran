@@ -10,7 +10,8 @@ from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, Up
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_role, require_roles, validate_upload_file
+from app.api.deps import ensure_telegram_linked_for_request, get_current_actor_info, get_current_role, require_roles, validate_upload_file
+from app.services.staff_activity_notifier import notify_staff_activity
 from app.api.schemas import StorefrontOpnameSubmit, StorefrontSkuCreate
 from app.database.connection import get_db
 from app.services.google_sheet_fetch import fetch_google_sheet_as_xlsx
@@ -29,9 +30,9 @@ from app.services.storefront_opname_service import (
 
 router = APIRouter(prefix="/opname-etalase", tags=["Storefront Opname"])
 
-_READ_ROLES = ("admin", "admin_input", "staff", "warehouse", "purchasing")
-_WRITE_ROLES = ("admin", "admin_input", "staff", "warehouse")
-_ADMIN_CATALOG_ROLES = ("admin", "admin_input")
+_READ_ROLES = ("admin", "manager", "admin_input", "staff", "warehouse", "purchasing")
+_WRITE_ROLES = ("admin", "manager", "admin_input", "staff", "warehouse")
+_ADMIN_CATALOG_ROLES = ("admin", "manager", "admin_input")
 
 
 @router.get("/skus", dependencies=[Depends(require_roles(*_READ_ROLES))])
@@ -85,16 +86,29 @@ async def api_submit_daily_opname(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    role = get_current_role(request)
+    await ensure_telegram_linked_for_request(db, request)
+    actor_info = get_current_actor_info(request)
+    role = actor_info["role"]
     data = await submit_daily_opname(
         db,
         payload.model_dump(),
-        actor=f"dashboard:{role}",
+        actor=actor_info["actor"],
         role=role,
     )
     await db.commit()
     target_date = date.fromisoformat(data["opname_date"])
     telegram_sent = await send_opname_closing_telegram_notification(db, target_date, data)
+    await notify_staff_activity(
+        db,
+        actor_info=actor_info,
+        title="Opname Etalase Harian",
+        lines=[
+            f"📅 *Tanggal:* {data['opname_date']}",
+            f"🧁 *SKU Diisi:* {len(payload.lines or [])} item",
+        ],
+        channel="opname",
+        send_group=False,
+    )
     return {"ok": True, "telegram_sent": telegram_sent, **data}
 
 

@@ -3,7 +3,7 @@ import { PurchaseRequest } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { HighlightText } from "@/components/common/HighlightText";
-import { formatRupiah, formatDateId } from "@/lib/formatters";
+import { formatRupiah, formatRupiahCompact, formatDateId } from "@/lib/formatters";
 import {
   Check,
   X,
@@ -147,7 +147,7 @@ export const RequestCard: React.FC<RequestCardProps> = ({
       }`}
     >
       {/* Header Card */}
-      <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-100 dark:border-zinc-800/80">
+      <div className="p-4 space-y-3 border-b border-zinc-100 dark:border-zinc-800/80">
         <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-mono font-bold text-amber-800 dark:text-amber-300 bg-amber-100/80 dark:bg-amber-950/50 px-2 py-0.5 rounded-md">
@@ -178,15 +178,20 @@ export const RequestCard: React.FC<RequestCardProps> = ({
               {isDraft ? `${itemCount} Item` : `${itemCount || 1} Item`}
             </span>
             {totalEstimated > 0 && (
-              <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                Est. Total: {formatRupiah(totalEstimated)}
+              <span
+                className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums"
+                title={formatRupiah(totalEstimated)}
+              >
+                Est:{" "}
+                <span className="sm:hidden">{formatRupiahCompact(totalEstimated)}</span>
+                <span className="hidden sm:inline">{formatRupiah(totalEstimated)}</span>
               </span>
             )}
           </div>
         </div>
 
-        {/* Actions */}
-        <div className="flex flex-wrap items-center gap-1.5 self-end sm:self-center shrink-0">
+        {/* Actions on dedicated line */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-zinc-100 dark:border-zinc-800/80">
           {showApprovalActions && isPending && onApprove && onReject && (
             <>
               <Button

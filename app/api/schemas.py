@@ -882,12 +882,26 @@ class AuthPermissions(BaseModel):
     can_receive_warehouse: bool = False
     can_settle_talangan: bool = False
     can_access_warehouse: bool = False
+    can_view_accounting: bool = False
+    can_manage_racks: bool = False
+    can_manage_staff: bool = False
+    can_view_stock_card: bool = False
+    can_view_storefront_opname: bool = False
+    can_view_suppliers: bool = False
+    can_view_production: bool = False
+    can_view_assets: bool = False
 
 
 class AuthStatusResponse(BaseModel):
     authenticated: bool
     user: str | None = None
     role: str | None = None
+    staff_id: int | None = None
+    staff_name: str | None = None
+    auth_method: str | None = None
+    telegram_connected: bool = True
+    telegram_username: str | None = None
+    require_telegram_link: bool = True
     permissions: AuthPermissions | None = None
 
 

@@ -35,6 +35,7 @@ export const UnifiedProcurementHub: React.FC<UnifiedProcurementHubProps> = ({
   children,
 }) => {
   const isStaff = userRole === "staff";
+  const isManager = userRole === "manager";
   const isWarehouse = userRole === "warehouse";
   const isPurchasing = userRole === "purchasing";
   const isOwner = !userRole || userRole === "admin";
@@ -121,7 +122,7 @@ export const UnifiedProcurementHub: React.FC<UnifiedProcurementHubProps> = ({
         )}
 
         {/* Step 4: Penerimaan Gudang */}
-        {(isOwner || isWarehouse || isAdminInput) && (
+        {(isOwner || isManager || isWarehouse || isStaff || isAdminInput) && (
           <Button
             variant={activeStage === "gudang" ? "secondary" : "ghost"}
             size="sm"

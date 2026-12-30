@@ -186,7 +186,14 @@ export const LedgerMetricStrip: React.FC<LedgerMetricStripProps> = ({
         </PrimaryTag>
 
         {/* Supporting Metrics Strip */}
-        <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[color:var(--ledger-hairline)]">
+        <div
+          className={cn(
+            "lg:col-span-7 grid divide-y sm:divide-y-0 sm:divide-x divide-[color:var(--ledger-hairline)]",
+            supporting.length >= 2
+              ? "grid-cols-2 sm:grid-cols-3 [&>*:nth-child(even)]:border-l [&>*:nth-child(even)]:border-[color:var(--ledger-hairline)] sm:[&>*:nth-child(even)]:border-l-0"
+              : "grid-cols-1"
+          )}
+        >
           {supporting.map((item) => {
             const tone = item.accentTone || "neutral";
             const WrapperTag = item.onClick ? "button" : "div";

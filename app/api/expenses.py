@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.connection import get_db
 from app.models.expense import Expense
 from app.models.expense_payment import ExpensePayment
-from app.api.deps import require_admin_role, require_roles, get_current_role, validate_upload_file
+from app.api.deps import ensure_telegram_linked_for_request, get_current_actor_info, require_admin_role, require_roles, get_current_role, validate_upload_file
+from app.services.staff_activity_notifier import notify_staff_activity
 from app.api.schemas import (
     ExpenseCreate,
     ExpenseBatchCreate,
@@ -67,7 +68,7 @@ from app.services.ai_error_log_service import ai_error_db_context
 router = APIRouter(
     prefix="/expenses",
     tags=["expenses"],
-    dependencies=[Depends(require_roles("admin", "admin_input", "purchasing"))],
+    dependencies=[Depends(require_roles("admin", "accountant", "admin_input", "purchasing"))],
 )
 
 
@@ -331,6 +332,7 @@ async def create_expense(
     from app.services.master_data_service import get_valid_units, normalize_unit_to_master
     from app.services.master_item_service import match_and_normalize_extracted_items
 
+    await ensure_telegram_linked_for_request(db, request)
     await ensure_period_open(db, payload.expense_date)
 
     requested_unit = (payload.unit or "Pcs").strip()
@@ -610,6 +612,19 @@ async def create_expense(
         except Exception:
             pass
 
+    actor_info = get_current_actor_info(request)
+    await notify_staff_activity(
+        db,
+        actor_info=actor_info,
+        title="Input Pengeluaran",
+        lines=[
+            f"🧾 *Item:* {expense.item_name} ({float(expense.qty):g} {expense.unit})",
+            f"💰 *Total:* Rp {float(expense.total_price):,.0f}".replace(",", "."),
+            f"🏪 *Supplier:* {expense.supplier or '-'} · {expense.pay_status}",
+        ],
+        channel="report",
+    )
+
     return ExpenseResponse(**_to_response_dict(expense))
 
 
@@ -620,6 +635,7 @@ async def create_expense_batch(
     db: AsyncSession = Depends(get_db),
 ):
     """Simpan sekumpulan pengeluaran sekaligus (misal hasil scan OCR nota multi-item)."""
+    await ensure_telegram_linked_for_request(db, request)
     items_in = payload.items if isinstance(payload, ExpenseBatchCreate) else payload
     if not items_in:
         raise HTTPException(
@@ -719,6 +735,19 @@ async def create_expense_batch(
                 await db.refresh(e, ["user"])
             except Exception:
                 pass
+
+    total_sum = sum(float(e.total_price or 0) for e in saved)
+    actor_info = get_current_actor_info(request)
+    await notify_staff_activity(
+        db,
+        actor_info=actor_info,
+        title="Input Pengeluaran Batch",
+        lines=[
+            f"🧾 *Jumlah Item:* {len(saved)} item",
+            f"💰 *Total:* Rp {total_sum:,.0f}".replace(",", "."),
+        ],
+        channel="report",
+    )
 
     return [ExpenseResponse(**_to_response_dict(e)) for e in saved]
 

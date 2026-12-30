@@ -22,7 +22,7 @@ from app.services.bank_transfer_service import (
 router = APIRouter(
     prefix="/bank-transfers",
     tags=["bank-transfers"],
-    dependencies=[Depends(require_roles("admin", "admin_input"))],
+    dependencies=[Depends(require_roles("admin", "accountant", "admin_input"))],
 )
 
 

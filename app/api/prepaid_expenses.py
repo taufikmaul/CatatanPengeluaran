@@ -20,7 +20,7 @@ from app.services.prepaid_service import (
 router = APIRouter(
     prefix="/prepaid-expenses",
     tags=["prepaid-expenses"],
-    dependencies=[Depends(require_roles("admin", "admin_input"))],
+    dependencies=[Depends(require_roles("admin", "accountant", "admin_input"))],
 )
 
 
@@ -46,7 +46,7 @@ async def api_create_prepaid_expense(
     return {"ok": True, "prepaid": serialize_prepaid(prepaid)}
 
 
-@router.post("/amortize", dependencies=[Depends(require_admin_role)])
+@router.post("/amortize", dependencies=[Depends(require_roles("admin", "accountant"))])
 async def api_generate_prepaid_amortization(
     request: Request,
     year: int = Query(..., ge=2020, le=2100),

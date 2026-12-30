@@ -34,6 +34,8 @@ export const GovernanceHubView: React.FC<GovernanceHubViewProps> = ({
   children,
 }) => {
   const isOwner = !userRole || userRole === "admin";
+  const isAccountant = userRole === "accountant";
+  const canViewReports = isOwner || isAccountant;
 
   return (
     <div className="space-y-3.5">
@@ -44,7 +46,7 @@ export const GovernanceHubView: React.FC<GovernanceHubViewProps> = ({
           className="flex items-center gap-1 overflow-x-auto no-scrollbar -mb-px"
         >
           {/* Tab 1: Laporan Akuntansi */}
-          {isOwner && (
+          {canViewReports && (
             <button
               type="button"
               onClick={() => onSubTabChange("accounting")}
@@ -62,7 +64,7 @@ export const GovernanceHubView: React.FC<GovernanceHubViewProps> = ({
           )}
 
           {/* Tab 2: Laporan Umum */}
-          {isOwner && (
+          {canViewReports && (
             <button
               type="button"
               onClick={() => onSubTabChange("laporan-umum")}

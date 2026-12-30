@@ -938,7 +938,7 @@ async def submit_daily_opname(
     raw_date = payload.get("opname_date") or date.today()
     opname_date = raw_date if isinstance(raw_date, date) else date.fromisoformat(str(raw_date))
 
-    if role in ("staff", "warehouse") and opname_date != date.today():
+    if role in ("staff", "warehouse", "manager") and opname_date != date.today():
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Staf/Gudang hanya dapat mengisi opname untuk tanggal hari ini.",
@@ -956,7 +956,7 @@ async def submit_daily_opname(
             detail=f"Sesi opname {opname_date.isoformat()} sudah dikunci dan tidak dapat diubah.",
         )
 
-    if existing_session and existing_session.status == "submitted" and role in ("staff", "warehouse"):
+    if existing_session and existing_session.status == "submitted" and role in ("staff", "warehouse", "manager"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Opname hari ini sudah disubmit. Hubungi Admin jika perlu koreksi.",

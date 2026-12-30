@@ -557,7 +557,7 @@ class TestRoleBasedAuth:
         assert st["permissions"]["can_manage_requests"] is True
         assert st["permissions"]["can_approve_requests"] is False
         assert st["permissions"]["can_order_purchasing"] is False
-        assert st["permissions"]["can_receive_warehouse"] is False
+        assert st["permissions"]["can_receive_warehouse"] is True
 
     async def test_purchasing_login_success_and_permissions(self, client: AsyncClient):
         res = await client.post(

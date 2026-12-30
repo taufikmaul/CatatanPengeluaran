@@ -1,5 +1,5 @@
 import React from "react";
-import { formatRupiah } from "@/lib/formatters";
+import { formatRupiah, formatRupiahCompact } from "@/lib/formatters";
 import { Badge } from "@/components/ui/badge";
 import { AccountingBreakdownItem, AccountingInflation } from "@/types";
 import {
@@ -230,29 +230,32 @@ export const StatCards: React.FC<StatCardsProps> = ({
         <button
           type="button"
           onClick={onFilterReimburse}
-          className="w-full text-left flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 bg-[var(--signal-talangan-soft)] border border-[var(--signal-talangan-border)] border-l-[3px] border-l-[var(--signal-talangan)] rounded-xl hover:opacity-95 transition-opacity ledger-press"
+          className="w-full text-left space-y-2.5 px-4 py-3 bg-[var(--signal-talangan-soft)] border border-[var(--signal-talangan-border)] border-l-[3px] border-l-[var(--signal-talangan)] rounded-xl hover:opacity-95 transition-opacity ledger-press"
         >
-          <div className="flex items-center gap-3">
-            <Tag className="w-4 h-4 text-[var(--signal-talangan)] shrink-0" />
-            <div>
+          <div className="flex items-start gap-2.5">
+            <Tag className="w-4 h-4 text-[var(--signal-talangan)] shrink-0 mt-0.5" />
+            <div className="min-w-0">
               <p className="text-xs font-bold text-[var(--ledger-ink)] flex items-center gap-2 flex-wrap">
-                <span>{reimbursePendingCount} Pengeluaran Talangan Belum Diganti</span>
+                <span>{reimbursePendingCount} Talangan Pending</span>
                 <span className="bg-[var(--ledger-surface)] text-[var(--signal-talangan)] border border-[var(--signal-talangan-border)] text-[10px] px-2 py-0.5 rounded-md font-semibold">
                   Perlu Reimburse
                 </span>
               </p>
-              <p className="text-[11px] text-[var(--ledger-muted)] mt-0.5">
-                Total talangan pending:{" "}
-                <span className="font-semibold text-[var(--ledger-ink)] tabular-nums">
-                  {formatRupiah(reimbursePendingTotal)}
-                </span>
+              <p className="text-[11px] text-[var(--ledger-muted)] mt-0.5 tabular-nums">
+                Total:{" "}
+                <strong className="text-[var(--ledger-ink)]" title={formatRupiah(reimbursePendingTotal)}>
+                  <span className="sm:hidden">{formatRupiahCompact(reimbursePendingTotal)}</span>
+                  <span className="hidden sm:inline">{formatRupiah(reimbursePendingTotal)}</span>
+                </strong>
               </p>
             </div>
           </div>
-          <span className="text-xs font-semibold text-[var(--signal-talangan)] bg-[var(--ledger-surface)] px-3 py-1.5 rounded-lg border border-[var(--signal-talangan-border)] self-start sm:self-auto inline-flex items-center gap-1.5 shrink-0">
-            <span>Tinjau Talangan</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </span>
+          <div>
+            <span className="w-full sm:w-auto justify-center text-xs font-semibold text-[var(--signal-talangan)] bg-[var(--ledger-surface)] px-3 py-2 rounded-lg border border-[var(--signal-talangan-border)] inline-flex items-center gap-1.5">
+              <span>Tinjau Talangan</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </span>
+          </div>
         </button>
       )}
 
@@ -272,14 +275,19 @@ export const StatCards: React.FC<StatCardsProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <div className="text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums text-[var(--brand-accent-ink)]">
-                {formatRupiah(totalLunas)}
+              <div
+                className="text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums text-[var(--brand-accent-ink)]"
+                title={formatRupiah(totalLunas)}
+              >
+                <span className="sm:hidden">{formatRupiahCompact(totalLunas)}</span>
+                <span className="hidden sm:inline">{formatRupiah(totalLunas)}</span>
               </div>
               <div className="flex items-center justify-between gap-2 text-xs text-[var(--ledger-muted)]">
-                <span>
+                <span title={formatRupiah(totalPengeluaran)}>
                   Dari total belanja{" "}
                   <strong className="text-[var(--ledger-ink)] tabular-nums">
-                    {formatRupiah(totalPengeluaran)}
+                    <span className="sm:hidden">{formatRupiahCompact(totalPengeluaran)}</span>
+                    <span className="hidden sm:inline">{formatRupiah(totalPengeluaran)}</span>
                   </strong>
                 </span>
                 <span className="font-mono text-[11px] font-semibold text-[var(--brand-accent-ink)] tabular-nums">
@@ -347,8 +355,10 @@ export const StatCards: React.FC<StatCardsProps> = ({
                   className={`text-xl sm:text-2xl font-bold tracking-tight tabular-nums ${
                     unpaidCount > 0 ? "text-[var(--signal-unpaid)]" : "text-[var(--ledger-ink)]"
                   }`}
+                  title={formatRupiah(unpaidTotal)}
                 >
-                  {formatRupiah(unpaidTotal)}
+                  <span className="sm:hidden">{formatRupiahCompact(unpaidTotal)}</span>
+                  <span className="hidden sm:inline">{formatRupiah(unpaidTotal)}</span>
                 </div>
                 <p className="text-xs text-[var(--ledger-muted)] mt-0.5">
                   {unpaidCount > 0 ? "Perlu pelunasan ke supplier" : "Tidak ada tagihan tempo"}
@@ -419,8 +429,8 @@ export const StatCards: React.FC<StatCardsProps> = ({
             <div className="text-[11px] text-[#B6C2BC] tabular-nums">
               Bulan lalu: {formatRupiah(prevHpp)}
             </div>
-            <p className="text-[11px] text-[#B6C2BC] leading-snug">
-              Bahan baku, kemasan, perlengkapan produk, dan ongkir pengiriman.
+            <p className="text-[10.5px] text-[#B6C2BC] leading-snug">
+              Bahan baku, kemasan, &amp; ongkir.
             </p>
           </div>
 
@@ -439,8 +449,8 @@ export const StatCards: React.FC<StatCardsProps> = ({
             <div className="text-[11px] text-[#B6C2BC] tabular-nums">
               Bulan lalu: {formatRupiah(prevOpex)}
             </div>
-            <p className="text-[11px] text-[#B6C2BC] leading-snug">
-              Listrik, gas, kebersihan, ATK, perawatan rutin, dan kebutuhan kerja harian.
+            <p className="text-[10.5px] text-[#B6C2BC] leading-snug">
+              Listrik, gas, operasional &amp; perawatan.
             </p>
           </div>
 
@@ -459,10 +469,10 @@ export const StatCards: React.FC<StatCardsProps> = ({
             <div className="text-[11px] text-[#B6C2BC] tabular-nums">
               Bulan lalu: {formatRupiah(prevAsset)}
             </div>
-            <p className="text-[11px] text-[#B6C2BC] leading-snug">
+            <p className="text-[10.5px] text-[#B6C2BC] leading-snug">
               {curAsset > 0
-                ? "Peralatan kerja tahan lama. Dicatat di neraca, tidak memotong laba langsung."
-                : "Tidak ada belanja aset baru bulan ini."}
+                ? "Peralatan kerja (masuk neraca)."
+                : "Belum ada belanja aset."}
             </p>
           </div>
         </div>

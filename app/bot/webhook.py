@@ -104,6 +104,7 @@ async def webhook(request: Request, db: AsyncSession = Depends(get_db)):
         chat_type = message["chat"]["type"]
         thread_id = message.get("message_thread_id")
         sender_id = message["from"]["id"]
+        sender_username = message["from"].get("username")
         sender_name = (
             message["from"].get("first_name", "")
             + (" " + message["from"].get("last_name", "") if message["from"].get("last_name") else "")
@@ -114,6 +115,31 @@ async def webhook(request: Request, db: AsyncSession = Depends(get_db)):
 
         # Build msg link
         msg_link = tg.build_msg_link(chat_id, chat_type, thread_id, msg_id, chat_username=chat_username)
+
+        # ── Penautan Akun Pegawai via /start link_<token> atau /link <token> di chat private ──
+        if chat_type == "private" and text:
+            link_token: str | None = None
+            if text.startswith("/start "):
+                arg = text[7:].strip()
+                if arg.startswith("link_"):
+                    link_token = arg[5:].strip()
+            elif text.startswith("/link "):
+                link_token = text[6:].strip()
+
+            if link_token is not None:
+                from app.services.staff_auth_service import complete_staff_telegram_link
+
+                ok, msg_text, _staff = await complete_staff_telegram_link(
+                    db,
+                    token=link_token,
+                    telegram_id=sender_id,
+                    telegram_username=sender_username,
+                    telegram_display_name=sender_name,
+                )
+                await db.commit()
+                prefix = "✅ " if ok else "⚠️ "
+                await tg.send_message(chat_id, prefix + msg_text, thread_id)
+                return {"ok": True}
 
         # ── Autentikasi ──
         is_authorized = False

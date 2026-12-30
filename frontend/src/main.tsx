@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
@@ -15,6 +16,14 @@ const queryClient = new QueryClient({
 });
 
 const basename = window.location.pathname.startsWith("/app") ? "/app" : "/";
+
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/app/sw.js", { scope: "/app/" }).catch(() => {
+      // Abaikan jika browser memblokir service worker (mis. non-HTTPS non-localhost)
+    });
+  });
+}
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

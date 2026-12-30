@@ -24,8 +24,10 @@ export const CatalogHubView: React.FC<CatalogHubViewProps> = ({
   children,
 }) => {
   const isStaff = userRole === "staff";
+  const isManager = userRole === "manager";
   const isPurchasing = userRole === "purchasing";
   const isWarehouse = userRole === "warehouse";
+  const isAccountant = userRole === "accountant";
   const isOwner = !userRole || userRole === "admin";
   const isAdminInput = userRole === "admin_input";
 
@@ -40,7 +42,7 @@ export const CatalogHubView: React.FC<CatalogHubViewProps> = ({
           className="flex items-center gap-1 overflow-x-auto no-scrollbar -mb-px"
         >
           {/* Tab 1: Master Item Bahan */}
-          {(isOwner || isPurchasing || isWarehouse || isStaff) && (
+          {(isOwner || isManager || isPurchasing || isWarehouse || isStaff) && (
             <button
               type="button"
               onClick={() => onSubTabChange("master")}
@@ -76,7 +78,7 @@ export const CatalogHubView: React.FC<CatalogHubViewProps> = ({
           )}
 
           {/* Tab 2: Menu & Resep HPP */}
-          {(isOwner || isPurchasing || isAdminInput || isStaff) && (
+          {(isOwner || isManager || isPurchasing || isAdminInput || isStaff) && (
             <button
               type="button"
               onClick={() => onSubTabChange("menus")}
@@ -94,7 +96,7 @@ export const CatalogHubView: React.FC<CatalogHubViewProps> = ({
           )}
 
           {/* Tab 3: Master Supplier */}
-          {(isOwner || isPurchasing) && (
+          {(isOwner || isPurchasing || isAccountant) && (
             <button
               type="button"
               onClick={() => onSubTabChange("suppliers")}
@@ -112,7 +114,7 @@ export const CatalogHubView: React.FC<CatalogHubViewProps> = ({
           )}
 
           {/* Tab 4: Inventaris Aset */}
-          {(isOwner || isWarehouse || isAdminInput || isStaff) && (
+          {(isOwner || isManager || isWarehouse || isAdminInput || isAccountant || isStaff) && (
             <button
               type="button"
               onClick={() => onSubTabChange("inventaris")}

@@ -1,7 +1,13 @@
 import React, { useState, useMemo } from "react";
 import { cn } from "@/lib/utils";
 import { Expense, ExpenseInvoiceGroup, MonthlyReport, ExpenseUser, UnpaidExpenseItem } from "@/types";
-import { formatRupiah, formatDateId, getCategoryColor } from "@/lib/formatters";
+import {
+  formatRupiah,
+  formatRupiahCompact,
+  formatDateId,
+  getCategoryColor,
+  formatUnitShort,
+} from "@/lib/formatters";
 import { parseTelegramLink } from "@/lib/telegram";
 import {
   getExpensePaymentBreakdown,
@@ -18,8 +24,30 @@ import {
 import { TelegramIcon } from "@/components/ui/TelegramIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  ChartContainer,
+  ChartTooltip,
+  type ChartConfig,
+} from "@/components/ui/chart";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HighlightText, SearchMinCharHint } from "@/components/common/HighlightText";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import {
   Wallet,
   Receipt,
@@ -257,6 +285,23 @@ export function OwnerMobileView({
     );
   };
 
+  const recentChartData = useMemo(() => {
+    const raw = [...(reportData?.daily_chart || [])].sort((a, b) =>
+      a.date.localeCompare(b.date)
+    );
+    return raw.slice(-10).map((d) => ({
+      ...d,
+      dayLabel: d.date.split("-")[2] || d.date,
+    }));
+  }, [reportData?.daily_chart]);
+
+  const mobileChartConfig: ChartConfig = {
+    total: {
+      label: "Pengeluaran",
+      color: "var(--brand-accent)",
+    },
+  };
+
   // Top 4 Kategori dengan nominal dan persentase
   const topCategories = useMemo(() => {
     const perCat = reportData?.per_kategori || {};
@@ -301,63 +346,50 @@ export function OwnerMobileView({
 
   return (
     <div className="space-y-3 pb-safe-fab" style={{ paddingBottom: "calc(7rem + env(safe-area-inset-bottom))" }}>
-      {/* 1. Mobile Segmented Tab Switcher */}
+      {/* 1. Mobile Segmented Tab Switcher (Shadcn Tabs) */}
       <nav
         aria-label="Navigasi Tampilan Mobile Owner"
-        className="sticky top-16 z-10 -mx-4 px-4 py-2 bg-[var(--ledger-canvas)]/95 backdrop-blur-md border-b border-[color:var(--ledger-hairline)]"
+        className="sticky top-14 md:top-16 z-10 -mx-2.5 px-2.5 py-2 bg-[var(--ledger-canvas)]/95 backdrop-blur-md border-b border-[color:var(--ledger-hairline)]"
       >
-        <div className="grid grid-cols-3 gap-1 p-1 bg-[var(--ledger-recessed)] border border-[color:var(--ledger-hairline)] rounded-xl">
-          <button
-            type="button"
-            onClick={() => {
-              onNavigateTab?.("overview");
-              setMobileTab("ringkasan");
-            }}
-            className={`min-h-[44px] px-2 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
-              mobileTab === "ringkasan"
-                ? "bg-[var(--ledger-surface)] text-[var(--brand-accent-ink)] shadow-2xs"
-                : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
-            }`}
-          >
-            <LayoutDashboard className="w-4 h-4 shrink-0" />
-            <span>Ringkasan</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              onNavigateTab?.("transactions");
-              setMobileTab("transaksi");
-            }}
-            className={`min-h-[44px] px-2 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors relative ${
-              mobileTab === "transaksi"
-                ? "bg-[var(--ledger-surface)] text-[var(--brand-accent-ink)] shadow-2xs"
-                : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
-            }`}
-          >
-            <Receipt className="w-4 h-4 shrink-0" />
-            <span>Transaksi</span>
-            {unpaidCount > 0 && (
-              <span className="w-2 h-2 rounded-full bg-[var(--signal-unpaid)] shrink-0" title="Ada tagihan belum lunas" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              onNavigateTab?.("overview");
-              setMobileTab("analisis");
-            }}
-            className={`min-h-[44px] px-2 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
-              mobileTab === "analisis"
-                ? "bg-[var(--ledger-surface)] text-[var(--brand-accent-ink)] shadow-2xs"
-                : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
-            }`}
-          >
-            <LineChart className="w-4 h-4 shrink-0" />
-            <span>Analisis</span>
-          </button>
-        </div>
+        <Tabs
+          value={mobileTab}
+          onValueChange={(val) => {
+            const next = val as "ringkasan" | "transaksi" | "analisis";
+            setMobileTab(next);
+            if (next === "transaksi") onNavigateTab?.("transactions");
+            else onNavigateTab?.("overview");
+          }}
+        >
+          <TabsList className="grid w-full grid-cols-3 h-11 rounded-xl bg-[var(--ledger-recessed)] border border-[color:var(--ledger-hairline)] p-1">
+            <TabsTrigger
+              value="ringkasan"
+              className="rounded-lg text-xs font-bold gap-1.5 data-[state=active]:bg-[var(--ledger-surface)] data-[state=active]:text-[var(--brand-accent-ink)] text-[var(--ledger-muted)]"
+            >
+              <LayoutDashboard className="w-3.5 h-3.5 shrink-0" />
+              <span>Ringkasan</span>
+            </TabsTrigger>
+            <TabsTrigger
+              value="transaksi"
+              className="rounded-lg text-xs font-bold gap-1.5 data-[state=active]:bg-[var(--ledger-surface)] data-[state=active]:text-[var(--brand-accent-ink)] text-[var(--ledger-muted)] relative"
+            >
+              <Receipt className="w-3.5 h-3.5 shrink-0" />
+              <span>Transaksi</span>
+              {unpaidCount > 0 && (
+                <span
+                  className="w-2 h-2 rounded-full bg-[var(--signal-unpaid)] shrink-0"
+                  title="Ada tagihan belum lunas"
+                />
+              )}
+            </TabsTrigger>
+            <TabsTrigger
+              value="analisis"
+              className="rounded-lg text-xs font-bold gap-1.5 data-[state=active]:bg-[var(--ledger-surface)] data-[state=active]:text-[var(--brand-accent-ink)] text-[var(--ledger-muted)]"
+            >
+              <LineChart className="w-3.5 h-3.5 shrink-0" />
+              <span>Analisis</span>
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
       </nav>
 
       {/* Tab: Ringkasan Eksekutif */}
@@ -366,30 +398,34 @@ export function OwnerMobileView({
           {/* Action Alert: Hutang Supplier Belum Lunas */}
           {unpaidCount > 0 && (
             <div className="p-4 rounded-2xl bg-[var(--signal-unpaid-soft)] border border-[var(--signal-unpaid-border)] space-y-3">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-start gap-2.5">
-                  <div className="p-2 rounded-xl bg-[var(--ledger-surface)] border border-[var(--signal-unpaid-border)] text-[var(--signal-unpaid)] shrink-0 mt-0.5">
-                    <AlertCircle className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h2 className="text-xs font-bold text-[var(--ledger-ink)]">
-                      {unpaidCount} Tagihan Belum Lunas
-                    </h2>
-                    <p className="text-base font-extrabold text-[var(--signal-unpaid)] tabular-nums">
-                      {formatRupiah(totalUnpaidNominal)}
-                    </p>
-                    <p className="text-[11px] text-[var(--ledger-muted)] mt-0.5">
-                      Perlu pelunasan ke supplier operasional.
-                    </p>
-                  </div>
+              <div className="flex items-start gap-2.5">
+                <div className="p-2 rounded-xl bg-[var(--ledger-surface)] border border-[var(--signal-unpaid-border)] text-[var(--signal-unpaid)] shrink-0 mt-0.5">
+                  <AlertCircle className="w-4 h-4" />
                 </div>
+                <div className="min-w-0">
+                  <h2 className="text-xs font-bold text-[var(--ledger-ink)]">
+                    {unpaidCount} Tagihan Belum Lunas
+                  </h2>
+                  <p
+                    className="text-base font-extrabold text-[var(--signal-unpaid)] tabular-nums"
+                    title={formatRupiah(totalUnpaidNominal)}
+                  >
+                    {formatRupiahCompact(totalUnpaidNominal)}
+                  </p>
+                  <p className="text-[11px] text-[var(--ledger-muted)] mt-0.5">
+                    Menunggu pelunasan.
+                  </p>
+                </div>
+              </div>
+
+              <div>
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={handleJumpToUnpaid}
-                  className="min-h-[44px] px-3 rounded-xl border-[var(--signal-unpaid-border)] text-[var(--signal-unpaid)] bg-[var(--ledger-surface)] hover:bg-[var(--ledger-recessed)] text-xs font-bold shrink-0"
+                  className="w-full min-h-[42px] px-3 rounded-xl border-[var(--signal-unpaid-border)] text-[var(--signal-unpaid)] bg-[var(--ledger-surface)] hover:bg-[var(--ledger-recessed)] text-xs font-bold"
                 >
-                  Lihat Semua
+                  Lihat Semua Tagihan
                 </Button>
               </div>
 
@@ -398,25 +434,30 @@ export function OwnerMobileView({
                   {reportData.list_hutang.slice(0, 2).map((item) => (
                     <div
                       key={item.id ?? item.barang}
-                      className="p-2.5 rounded-xl bg-[var(--ledger-surface)] border border-[color:var(--ledger-hairline)] flex items-center justify-between gap-2"
+                      className="p-2.5 rounded-xl bg-[var(--ledger-surface)] border border-[color:var(--ledger-hairline)] space-y-2"
                     >
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0">
                         <p className="text-xs font-bold text-[var(--ledger-ink)] truncate">
                           {item.barang}
                         </p>
-                        <p className="text-[10px] text-[var(--ledger-muted)] truncate tabular-nums">
-                          {item.supplier || "Supplier"} · {formatRupiah(item.nominal)}
+                        <p
+                          className="text-[11px] text-[var(--ledger-muted)] truncate tabular-nums"
+                          title={formatRupiah(item.nominal)}
+                        >
+                          {item.supplier || "Supplier"} · {formatRupiahCompact(item.nominal)}
                         </p>
                       </div>
                       {item.id && onMarkPaidById && (
-                        <Button
-                          size="sm"
-                          onClick={() => onMarkPaidById(item.id!)}
-                          className="min-h-[44px] px-3 bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white rounded-xl text-xs font-semibold shrink-0 gap-1"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Lunas</span>
-                        </Button>
+                        <div>
+                          <Button
+                            size="sm"
+                            onClick={() => onMarkPaidById(item.id!)}
+                            className="w-full min-h-[40px] px-3 bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white rounded-xl text-xs font-semibold gap-1.5"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Tandai Lunas</span>
+                          </Button>
+                        </div>
                       )}
                     </div>
                   ))}
@@ -427,28 +468,33 @@ export function OwnerMobileView({
 
           {/* Action Alert: Talangan / Reimburse Karyawan Pending */}
           {reimburseCount > 0 && (
-            <div className="p-4 rounded-2xl bg-[var(--signal-talangan-soft)] border border-[var(--signal-talangan-border)] flex items-center justify-between gap-3">
+            <div className="p-4 rounded-2xl bg-[var(--signal-talangan-soft)] border border-[var(--signal-talangan-border)] space-y-2.5">
               <div className="flex items-center gap-3">
                 <div className="p-2.5 rounded-xl bg-[var(--ledger-surface)] border border-[var(--signal-talangan-border)] shrink-0">
                   <Briefcase className="w-5 h-5 text-[var(--signal-talangan)]" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h2 className="text-xs font-bold text-[var(--ledger-ink)]">
-                    {reimburseCount} Pengajuan Talangan
+                    {reimburseCount} Talangan Pending
                   </h2>
-                  <p className="text-sm font-extrabold text-[var(--signal-talangan)] tabular-nums">
-                    {formatRupiah(reimburseTotal)}
+                  <p
+                    className="text-sm font-extrabold text-[var(--signal-talangan)] tabular-nums"
+                    title={formatRupiah(reimburseTotal)}
+                  >
+                    {formatRupiahCompact(reimburseTotal)}
                   </p>
                 </div>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={handleJumpToReimburse}
-                className="min-h-[44px] px-3.5 rounded-xl border-[var(--signal-talangan-border)] text-[var(--signal-talangan)] bg-[var(--ledger-surface)] hover:bg-[var(--ledger-recessed)] text-xs font-bold shrink-0"
-              >
-                Tinjau
-              </Button>
+              <div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleJumpToReimburse}
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border-[var(--signal-talangan-border)] text-[var(--signal-talangan)] bg-[var(--ledger-surface)] hover:bg-[var(--ledger-recessed)] text-xs font-bold"
+                >
+                  Tinjau Talangan
+                </Button>
+              </div>
             </div>
           )}
 
@@ -459,8 +505,11 @@ export function OwnerMobileView({
                 <span className="text-[11px] font-medium text-[var(--ledger-muted)]">Total Belanja</span>
                 <Receipt className="w-3.5 h-3.5 text-[var(--ledger-muted)]" />
               </div>
-              <div className="text-base sm:text-lg font-bold text-[var(--ledger-ink)] tabular-nums">
-                {formatRupiah(totalPengeluaran)}
+              <div
+                className="text-base sm:text-lg font-bold text-[var(--ledger-ink)] tabular-nums"
+                title={formatRupiah(totalPengeluaran)}
+              >
+                {formatRupiahCompact(totalPengeluaran)}
               </div>
               <div className="flex items-center justify-between gap-1 flex-wrap pt-0.5">
                 <span className="text-[10px] text-[var(--ledger-muted)] font-medium">
@@ -475,8 +524,11 @@ export function OwnerMobileView({
                 <span className="text-[11px] font-medium text-[var(--ledger-muted)]">Kas Terbayar</span>
                 <Wallet className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
               </div>
-              <div className="text-base sm:text-lg font-bold text-[var(--brand-accent-ink)] tabular-nums">
-                {formatRupiah(reportData?.total_lunas || 0)}
+              <div
+                className="text-base sm:text-lg font-bold text-[var(--brand-accent-ink)] tabular-nums"
+                title={formatRupiah(reportData?.total_lunas || 0)}
+              >
+                {formatRupiahCompact(reportData?.total_lunas || 0)}
               </div>
               <div className="flex items-center justify-between gap-1 flex-wrap pt-0.5">
                 <span className="text-[10px] text-[var(--ledger-muted)] font-medium">Lunas</span>
@@ -496,8 +548,11 @@ export function OwnerMobileView({
                 <span className="text-[11px] font-bold text-[var(--signal-transfer)]">Tukar Cash</span>
                 <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--signal-transfer)]" />
               </div>
-              <div className="text-sm sm:text-base font-bold text-[var(--ledger-ink)] tabular-nums">
-                {formatRupiah(reportData?.total_tukar_cash || 0)}
+              <div
+                className="text-sm sm:text-base font-bold text-[var(--ledger-ink)] tabular-nums"
+                title={formatRupiah(reportData?.total_tukar_cash || 0)}
+              >
+                {formatRupiahCompact(reportData?.total_tukar_cash || 0)}
               </div>
               <div className="text-[10px] text-[var(--ledger-muted)] font-medium">
                 {reportData?.tukar_cash_count || 0} transaksi &rarr;
@@ -513,8 +568,11 @@ export function OwnerMobileView({
                 <span className="text-[11px] font-bold text-[var(--brand-accent-ink)]">Ongkir &amp; Kurir</span>
                 <Truck className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
               </div>
-              <div className="text-sm sm:text-base font-bold text-[var(--ledger-ink)] tabular-nums">
-                {formatRupiah(reportData?.total_ongkir || 0)}
+              <div
+                className="text-sm sm:text-base font-bold text-[var(--ledger-ink)] tabular-nums"
+                title={formatRupiah(reportData?.total_ongkir || 0)}
+              >
+                {formatRupiahCompact(reportData?.total_ongkir || 0)}
               </div>
               <div className="text-[10px] text-[var(--ledger-muted)] font-medium">
                 {reportData?.ongkir_count || 0} trip &rarr;
@@ -582,15 +640,23 @@ export function OwnerMobileView({
                   </span>
                   <div className="flex items-center gap-1.5 text-[10px]">
                     <span className="text-[#B6C2BC]">Beban Riil:</span>
-                    <span className="font-bold text-[#F2B45A] font-mono tabular-nums">{formatRupiah(curReal)}</span>
+                    <span
+                      className="font-bold text-[#F2B45A] font-mono tabular-nums"
+                      title={formatRupiah(curReal)}
+                    >
+                      {formatRupiahCompact(curReal)}
+                    </span>
                     {renderMiniInflation(momReal)}
                   </div>
                 </div>
                 <div className="grid grid-cols-3 divide-x divide-white/10 text-center">
                   <div className="px-1.5 py-1 space-y-1">
                     <span className="text-[10px] text-[#F2B45A] block font-semibold">HPP (Pokok)</span>
-                    <span className="text-xs font-bold text-white tabular-nums block">
-                      {formatRupiah(curHpp)}
+                    <span
+                      className="text-xs font-bold text-white tabular-nums block"
+                      title={formatRupiah(curHpp)}
+                    >
+                      {formatRupiahCompact(curHpp)}
                     </span>
                     <div className="flex items-center justify-center">
                       {renderMiniInflation(momHpp)}
@@ -598,8 +664,11 @@ export function OwnerMobileView({
                   </div>
                   <div className="px-1.5 py-1 space-y-1">
                     <span className="text-[10px] text-[#78AEE6] block font-semibold">OPEX (Beban)</span>
-                    <span className="text-xs font-bold text-white tabular-nums block">
-                      {formatRupiah(curOpex)}
+                    <span
+                      className="text-xs font-bold text-white tabular-nums block"
+                      title={formatRupiah(curOpex)}
+                    >
+                      {formatRupiahCompact(curOpex)}
                     </span>
                     <div className="flex items-center justify-center">
                       {renderMiniInflation(momOpex)}
@@ -607,8 +676,11 @@ export function OwnerMobileView({
                   </div>
                   <div className="px-1.5 py-1 space-y-1">
                     <span className="text-[10px] text-[#B69DF8] block font-semibold">Aset (Neraca)</span>
-                    <span className="text-xs font-bold text-white tabular-nums block">
-                      {formatRupiah(curAsset)}
+                    <span
+                      className="text-xs font-bold text-white tabular-nums block"
+                      title={formatRupiah(curAsset)}
+                    >
+                      {formatRupiahCompact(curAsset)}
                     </span>
                     <div className="flex items-center justify-center">
                       {renderMiniInflation(momAsset)}
@@ -630,119 +702,202 @@ export function OwnerMobileView({
             );
           })()}
 
-          {/* Progress Anggaran Bulanan (Jika Aktif) */}
+          {/* Grafik Sederhana Mobile: Tren Belanja Harian (Shadcn ChartContainer) */}
+          <Card className="rounded-2xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] shadow-none">
+            <CardHeader className="p-3.5 pb-1.5 flex-row items-center justify-between space-y-0">
+              <div className="space-y-0.5">
+                <CardTitle className="text-xs font-bold text-[var(--ledger-ink)] flex items-center gap-1.5">
+                  <LineChart className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
+                  <span>Grafik Belanja Harian</span>
+                </CardTitle>
+                <p className="text-[10.5px] leading-snug text-[var(--ledger-muted)]">
+                  {recentChartData.length > 0
+                    ? `${recentChartData.length} hari terakhir (${reportData?.month_name || "Periode ini"})`
+                    : "Belum ada transaksi periode ini"}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setMobileTab("analisis")}
+                className="h-7 px-2 text-[11px] rounded-lg border-[color:var(--ledger-hairline)]"
+              >
+                Detail
+              </Button>
+            </CardHeader>
+            <CardContent className="p-3 pt-1">
+              {recentChartData.length === 0 ? (
+                <div className="h-[120px] flex items-center justify-center text-[11px] text-[var(--ledger-muted)] border border-dashed border-[color:var(--ledger-hairline)] rounded-xl">
+                  Belum ada data grafik harian.
+                </div>
+              ) : (
+                <ChartContainer config={mobileChartConfig} className="h-[155px] w-full aspect-auto">
+                  <BarChart data={recentChartData} margin={{ top: 8, right: 6, left: -14, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--ledger-hairline)" />
+                    <XAxis
+                      dataKey="dayLabel"
+                      stroke="var(--ledger-muted)"
+                      fontSize={10}
+                      tickLine={false}
+                      axisLine={false}
+                    />
+                    <YAxis
+                      stroke="var(--ledger-muted)"
+                      fontSize={10}
+                      tickLine={false}
+                      axisLine={false}
+                      tickFormatter={(val) => formatRupiahCompact(Number(val), { prefix: "", maxParts: 1 })}
+                    />
+                    <ChartTooltip
+                      cursor={{ fill: "var(--ledger-recessed)", opacity: 0.5 }}
+                      content={({ active, payload }) => {
+                        if (!active || !payload?.length) return null;
+                        const row = payload[0].payload;
+                        return (
+                          <div className="rounded-lg border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] px-2.5 py-1.5 shadow-md text-[11px]">
+                            <div className="font-semibold text-[var(--ledger-ink)]">
+                              {formatDateId(row.date)}
+                            </div>
+                            <div className="font-bold text-[var(--brand-accent-ink)] tabular-nums">
+                              {formatRupiahCompact(row.total)}
+                            </div>
+                            <div className="text-[10px] text-[var(--ledger-muted)]">
+                              {row.count} transaksi
+                            </div>
+                          </div>
+                        );
+                      }}
+                    />
+                    <Bar
+                      dataKey="total"
+                      fill="var(--brand-accent)"
+                      radius={[5, 5, 0, 0]}
+                      maxBarSize={28}
+                    />
+                  </BarChart>
+                </ChartContainer>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Progress Anggaran Bulanan (Shadcn Card & Progress) */}
           {monthlyBudgetLimit > 0 ? (
-            <div className="p-4 rounded-2xl bg-[var(--ledger-surface)] border border-[color:var(--ledger-hairline)] space-y-2.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <Target className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
-                  <span className="text-xs font-bold text-[var(--ledger-ink)]">
-                    Batas Anggaran ({reportData?.month_name || "Bulan Ini"})
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  {onOpenBudgetSettings && (
-                    <button
-                      type="button"
-                      onClick={onOpenBudgetSettings}
-                      className="text-[10px] text-[var(--brand-accent-ink)] font-semibold hover:underline"
+            <Card className="rounded-2xl bg-[var(--ledger-surface)] border-[color:var(--ledger-hairline)] shadow-none">
+              <CardContent className="p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Target className="w-3.5 h-3.5 text-[var(--brand-accent-ink)] shrink-0" />
+                    <span className="text-xs font-bold text-[var(--ledger-ink)] truncate">
+                      Anggaran ({reportData?.month_name || "Bulan Ini"})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onOpenBudgetSettings && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={onOpenBudgetSettings}
+                        className="h-7 px-2 text-[11px] text-[var(--brand-accent-ink)] font-semibold"
+                      >
+                        Atur
+                      </Button>
+                    )}
+                    <Badge
+                      variant="outline"
+                      className={`text-[11px] font-bold px-2 py-0.5 tabular-nums border-0 ${
+                        budgetUsedPct >= 95
+                          ? "bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)]"
+                          : budgetUsedPct >= 75
+                          ? "bg-[var(--signal-dp-soft)] text-[var(--signal-dp)]"
+                          : "bg-[var(--signal-cleared-soft)] text-[var(--signal-cleared)]"
+                      }`}
                     >
-                      Atur
-                    </button>
-                  )}
-                  <span
-                    className={`text-[11px] font-bold px-2 py-0.5 rounded-md tabular-nums ${
-                      budgetUsedPct >= 95
-                        ? "bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)]"
-                        : budgetUsedPct >= 75
-                        ? "bg-[var(--signal-dp-soft)] text-[var(--signal-dp)]"
-                        : "bg-[var(--signal-cleared-soft)] text-[var(--signal-cleared)]"
-                    }`}
-                  >
-                    {budgetUsedPct}%
-                  </span>
+                      {budgetUsedPct}%
+                    </Badge>
+                  </div>
                 </div>
-              </div>
 
-              <div className="w-full bg-[var(--ledger-recessed)] h-2.5 rounded-full overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    budgetUsedPct >= 95
-                      ? "bg-[var(--signal-unpaid)]"
-                      : budgetUsedPct >= 75
-                      ? "bg-[var(--signal-dp)]"
-                      : "bg-[var(--brand-accent)]"
-                  }`}
-                  style={{ width: `${Math.min(budgetUsedPct, 100)}%` }}
+                <Progress
+                  value={Math.min(budgetUsedPct, 100)}
+                  className="h-2.5 bg-[var(--ledger-recessed)]"
                 />
-              </div>
 
-              <div className="flex items-center justify-between text-[11px] text-[var(--ledger-muted)] tabular-nums">
-                <span>Terpakai {formatRupiah(totalPengeluaran)}</span>
-                <span>Limit {formatRupiah(monthlyBudgetLimit)}</span>
-              </div>
-              <div className="text-[11px] text-[var(--ledger-muted)] pt-0.5 tabular-nums">
-                {sisaBudget >= 0 ? (
-                  <span>
-                    Sisa anggaran aman: <strong className="text-[var(--signal-cleared)]">{formatRupiah(sisaBudget)}</strong>
-                  </span>
-                ) : (
-                  <span>
-                    Melebihi budget sebesar: <strong className="text-[var(--signal-unpaid)]">{formatRupiah(Math.abs(sisaBudget))}</strong>
-                  </span>
-                )}
-              </div>
-            </div>
+                <div className="flex items-center justify-between text-[11px] text-[var(--ledger-muted)] tabular-nums">
+                  <span title={formatRupiah(totalPengeluaran)}>Terpakai {formatRupiahCompact(totalPengeluaran)}</span>
+                  <span title={formatRupiah(monthlyBudgetLimit)}>Limit {formatRupiahCompact(monthlyBudgetLimit)}</span>
+                </div>
+                <p className="text-[11px] leading-snug text-[var(--ledger-muted)] tabular-nums">
+                  {sisaBudget >= 0 ? (
+                    <span>
+                      Sisa aman:{" "}
+                      <strong className="text-[var(--signal-cleared)]" title={formatRupiah(sisaBudget)}>
+                        {formatRupiahCompact(sisaBudget)}
+                      </strong>
+                    </span>
+                  ) : (
+                    <span>
+                      Melebihi limit:{" "}
+                      <strong className="text-[var(--signal-unpaid)]" title={formatRupiah(Math.abs(sisaBudget))}>
+                        {formatRupiahCompact(Math.abs(sisaBudget))}
+                      </strong>
+                    </span>
+                  )}
+                </p>
+              </CardContent>
+            </Card>
           ) : (
             onOpenBudgetSettings && (
-              <div className="p-3.5 rounded-2xl bg-[var(--ledger-surface)] border border-[color:var(--ledger-hairline)] flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Target className="w-4 h-4 text-[var(--brand-accent-ink)]" />
-                  <span className="text-xs text-[var(--ledger-muted)]">
-                    Belum ada anggaran ({reportData?.month_name || "Bulan Ini"})
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={onOpenBudgetSettings}
-                  className="text-xs font-semibold text-[var(--brand-accent-ink)] hover:underline"
-                >
-                  Setup Anggaran
-                </button>
-              </div>
+              <Card className="rounded-2xl bg-[var(--ledger-surface)] border-[color:var(--ledger-hairline)] shadow-none">
+                <CardContent className="p-3.5 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <Target className="w-4 h-4 text-[var(--brand-accent-ink)] shrink-0" />
+                    <span className="text-[11px] leading-snug text-[var(--ledger-muted)]">
+                      Anggaran {reportData?.month_name || "bulan ini"} belum diatur.
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={onOpenBudgetSettings}
+                    className="w-full min-h-[38px] rounded-xl text-xs font-semibold text-[var(--brand-accent-ink)]"
+                  >
+                    Setup Anggaran
+                  </Button>
+                </CardContent>
+              </Card>
             )
           )}
 
-          {/* Ringkasan 4 Kategori Terbesar */}
+          {/* Ringkasan 4 Kategori Terbesar (Shadcn Card & Progress) */}
           {topCategories.length > 0 && (
-            <div className="p-4 rounded-2xl bg-[var(--ledger-surface)] border border-[color:var(--ledger-hairline)] space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold text-[var(--ledger-ink)]">
+            <Card className="rounded-2xl bg-[var(--ledger-surface)] border-[color:var(--ledger-hairline)] shadow-none">
+              <CardHeader className="p-4 pb-2 flex-row items-center justify-between space-y-0">
+                <CardTitle className="text-xs font-bold text-[var(--ledger-ink)]">
                   Pos Pengeluaran Terbesar
-                </h3>
-                <span className="text-[10px] text-[var(--ledger-muted)] font-medium">Bulan Ini</span>
-              </div>
-
-              <div className="space-y-2.5">
+                </CardTitle>
+                <span className="text-[10.5px] text-[var(--ledger-muted)] font-medium">Bulan Ini</span>
+              </CardHeader>
+              <CardContent className="p-4 pt-1 space-y-2.5">
                 {topCategories.map((cat) => (
                   <div key={cat.name} className="space-y-1">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-semibold text-[var(--ledger-ink)]">{cat.name}</span>
-                      <span className="font-bold text-[var(--ledger-ink)] tabular-nums">
-                        {formatRupiah(cat.amount)}{" "}
+                      <span className="font-bold text-[var(--ledger-ink)] tabular-nums" title={formatRupiah(cat.amount)}>
+                        {formatRupiahCompact(cat.amount)}{" "}
                         <span className="text-[10px] text-[var(--ledger-muted)] font-normal">({cat.pct}%)</span>
                       </span>
                     </div>
-                    <div className="w-full bg-[var(--ledger-recessed)] h-2 rounded-full overflow-hidden">
-                      <div
-                        className="bg-[var(--brand-accent)] h-full rounded-full transition-all"
-                        style={{ width: `${cat.pct}%` }}
-                      />
-                    </div>
+                    <Progress
+                      value={cat.pct}
+                      className="h-2 bg-[var(--ledger-recessed)]"
+                    />
                   </div>
                 ))}
-              </div>
-            </div>
+              </CardContent>
+            </Card>
           )}
 
           {/* Quick Jump Buttons */}
@@ -943,116 +1098,144 @@ export function OwnerMobileView({
             </button>
           </div>
 
-          {/* Filter Lanjutan Dropdown Kategori & Penginput */}
+          {/* Filter Lanjutan Dropdown Kategori & Penginput (Shadcn Card & Select) */}
           {showAdvancedFilters && (
-            <div className="p-3 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2.5">
-              <div>
-                <label className="text-[10px] font-bold text-slate-500 uppercase">Pilih Kategori</label>
-                <select
-                  value={category}
-                  onChange={(e) => onCategoryChange(e.target.value)}
-                  className="w-full min-h-[44px] mt-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 text-xs font-medium text-slate-800 dark:text-slate-200"
-                >
-                  <option value="">Semua Kategori</option>
-                  {categories.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {users.length > 0 && (
-                <div>
-                  <label className="text-[10px] font-bold text-slate-500 uppercase">Pilih Penginput</label>
-                  <select
-                    value={selectedUserId !== null && selectedUserId !== undefined ? String(selectedUserId) : ""}
-                    onChange={(e) => onUserChange?.(e.target.value ? Number(e.target.value) : null)}
-                    className="w-full min-h-[44px] mt-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 text-xs font-medium text-slate-800 dark:text-slate-200"
+            <Card className="rounded-2xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] shadow-none">
+              <CardContent className="p-3 space-y-2.5">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-[var(--ledger-muted)] uppercase">
+                    Pilih Kategori
+                  </label>
+                  <Select
+                    value={category || "__ALL__"}
+                    onValueChange={(v) => onCategoryChange(v === "__ALL__" ? "" : v)}
                   >
-                    <option value="">Semua Penginput</option>
-                    {users.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name}
-                      </option>
-                    ))}
-                  </select>
+                    <SelectTrigger className="min-h-[42px] rounded-xl text-xs bg-[var(--ledger-canvas)]">
+                      <SelectValue placeholder="Semua Kategori" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__ALL__" className="text-xs">Semua Kategori</SelectItem>
+                      {categories.map((cat) => (
+                        <SelectItem key={cat} value={cat} className="text-xs">
+                          {cat}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
-              )}
 
-              {onPayMethodChange && (
-                <div>
-                  <label className="text-[10px] font-bold text-slate-500 uppercase">Metode Pembayaran</label>
-                  <select
-                    value={payMethod || ""}
-                    onChange={(e) => onPayMethodChange(e.target.value)}
-                    className="w-full min-h-[44px] mt-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 text-xs font-medium text-slate-800 dark:text-slate-200"
+                {users.length > 0 && (
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-[var(--ledger-muted)] uppercase">
+                      Pilih Penginput
+                    </label>
+                    <Select
+                      value={
+                        selectedUserId !== null && selectedUserId !== undefined
+                          ? String(selectedUserId)
+                          : "__ALL__"
+                      }
+                      onValueChange={(v) =>
+                        onUserChange?.(v === "__ALL__" ? null : Number(v))
+                      }
+                    >
+                      <SelectTrigger className="min-h-[42px] rounded-xl text-xs bg-[var(--ledger-canvas)]">
+                        <SelectValue placeholder="Semua Penginput" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__ALL__" className="text-xs">Semua Penginput</SelectItem>
+                        {users.map((u) => (
+                          <SelectItem key={u.id} value={String(u.id)} className="text-xs">
+                            {u.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
+                {onPayMethodChange && (
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-[var(--ledger-muted)] uppercase">
+                      Metode Pembayaran
+                    </label>
+                    <Select
+                      value={payMethod || "__ALL__"}
+                      onValueChange={(v) => onPayMethodChange(v === "__ALL__" ? "" : v)}
+                    >
+                      <SelectTrigger className="min-h-[42px] rounded-xl text-xs bg-[var(--ledger-canvas)]">
+                        <SelectValue placeholder="Semua Metode Pembayaran" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__ALL__" className="text-xs">Semua Metode Pembayaran</SelectItem>
+                        {(payMethods && payMethods.length > 0
+                          ? payMethods
+                          : ["Tunai", "Transfer", "QRIS", "Debit", "Kredit", "COD"]
+                        ).map((pm) => (
+                          <SelectItem key={pm} value={pm} className="text-xs">
+                            {pm}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
+                {(category || search || status || isReimbursement || selectedUserId || payMethod) && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={onResetFilters}
+                    className="w-full min-h-[42px] text-xs text-[var(--signal-unpaid)]"
                   >
-                    <option value="">Semua Metode Pembayaran</option>
-                    {(payMethods && payMethods.length > 0 ? payMethods : [
-                      "Tunai", "Transfer", "QRIS", "Debit", "Kredit", "COD"
-                    ]).map((pm) => (
-                      <option key={pm} value={pm}>
-                        {pm}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {(category || search || status || isReimbursement || selectedUserId || payMethod) && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={onResetFilters}
-                  className="w-full min-h-[44px] text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
-                  Reset Semua Filter
-                </Button>
-              )}
-            </div>
+                    <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+                    Reset Semua Filter
+                  </Button>
+                )}
+              </CardContent>
+            </Card>
           )}
 
-          {/* Loading State */}
+          {/* Loading State (Shadcn Skeleton) */}
           {isExpensesLoading && (
             <div className="space-y-3 py-4">
               {[...Array(4)].map((_, i) => (
-                <div
-                  key={i}
-                  className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 animate-pulse space-y-3"
-                >
-                  <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-2/3" />
-                  <div className="h-3 bg-slate-100 dark:bg-slate-850 rounded w-1/2" />
-                  <div className="h-8 bg-slate-100 dark:bg-slate-850 rounded" />
-                </div>
+                <Card key={i} className="rounded-2xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] shadow-none">
+                  <CardContent className="p-4 space-y-3">
+                    <Skeleton className="h-4 w-2/3" />
+                    <Skeleton className="h-3 w-1/2" />
+                    <Skeleton className="h-8 w-full" />
+                  </CardContent>
+                </Card>
               ))}
             </div>
           )}
 
-          {/* Empty State */}
+          {/* Empty State (Shadcn Card) */}
           {!isExpensesLoading && (isGroupedMode ? invoiceGroups.length === 0 : expenses.length === 0) && (
-            <div className="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
-              <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center mx-auto">
-                <Inbox className="w-6 h-6" />
-              </div>
-              <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">
-                Tidak ada transaksi ditemukan
-              </h3>
-              <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                Coba sesuaikan kata kunci pencarian atau ubah filter status pembayaran Anda.
-              </p>
-              {(category || search || status || isReimbursement) && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={onResetFilters}
-                  className="mt-2 min-h-[44px] rounded-xl text-xs font-semibold"
-                >
-                  Reset Filter
-                </Button>
-              )}
-            </div>
+            <Card className="rounded-2xl bg-[var(--ledger-surface)] border-[color:var(--ledger-hairline)] shadow-none">
+              <CardContent className="p-8 text-center space-y-2">
+                <div className="w-12 h-12 rounded-2xl bg-[var(--ledger-recessed)] text-[var(--ledger-muted)] flex items-center justify-center mx-auto">
+                  <Inbox className="w-6 h-6" />
+                </div>
+                <h3 className="text-sm font-bold text-[var(--ledger-ink)]">
+                  Tidak ada transaksi ditemukan
+                </h3>
+                <p className="text-[11px] leading-snug text-[var(--ledger-muted)] max-w-xs mx-auto">
+                  Sesuaikan kata kunci atau filter status pembayaran.
+                </p>
+                {(category || search || status || isReimbursement) && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={onResetFilters}
+                    className="mt-2 min-h-[42px] rounded-xl text-xs font-semibold"
+                  >
+                    Reset Filter
+                  </Button>
+                )}
+              </CardContent>
+            </Card>
           )}
 
           {/* Daftar Kartu Transaksi (Group Invoice atau Per Item) */}
@@ -1144,12 +1327,18 @@ export function OwnerMobileView({
                           </div>
 
                           <div className="text-right shrink-0">
-                            <div className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-slate-100 tabular-nums">
-                              {formatRupiah(g.total_amount)}
+                            <div
+                              className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-slate-100 tabular-nums"
+                              title={formatRupiah(g.total_amount)}
+                            >
+                              {formatRupiahCompact(g.total_amount)}
                             </div>
                             {!g.is_paid && g.paid_amount > 0 && (
-                              <div className="text-[10px] text-rose-700 dark:text-rose-400 font-semibold tabular-nums">
-                                Sisa {formatRupiah(g.remaining_amount)}
+                              <div
+                                className="text-[10px] text-rose-700 dark:text-rose-400 font-semibold tabular-nums"
+                                title={formatRupiah(g.remaining_amount)}
+                              >
+                                Sisa {formatRupiahCompact(g.remaining_amount)}
                               </div>
                             )}
                           </div>
@@ -1176,66 +1365,69 @@ export function OwnerMobileView({
                           )}
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (single) {
-                                if ((g.is_dp || hasCod) && onOpenPaymentModal) {
-                                  onOpenPaymentModal(single, "full");
-                                } else {
-                                  onToggleStatus(single);
+                        <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (single) {
+                                  if ((g.is_dp || hasCod) && onOpenPaymentModal) {
+                                    onOpenPaymentModal(single, "full");
+                                  } else {
+                                    onToggleStatus(single);
+                                  }
+                                } else if ((g.is_dp || hasCod) && onOpenInvoicePaymentModal) {
+                                  onOpenInvoicePaymentModal(g, "full");
+                                } else if (onToggleInvoiceStatus) {
+                                  onToggleInvoiceStatus(g);
                                 }
-                              } else if ((g.is_dp || hasCod) && onOpenInvoicePaymentModal) {
-                                onOpenInvoicePaymentModal(g, "full");
-                              } else if (onToggleInvoiceStatus) {
-                                onToggleInvoiceStatus(g);
-                              }
-                            }}
-                            className={cn(
-                              "min-h-[44px] px-3.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-all active:scale-95",
-                              g.is_paid
-                                ? "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800"
-                                : hasCod || g.is_dp || g.is_mixed_pay_status
-                                ? "bg-amber-50 text-amber-900 border-amber-300 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800"
-                                : "bg-rose-50 text-rose-800 border-rose-300 dark:bg-rose-950/40 dark:text-rose-200 dark:border-rose-800"
-                            )}
-                          >
-                            {g.is_paid ? (
-                              <>
-                                <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                                <span>Lunas</span>
-                              </>
-                            ) : hasCod ? (
-                              <>
-                                <Package className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
-                                <span>COD Belum Bayar</span>
-                              </>
-                            ) : g.is_dp ? (
-                              <>
-                                <Clock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
-                                <span>DP {Math.round(g.payment_progress_pct)}%</span>
-                              </>
-                            ) : g.is_mixed_pay_status ? (
-                              <span>Sebagian Lunas</span>
-                            ) : (
-                              <>
-                                <Clock className="w-4 h-4 text-rose-700 dark:text-rose-400 shrink-0" />
-                                <span>Hutang</span>
-                              </>
-                            )}
-                          </button>
+                              }}
+                              className={cn(
+                                "min-h-[42px] px-3.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-all active:scale-95",
+                                g.is_paid
+                                  ? "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800"
+                                  : hasCod || g.is_dp || g.is_mixed_pay_status
+                                  ? "bg-amber-50 text-amber-900 border-amber-300 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800"
+                                  : "bg-rose-50 text-rose-800 border-rose-300 dark:bg-rose-950/40 dark:text-rose-200 dark:border-rose-800"
+                              )}
+                            >
+                              {g.is_paid ? (
+                                <>
+                                  <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                                  <span>Lunas</span>
+                                </>
+                              ) : hasCod ? (
+                                <>
+                                  <Package className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+                                  <span>COD Belum Bayar</span>
+                                </>
+                              ) : g.is_dp ? (
+                                <>
+                                  <Clock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+                                  <span>DP {Math.round(g.payment_progress_pct)}%</span>
+                                </>
+                              ) : g.is_mixed_pay_status ? (
+                                <span>Sebagian Lunas</span>
+                              ) : (
+                                <>
+                                  <Clock className="w-4 h-4 text-rose-700 dark:text-rose-400 shrink-0" />
+                                  <span>Hutang</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
 
-                          <div className="flex items-center gap-1.5 ml-auto">
+                          <div className="flex items-center gap-2 pt-0.5">
                             {tgMeta.isUrl && (
                               <a
                                 href={tgMeta.url!}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/50 text-[#229ED9] flex items-center justify-center gap-1"
+                                className="min-h-[42px] px-3 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/50 text-[#229ED9] flex items-center justify-center gap-1.5 text-xs font-semibold"
                                 title={`Buka pesan Telegram (${tgMeta.badgeLabel})`}
                               >
                                 <TelegramIcon className="w-4 h-4" />
+                                <span>Telegram</span>
                               </a>
                             )}
 
@@ -1245,7 +1437,7 @@ export function OwnerMobileView({
                               size="sm"
                               onClick={() => toggleGroupExpand(g.group_key)}
                               aria-expanded={isExpanded}
-                              className="min-h-[44px] px-3 rounded-xl text-xs font-semibold gap-1.5 border-slate-300 dark:border-slate-700"
+                              className="flex-1 min-h-[42px] px-3 rounded-xl text-xs font-semibold gap-1.5 border-slate-300 dark:border-slate-700"
                             >
                               {isExpanded ? (
                                 <>
@@ -1255,7 +1447,7 @@ export function OwnerMobileView({
                               ) : (
                                 <>
                                   <ChevronDown className="w-4 h-4" />
-                                  <span>Items ({g.items_count})</span>
+                                  <span>Lihat {g.items_count} Item</span>
                                 </>
                               )}
                             </Button>
@@ -1289,7 +1481,11 @@ export function OwnerMobileView({
                                           <HighlightText text={it.item_name} query={search} />
                                         </button>
                                         <div className="text-[11px] text-slate-600 dark:text-slate-300 tabular-nums mt-0.5">
-                                          {it.qty} {it.unit || "Pcs"} × {formatRupiah(it.unit_price)} •{" "}
+                                          {it.qty} {formatUnitShort(it.unit)} ×{" "}
+                                          <span title={formatRupiah(it.unit_price)}>
+                                            {formatRupiahCompact(it.unit_price)}
+                                          </span>{" "}
+                                          •{" "}
                                           <HighlightText text={it.category} query={search} />
                                         </div>
                                         {it.notes && it.notes !== "-" && (
@@ -1299,8 +1495,11 @@ export function OwnerMobileView({
                                         )}
                                       </div>
                                       <div className="text-right shrink-0">
-                                        <div className="font-bold text-xs text-slate-900 dark:text-slate-100 tabular-nums">
-                                          {formatRupiah(it.total_price)}
+                                        <div
+                                          className="font-bold text-xs text-slate-900 dark:text-slate-100 tabular-nums"
+                                          title={formatRupiah(it.total_price)}
+                                        >
+                                          {formatRupiahCompact(it.total_price)}
                                         </div>
                                         <button
                                           type="button"
@@ -1454,11 +1653,17 @@ export function OwnerMobileView({
 
                       {/* Total Nominal */}
                       <div className="text-right shrink-0">
-                        <div className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-slate-100 tabular-nums">
-                          {formatRupiah(e.total_price)}
+                        <div
+                          className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-slate-100 tabular-nums"
+                          title={formatRupiah(e.total_price)}
+                        >
+                          {formatRupiahCompact(e.total_price)}
                         </div>
-                        <div className="text-[10px] text-slate-500 tabular-nums">
-                          {e.qty} {e.unit || "Pcs"} × {formatRupiah(e.unit_price)}
+                        <div
+                          className="text-[10px] text-slate-500 tabular-nums"
+                          title={formatRupiah(e.unit_price)}
+                        >
+                          {e.qty} {formatUnitShort(e.unit)} × {formatRupiahCompact(e.unit_price)}
                         </div>
                       </div>
                     </div>
@@ -1487,8 +1692,8 @@ export function OwnerMobileView({
                       )}
                     </div>
 
-                    {/* Baris Tombol Aksi Utama (Semua Memenuhi Standar Tap Target >= 44x44px) */}
-                    <div className="flex items-center justify-between gap-2 pt-1">
+                    {/* Baris Status & Tombol Aksi (Dipisah per baris agar tombol leluasa) */}
+                    <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800/80">
                       {/* Toggle Status Lunas / Hutang & Metode Bayar */}
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {(() => {
@@ -1741,17 +1946,17 @@ export function OwnerMobileView({
         </React.Suspense>
       )}
 
-      {/* Tombol Tambah Transaksi (FAB) */}
-      <button
+      {/* Tombol Tambah Transaksi (Shadcn Button FAB) */}
+      <Button
         type="button"
         onClick={onOpenAddExpense}
         aria-label="Catat Pengeluaran Baru"
-        className="fixed right-5 z-30 min-h-[50px] px-5 rounded-full bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white font-bold text-xs flex items-center gap-2 shadow-lg active:scale-95 transition-all"
-        style={{ bottom: "calc(1.5rem + env(safe-area-inset-bottom))" }}
+        className="fixed right-4 sm:right-5 z-30 min-h-[48px] px-4 rounded-full bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white font-bold text-xs gap-2 shadow-lg active:scale-95 transition-all"
+        style={{ bottom: "calc(5rem + env(safe-area-inset-bottom))" }}
       >
         <Plus className="w-4 h-4" />
         <span>Catat Baru</span>
-      </button>
+      </Button>
     </div>
   );
 }

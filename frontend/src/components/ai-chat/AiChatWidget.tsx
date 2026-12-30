@@ -81,10 +81,10 @@ export function AiChatWidget({
           onClick={() => setIsOpen(true)}
           aria-label="Buka Asisten Keuangan AI"
           className={cn(
-            "fixed right-5 z-40 gap-2 rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-[1.02] active:scale-[0.98] font-semibold",
+            "fixed right-4 sm:right-5 z-40 gap-2 rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-[1.02] active:scale-[0.98] font-semibold",
             hasMobileFab
-              ? "h-10 px-3.5 text-xs sm:h-11 sm:px-4 sm:text-sm bottom-[calc(5.25rem+env(safe-area-inset-bottom))] sm:bottom-5"
-              : "h-11 px-4 text-sm bottom-5"
+              ? "h-10 px-3.5 text-xs sm:h-11 sm:px-4 sm:text-sm bottom-[calc(8.75rem+env(safe-area-inset-bottom))] sm:bottom-5"
+              : "h-10 px-3.5 text-xs sm:h-11 sm:px-4 sm:text-sm bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-5"
           )}
         >
           <MessageSquareText className="h-4 w-4" />

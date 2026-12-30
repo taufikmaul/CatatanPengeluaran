@@ -11,7 +11,8 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_role, require_admin_role, require_roles, validate_upload_file
+from app.api.deps import ensure_telegram_linked_for_request, get_current_actor_info, get_current_role, require_admin_role, require_roles, validate_upload_file
+from app.services.staff_activity_notifier import notify_staff_activity
 from app.database.connection import get_db
 from app.services.accounting_extras_helper import (
     compute_period_accounting_deltas,
@@ -38,16 +39,16 @@ from app.services.inventory_service import (
 
 router = APIRouter(prefix="/inventory", tags=["inventory"])
 
-ALL_INVENTORY_ROLES = Depends(require_roles("admin", "admin_input", "warehouse", "purchasing", "staff"))
-WAREHOUSE_ADMIN_ROLES = Depends(require_roles("admin", "admin_input", "warehouse"))
-OPNAME_ROLES = Depends(require_roles("admin", "admin_input", "warehouse", "staff"))
-CONFIG_STOCK_ROLES = Depends(require_roles("admin", "purchasing", "warehouse"))
-REORDER_ROLES = Depends(require_roles("admin", "admin_input", "purchasing", "warehouse"))
-ALERT_TRIGGER_ROLES = Depends(require_roles("admin", "purchasing", "warehouse"))
+ALL_INVENTORY_ROLES = Depends(require_roles("admin", "manager", "accountant", "admin_input", "warehouse", "purchasing", "staff"))
+WAREHOUSE_ADMIN_ROLES = Depends(require_roles("admin", "manager", "admin_input", "warehouse"))
+OPNAME_ROLES = Depends(require_roles("admin", "manager", "admin_input", "warehouse", "staff"))
+CONFIG_STOCK_ROLES = Depends(require_roles("admin", "manager", "purchasing", "warehouse"))
+REORDER_ROLES = Depends(require_roles("admin", "manager", "admin_input", "purchasing", "warehouse"))
+ALERT_TRIGGER_ROLES = Depends(require_roles("admin", "manager", "purchasing", "warehouse"))
 
 
 def _can_view_financial_values(request: Request) -> bool:
-    return get_current_role(request) in ("admin", "admin_input", "purchasing")
+    return get_current_role(request) in ("admin", "accountant", "admin_input", "purchasing")
 
 
 def _mask_overview_financials(data: dict) -> dict:
@@ -357,15 +358,26 @@ async def api_create_material_opname_session(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    role = get_current_role(request)
+    await ensure_telegram_linked_for_request(db, request)
+    actor_info = get_current_actor_info(request)
+    role = actor_info["role"]
     if payload.sync_to_accounting_opname and role != "admin":
         raise HTTPException(
             status_code=403,
             detail="Sinkronisasi ke Stock Opname Akuntansi hanya dapat dilakukan oleh Owner/Admin.",
         )
-    actor = f"dashboard:{role}"
-    session = await submit_material_opname_session(db, payload.model_dump(), actor=actor)
+    session = await submit_material_opname_session(db, payload.model_dump(), actor=actor_info["actor"])
     await db.commit()
+    await notify_staff_activity(
+        db,
+        actor_info=actor_info,
+        title="Opname Bahan Baku",
+        lines=[
+            f"📋 *Sesi:* {payload.title or 'Opname Bahan Baku'}",
+            f"📦 *Jumlah Item:* {len(payload.lines or [])} item",
+        ],
+        channel="report",
+    )
     if not _can_view_financial_values(request):
         session = _mask_opname_session(session)
     return {"ok": True, "session": session}
@@ -417,7 +429,7 @@ async def api_notify_inventory_alerts_telegram(
     return {"ok": True, **res}
 
 
-@router.get("/hpp-comparison", dependencies=[Depends(require_admin_role)])
+@router.get("/hpp-comparison", dependencies=[Depends(require_roles("admin", "accountant"))])
 async def api_inventory_hpp_comparison(
     month: Optional[int] = Query(None, ge=1, le=12),
     year: Optional[int] = Query(None, ge=2020, le=2100),

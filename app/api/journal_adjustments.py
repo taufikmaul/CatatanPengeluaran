@@ -7,7 +7,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_role, require_admin_role
+from app.api.deps import get_current_role, require_admin_role, require_roles
 from app.api.schemas import JournalAdjustmentCreate
 from app.database.connection import get_db
 from app.services.journal_adjustment_service import (
@@ -20,7 +20,7 @@ from app.services.journal_adjustment_service import (
 router = APIRouter(
     prefix="/journal-adjustments",
     tags=["journal-adjustments"],
-    dependencies=[Depends(require_admin_role)],
+    dependencies=[Depends(require_roles("admin", "accountant"))],
 )
 
 
@@ -54,7 +54,7 @@ async def api_create_journal_adjustment(
     return {"ok": True, "journal": serialize_journal_adjustment(journal)}
 
 
-@router.delete("/{journal_id}")
+@router.delete("/{journal_id}", dependencies=[Depends(require_admin_role)])
 async def api_delete_journal_adjustment(
     journal_id: int,
     request: Request,

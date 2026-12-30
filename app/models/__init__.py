@@ -51,6 +51,16 @@ from app.models.master_item_steward import (
     MasterItemCleanupProposal,
     MasterItemDuplicateRejection,
 )
+from app.models.staff_auth import (
+    StaffAccount,
+    WebAuthnCredential,
+    WebAuthnChallenge,
+)
+from app.models.storage_rack import (
+    StorageRack,
+    StorageRackItem,
+    RackStockMovement,
+)
 
 __all__ = [
     "User",
@@ -109,5 +119,11 @@ __all__ = [
     "MasterItemStewardRun",
     "MasterItemCleanupProposal",
     "MasterItemDuplicateRejection",
+    "StaffAccount",
+    "WebAuthnCredential",
+    "WebAuthnChallenge",
+    "StorageRack",
+    "StorageRackItem",
+    "RackStockMovement",
 ]
 

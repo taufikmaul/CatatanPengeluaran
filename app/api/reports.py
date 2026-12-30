@@ -42,7 +42,7 @@ from app.services.master_data_service import get_valid_units
 router = APIRouter(
     prefix="/reports",
     tags=["reports"],
-    dependencies=[Depends(require_roles("admin", "admin_input", "purchasing"))],
+    dependencies=[Depends(require_roles("admin", "accountant", "admin_input", "purchasing"))],
 )
 
 MONTH_NAMES = [
@@ -316,7 +316,7 @@ async def get_ai_analysis_endpoint(
     return AiAnalysisResponse(**analysis)
 
 
-@router.get("/accounting", response_model=AccountingReportResponse, dependencies=[Depends(require_admin_role)])
+@router.get("/accounting", response_model=AccountingReportResponse, dependencies=[Depends(require_roles("admin", "accountant"))])
 async def get_accounting_analytics(
     month: int | None = Query(None, ge=1, le=12),
     month_end: int | None = Query(None, ge=1, le=12),
@@ -498,7 +498,7 @@ async def export_general_shipping_csv(
     )
 
 
-@router.get("/general/sales", response_model=SalesReportResponse, dependencies=[Depends(require_admin_role)])
+@router.get("/general/sales", response_model=SalesReportResponse, dependencies=[Depends(require_roles("admin", "accountant"))])
 async def get_general_sales_report(
     month: int | None = Query(None, ge=1, le=12),
     month_end: int | None = Query(None, ge=1, le=12),
@@ -514,7 +514,7 @@ async def get_general_sales_report(
     return SalesReportResponse(**data)
 
 
-@router.get("/general/sales/export", dependencies=[Depends(require_admin_role)])
+@router.get("/general/sales/export", dependencies=[Depends(require_roles("admin", "accountant"))])
 async def export_general_sales_csv(
     month: int | None = Query(None, ge=1, le=12),
     month_end: int | None = Query(None, ge=1, le=12),
@@ -535,7 +535,7 @@ async def export_general_sales_csv(
     )
 
 
-@router.get("/general/hpp", response_model=HppReportResponse, dependencies=[Depends(require_admin_role)])
+@router.get("/general/hpp", response_model=HppReportResponse, dependencies=[Depends(require_roles("admin", "accountant"))])
 async def get_general_hpp_report(
     month: int | None = Query(None, ge=1, le=12),
     month_end: int | None = Query(None, ge=1, le=12),
@@ -551,7 +551,7 @@ async def get_general_hpp_report(
     return HppReportResponse(**data)
 
 
-@router.get("/general/hpp/export", dependencies=[Depends(require_admin_role)])
+@router.get("/general/hpp/export", dependencies=[Depends(require_roles("admin", "accountant"))])
 async def export_general_hpp_csv(
     month: int | None = Query(None, ge=1, le=12),
     month_end: int | None = Query(None, ge=1, le=12),

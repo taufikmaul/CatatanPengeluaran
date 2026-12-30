@@ -14,6 +14,129 @@ export function formatRupiah(amount: number | string | null | undefined): string
   }).format(num);
 }
 
+function formatIdDecimal(val: number, maxDecimals: number = 2): string {
+  const fixed = val.toFixed(maxDecimals);
+  const trimmed = fixed.replace(/\.?0+$/, "");
+  return trimmed.replace(".", ",");
+}
+
+/**
+ * Format nominal Rupiah secara ringkas khas Indonesia agar nyaman di layar mobile.
+ * Contoh:
+ * - 1.000.000 -> Rp 1jt
+ * - 100.000 -> Rp 100rb
+ * - 1.200.200 -> Rp 1,2jt 200prk
+ * - 52.180.000 -> Rp 52,18jt
+ * - 12.500 -> Rp 12,5rb
+ * - 500 -> Rp 500prk
+ */
+export function formatRupiahCompact(
+  amount: number | string | null | undefined,
+  options?: { prefix?: string; maxParts?: number }
+): string {
+  const prefix = options?.prefix ?? "Rp ";
+  const maxParts = options?.maxParts ?? 2;
+
+  if (amount === null || amount === undefined || isNaN(Number(amount))) {
+    return `${prefix}0`;
+  }
+
+  const rounded = Math.round(Number(amount));
+  if (rounded === 0) {
+    return `${prefix}0`;
+  }
+
+  const sign = rounded < 0 ? "-" : "";
+  let rem = Math.abs(rounded);
+  const parts: string[] = [];
+
+  if (rem >= 1_000_000_000) {
+    const major = Math.floor(rem / 10_000_000) * 10_000_000;
+    parts.push(`${formatIdDecimal(major / 1_000_000_000, 2)}M`);
+    rem -= major;
+  }
+
+  if (rem >= 1_000_000 && parts.length < maxParts) {
+    const major = Math.floor(rem / 10_000) * 10_000;
+    parts.push(`${formatIdDecimal(major / 1_000_000, 2)}jt`);
+    rem -= major;
+  }
+
+  if (rem >= 1_000 && parts.length < maxParts) {
+    if (rem % 1_000 === 0 || (rem < 100_000 && rem % 500 === 0)) {
+      parts.push(`${formatIdDecimal(rem / 1_000, 1)}rb`);
+      rem = 0;
+    } else {
+      const rbWhole = Math.floor(rem / 1_000);
+      parts.push(`${rbWhole.toLocaleString("id-ID")}rb`);
+      rem -= rbWhole * 1_000;
+    }
+  }
+
+  if (rem > 0 && parts.length < maxParts) {
+    parts.push(`${rem}prk`);
+  }
+
+  if (parts.length === 0) {
+    parts.push(`${Math.abs(rounded).toLocaleString("id-ID")}`);
+  }
+
+  return `${sign}${prefix}${parts.join(" ")}`;
+}
+
+const SHORT_UNIT_MAP: Record<string, string> = {
+  kilogram: "kg",
+  kilograms: "kg",
+  kg: "kg",
+  gram: "gr",
+  grams: "gr",
+  gr: "gr",
+  g: "gr",
+  liter: "L",
+  liters: "L",
+  ltr: "L",
+  l: "L",
+  mililiter: "ml",
+  milliliter: "ml",
+  ml: "ml",
+  pieces: "pcs",
+  piece: "pcs",
+  pcs: "pcs",
+  buah: "pcs",
+  bungkus: "bks",
+  bks: "bks",
+  botol: "btl",
+  btl: "btl",
+  kaleng: "klg",
+  klg: "klg",
+  karton: "dus",
+  kartons: "dus",
+  dus: "dus",
+  karung: "krg",
+  krg: "krg",
+  lembar: "lbr",
+  lbr: "lbr",
+  paket: "pkt",
+  pkt: "pkt",
+  sachet: "sct",
+  sct: "sct",
+  potong: "ptg",
+  slice: "ptg",
+  ekor: "ekr",
+  lusin: "lsn",
+  kotak: "ktk",
+};
+
+/**
+ * Singkat nama satuan barang/stok agar hemat ruang di kartu mobile & badge QR.
+ */
+export function formatUnitShort(unit: string | null | undefined): string {
+  const cleaned = String(unit || "").trim();
+  if (!cleaned) return "pcs";
+  const mapped = SHORT_UNIT_MAP[cleaned.toLowerCase()];
+  return mapped || cleaned;
+}
+
 /**
  * Format angka harga satuan kecil (seperti harga per Gram/ml) dengan presisi desimal bila diperlukan.
  */

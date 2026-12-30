@@ -49,7 +49,7 @@ class BankAccountUpdate(BaseModel):
     sort_order: Optional[int] = None
 
 
-@router.get("", dependencies=[Depends(require_roles("admin", "admin_input", "purchasing"))])
+@router.get("", dependencies=[Depends(require_roles("admin", "accountant", "admin_input", "purchasing"))])
 async def api_list_bank_accounts(
     active_only: bool = Query(False),
     db: AsyncSession = Depends(get_db),

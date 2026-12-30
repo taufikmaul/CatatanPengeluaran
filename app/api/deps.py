@@ -8,6 +8,7 @@ from app.config import settings
 from app.services.dashboard_auth_service import (
     is_authenticated_request,
     get_authenticated_role,
+    get_authenticated_identity,
     SESSION_COOKIE_NAME,
     CSRF_COOKIE_NAME,
 )
@@ -93,8 +94,47 @@ def require_admin_role(request: Request):
 
 
 def get_current_role(request: Request) -> str:
-    """Ambil role user saat ini ('admin', 'admin_input', 'purchasing', 'warehouse', 'staff', atau 'anonymous')."""
+    """Ambil role user saat ini, atau 'anonymous'."""
     return get_authenticated_role(request) or "anonymous"
+
+
+def get_current_actor_info(request: Request) -> dict:
+    """Ambil metadata aktor lengkap (role, staff_id, actor_name, actor, auth_source) untuk audit log."""
+    identity = get_authenticated_identity(request)
+    if not identity:
+        return {
+            "role": "anonymous",
+            "staff_id": None,
+            "actor_name": None,
+            "actor": "anonymous",
+            "auth_source": "dashboard",
+        }
+    role = identity["role"]
+    staff_id = identity.get("staff_id")
+    staff_name = identity.get("staff_name")
+    auth_method = identity.get("auth_method") or "session"
+    auth_source = "yuk_damel" if auth_method == "sso" else "dashboard"
+    actor_str = f"staff:{staff_id}" if staff_id is not None else f"dashboard:{role}"
+    return {
+        "role": role,
+        "staff_id": staff_id,
+        "actor_name": staff_name or role,
+        "actor": actor_str,
+        "auth_source": auth_source,
+    }
+
+
+async def ensure_telegram_linked_for_request(db, request: Request) -> None:
+    """Pastikan staf yang login memakai akun personal sudah menautkan Telegram sebelum input."""
+    identity = get_authenticated_identity(request)
+    if not identity:
+        return
+    staff_id = identity.get("staff_id")
+    if not staff_id:
+        return
+    from app.services.staff_auth_service import ensure_staff_telegram_connected
+
+    await ensure_staff_telegram_connected(db, int(staff_id))
 
 
 def validate_upload_file(

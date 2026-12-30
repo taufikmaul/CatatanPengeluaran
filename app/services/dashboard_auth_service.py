@@ -182,18 +182,31 @@ async def apply_progressive_delay(failed_count: int) -> None:
         await asyncio.sleep(delay)
 
 
-def create_session_token(role: str = "admin", secret_key: str | None = None, expire_hours: int | None = None) -> str:
-    """Buat signed session token dengan HMAC-SHA256 yang memuat role ('admin' atau 'admin_input')."""
+def create_session_token(
+    role: str = "admin",
+    secret_key: str | None = None,
+    expire_hours: int | None = None,
+    staff_id: int | None = None,
+    staff_name: str | None = None,
+    auth_method: str | None = None,
+) -> str:
+    """Buat signed session token dengan HMAC-SHA256 yang memuat role serta identitas staf opsional."""
     key = secret_key or settings.secret_key
     exp_hours = expire_hours or settings.dashboard_session_expire_hours
     now_ts = int(time.time())
-    payload = {
-        "sub": f"dashboard_{role}",
+    payload: dict = {
+        "sub": f"staff_{staff_id}" if staff_id is not None else f"dashboard_{role}",
         "role": role,
         "iat": now_ts,
         "exp": now_ts + (exp_hours * 3600),
         "nonce": secrets.token_hex(16),
     }
+    if staff_id is not None:
+        payload["staff_id"] = int(staff_id)
+    if staff_name:
+        payload["staff_name"] = staff_name
+    if auth_method:
+        payload["auth_method"] = auth_method
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     b64_payload = base64.urlsafe_b64encode(raw).decode("utf-8").rstrip("=")
     signature = hmac.new(
@@ -288,7 +301,11 @@ def resolve_sso_role(sso_data: dict) -> str:
     raw_role = str(sso_data.get("role", "staff") or "staff").lower().strip()
     if raw_role in ("owner", "admin"):
         return "admin"
-    if raw_role in ("admin_input", "admin-input", "input"):
+    if raw_role in ("manager", "staff_manager", "rack_manager", "operasional_manager"):
+        return "manager"
+    if raw_role in ("accountant", "akuntan", "accounting"):
+        return "accountant"
+    if raw_role in ("admin_input", "admin-input", "input", "admin_akuntan"):
         return "admin_input"
     if raw_role == "purchasing":
         return "purchasing"
@@ -297,8 +314,8 @@ def resolve_sso_role(sso_data: dict) -> str:
     return "staff"
 
 
-def get_authenticated_role(request: Request) -> str | None:
-    """Ambil role user yang terautentikasi ('admin', 'admin_input', 'purchasing', 'warehouse', 'staff'), atau None."""
+def get_authenticated_identity(request: Request) -> dict | None:
+    """Ambil identitas terautentikasi (role, staff_id, staff_name, auth_method), atau None."""
     candidates: list[str] = []
     auth_hdr = request.headers.get("authorization", "")
     if auth_hdr.lower().startswith("bearer "):
@@ -316,7 +333,12 @@ def get_authenticated_role(request: Request) -> str | None:
         # 1. Cek apakah token adalah JWT SSO dari HCTeams Hub
         sso_data = verify_sso_jwt(token)
         if sso_data:
-            return resolve_sso_role(sso_data)
+            return {
+                "role": resolve_sso_role(sso_data),
+                "staff_id": None,
+                "staff_name": sso_data.get("name") or sso_data.get("username"),
+                "auth_method": "sso",
+            }
 
         # 2. Cek apakah token adalah HMAC session token internal
         payload = get_token_payload(token)
@@ -326,6 +348,10 @@ def get_authenticated_role(request: Request) -> str | None:
                 sub = payload.get("sub", "")
                 if "admin_input" in sub:
                     role = "admin_input"
+                elif "accountant" in sub:
+                    role = "accountant"
+                elif "manager" in sub:
+                    role = "manager"
                 elif "purchasing" in sub:
                     role = "purchasing"
                 elif "warehouse" in sub:
@@ -334,9 +360,20 @@ def get_authenticated_role(request: Request) -> str | None:
                     role = "staff"
                 else:
                     role = "admin"
-            return role
+            return {
+                "role": role,
+                "staff_id": payload.get("staff_id"),
+                "staff_name": payload.get("staff_name"),
+                "auth_method": payload.get("auth_method") or "session",
+            }
 
     return None
+
+
+def get_authenticated_role(request: Request) -> str | None:
+    """Ambil role user yang terautentikasi, atau None."""
+    identity = get_authenticated_identity(request)
+    return identity["role"] if identity else None
 
 
 def is_authenticated_request(request: Request) -> bool:

@@ -20,7 +20,9 @@ class Settings(BaseSettings):
 
     # Telegram
     telegram_token: str = Field(..., validation_alias="TELEGRAM_TOKEN")
+    telegram_bot_username: str = Field("", validation_alias="TELEGRAM_BOT_USERNAME")
     telegram_webhook_secret: str = Field("", validation_alias="TELEGRAM_WEBHOOK_SECRET")
+    require_staff_telegram_link: bool = Field(True, validation_alias="REQUIRE_STAFF_TELEGRAM_LINK")
     bot_password: str = Field("12345", validation_alias="BOT_PASSWORD")
     allowed_thread_id: int = Field(7, validation_alias="ALLOWED_THREAD_ID")
     allowed_thread_ids: str = Field("", validation_alias="ALLOWED_THREAD_IDS")  # e.g. "7, 12, 15"
@@ -80,7 +82,10 @@ class Settings(BaseSettings):
     enable_api_docs: bool = Field(False, validation_alias="ENABLE_API_DOCS")
     trusted_proxy_headers: bool = Field(False, validation_alias="TRUSTED_PROXY_HEADERS")
     max_upload_bytes: int = Field(10 * 1024 * 1024, validation_alias="MAX_UPLOAD_BYTES")
-    cookie_samesite: str = Field("strict", validation_alias="COOKIE_SAMESITE")
+    cookie_samesite: str = Field("lax", validation_alias="COOKIE_SAMESITE")
+    webauthn_rp_id: str = Field("", validation_alias="WEBAUTHN_RP_ID")
+    webauthn_rp_name: str = Field("Catatan Kerja", validation_alias="WEBAUTHN_RP_NAME")
+    webauthn_allowed_origins: str = Field("", validation_alias="WEBAUTHN_ALLOWED_ORIGINS")
 
     # Scheduler & Budget
     auto_report_time: str = Field("08:00", validation_alias="AUTO_REPORT_TIME")

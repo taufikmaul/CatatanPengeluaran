@@ -2769,3 +2769,243 @@ export async function setInventoryAccountingMode(payload: {
   return res.data;
 }
 
+// ── Staff Auth & WebAuthn Passkey ─────────────────────────────────────────────
+
+export async function getStaffLoginDirectory(): Promise<import("@/types").StaffLoginDirectoryItem[]> {
+  const res = await api.get<{ ok: boolean; items: import("@/types").StaffLoginDirectoryItem[] }>(
+    "/auth/staff-directory"
+  );
+  return res.data.items || [];
+}
+
+export async function staffLoginWithPin(payload: {
+  staff_code: string;
+  pin: string;
+}) {
+  const res = await api.post("/auth/staff-login-pin", payload);
+  return res.data;
+}
+
+export async function beginPasskeyRegistration(): Promise<any> {
+  const res = await api.post<{ ok: boolean; options: any }>("/auth/passkey/register/options");
+  return res.data.options;
+}
+
+export async function finishPasskeyRegistration(payload: {
+  credential: Record<string, any>;
+  device_name?: string;
+}): Promise<import("@/types").WebAuthnCredentialInfo> {
+  const res = await api.post<{ ok: boolean; credential: import("@/types").WebAuthnCredentialInfo }>(
+    "/auth/passkey/register/verify",
+    payload
+  );
+  return res.data.credential;
+}
+
+export async function beginPasskeyLogin(staff_code?: string): Promise<{
+  options: any;
+  challenge_token: string;
+}> {
+  const res = await api.post<{ ok: boolean; options: any; challenge_token: string }>(
+    "/auth/passkey/login/options",
+    staff_code ? { staff_code } : {}
+  );
+  return { options: res.data.options, challenge_token: res.data.challenge_token };
+}
+
+export async function finishPasskeyLogin(payload: {
+  challenge_token: string;
+  credential: Record<string, any>;
+}) {
+  const res = await api.post("/auth/passkey/login/verify", payload);
+  return res.data;
+}
+
+export async function getMyPasskeys(): Promise<import("@/types").WebAuthnCredentialInfo[]> {
+  const res = await api.get<{ ok: boolean; items: import("@/types").WebAuthnCredentialInfo[] }>(
+    "/auth/passkey/my-credentials"
+  );
+  return res.data.items || [];
+}
+
+export async function revokeMyPasskey(credentialId: number): Promise<void> {
+  await api.delete(`/auth/passkey/my-credentials/${credentialId}`);
+}
+
+// ── Admin Staff Management ────────────────────────────────────────────────────
+
+export async function listStaffAccounts(includeInactive = true): Promise<import("@/types").StaffAccount[]> {
+  const res = await api.get<{ ok: boolean; items: import("@/types").StaffAccount[] }>("/staff", {
+    params: { include_inactive: includeInactive },
+  });
+  return res.data.items || [];
+}
+
+export async function createStaffAccount(payload: {
+  staff_code: string;
+  name: string;
+  role: import("@/types").UserRole;
+  pin: string;
+  is_active?: boolean;
+}): Promise<import("@/types").StaffAccount> {
+  const res = await api.post<{ ok: boolean; item: import("@/types").StaffAccount }>("/staff", payload);
+  return res.data.item;
+}
+
+export async function updateStaffAccount(
+  staffId: number,
+  payload: { name?: string; role?: import("@/types").UserRole; is_active?: boolean }
+): Promise<import("@/types").StaffAccount> {
+  const res = await api.put<{ ok: boolean; item: import("@/types").StaffAccount }>(
+    `/staff/${staffId}`,
+    payload
+  );
+  return res.data.item;
+}
+
+export async function resetStaffPin(staffId: number, pin: string): Promise<import("@/types").StaffAccount> {
+  const res = await api.post<{ ok: boolean; item: import("@/types").StaffAccount }>(
+    `/staff/${staffId}/reset-pin`,
+    { pin }
+  );
+  return res.data.item;
+}
+
+export async function revokeStaffCredential(staffId: number, credentialId: number): Promise<void> {
+  await api.delete(`/staff/${staffId}/credentials/${credentialId}`);
+}
+
+export async function revokeAllStaffPasskeys(staffId: number): Promise<number> {
+  const res = await api.post<{ ok: boolean; revoked_count: number }>(
+    `/staff/${staffId}/revoke-all-passkeys`
+  );
+  return res.data.revoked_count;
+}
+
+export async function generateMyTelegramLink(): Promise<import("@/types").StaffTelegramLinkResponse> {
+  const res = await api.post<import("@/types").StaffTelegramLinkResponse>("/auth/telegram/link-token");
+  return res.data;
+}
+
+export async function generateStaffTelegramLink(
+  staffId: number
+): Promise<import("@/types").StaffTelegramLinkResponse> {
+  const res = await api.post<import("@/types").StaffTelegramLinkResponse>(
+    `/staff/${staffId}/telegram-link`
+  );
+  return res.data;
+}
+
+export async function unlinkStaffTelegram(staffId: number): Promise<import("@/types").StaffAccount> {
+  const res = await api.delete<{ ok: boolean; item: import("@/types").StaffAccount }>(
+    `/staff/${staffId}/telegram-link`
+  );
+  return res.data.item;
+}
+
+// ── Storage Racks & QR Stock Card ─────────────────────────────────────────────
+
+export async function listRacks(params?: {
+  rack_type?: string;
+  zone?: string;
+  search?: string;
+  include_inactive?: boolean;
+}): Promise<import("@/types").StorageRackSummary[]> {
+  const res = await api.get<{ ok: boolean; racks: import("@/types").StorageRackSummary[] }>("/racks", {
+    params,
+  });
+  return res.data.racks || [];
+}
+
+export async function listUnassignedMaterials(
+  search?: string
+): Promise<import("@/types").UnassignedMaterialItem[]> {
+  const res = await api.get<{ ok: boolean; items: import("@/types").UnassignedMaterialItem[] }>(
+    "/racks/unassigned",
+    { params: search ? { search } : undefined }
+  );
+  return res.data.items || [];
+}
+
+export async function createRack(payload: {
+  code: string;
+  name: string;
+  rack_type: import("@/types").RackType;
+  zone?: import("@/types").RackZone;
+  description?: string;
+  is_active?: boolean;
+}): Promise<import("@/types").RackDetailResponse> {
+  const res = await api.post<import("@/types").RackDetailResponse>("/racks", payload);
+  return res.data;
+}
+
+export async function updateRack(
+  rackId: number,
+  payload: {
+    code?: string;
+    name?: string;
+    rack_type?: import("@/types").RackType;
+    zone?: import("@/types").RackZone;
+    description?: string;
+    is_active?: boolean;
+  }
+): Promise<import("@/types").RackDetailResponse> {
+  const res = await api.put<import("@/types").RackDetailResponse>(`/racks/${rackId}`, payload);
+  return res.data;
+}
+
+export async function setRackItems(
+  rackId: number,
+  payload: {
+    items: Array<{
+      master_item_id?: number | null;
+      storefront_sku_id?: number | null;
+      min_qty?: number | null;
+      max_qty?: number | null;
+      tracking_mode?: string;
+      sort_order?: number;
+    }>;
+    force_remove_nonzero?: boolean;
+  }
+): Promise<import("@/types").RackDetailResponse> {
+  const res = await api.put<import("@/types").RackDetailResponse>(`/racks/${rackId}/items`, payload);
+  return res.data;
+}
+
+export async function getRackDetail(rackId: number, limit = 40): Promise<import("@/types").RackDetailResponse> {
+  const res = await api.get<import("@/types").RackDetailResponse>(`/racks/${rackId}`, {
+    params: { limit },
+  });
+  return res.data;
+}
+
+export async function getRackByQrToken(
+  qrToken: string,
+  limit = 40
+): Promise<import("@/types").RackDetailResponse> {
+  const res = await api.get<import("@/types").RackDetailResponse>(`/racks/label/${qrToken}`, {
+    params: { limit },
+  });
+  return res.data;
+}
+
+export async function executeRackTransaction(
+  rackId: number,
+  payload: {
+    rack_item_id: number;
+    action: import("@/types").RackActionType;
+    qty: number;
+    unit?: string;
+    packaging_id?: number | null;
+    target_rack_id?: number | null;
+    sync_to_global?: boolean;
+    notes?: string;
+  }
+): Promise<import("@/types").RackDetailResponse> {
+  const res = await api.post<import("@/types").RackDetailResponse>(
+    `/racks/${rackId}/transactions`,
+    payload
+  );
+  return res.data;
+}
+

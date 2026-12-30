@@ -10,7 +10,8 @@ from sqlalchemy import select, func, and_, or_, exists
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.connection import get_db
-from app.api.deps import get_current_role, require_admin_role, require_roles, validate_upload_file
+from app.api.deps import ensure_telegram_linked_for_request, get_current_actor_info, get_current_role, require_admin_role, require_roles, validate_upload_file
+from app.services.staff_activity_notifier import notify_staff_activity
 from app.models.incoming_transaction import IncomingTransaction, IncomingTransactionItem
 from app.models.incoming_payment import IncomingPayment
 from app.models.bank_account import BankAccount
@@ -54,7 +55,7 @@ from app.utils.csv_helpers import (
 router = APIRouter(
     prefix="/incoming-transactions",
     tags=["incoming-transactions"],
-    dependencies=[Depends(require_roles("admin", "admin_input"))],
+    dependencies=[Depends(require_roles("admin", "accountant", "admin_input"))],
 )
 
 
@@ -1528,6 +1529,16 @@ async def api_delete_incoming_payment(
     await db.commit()
     res = await db.execute(select(IncomingTransaction).where(IncomingTransaction.id == tx.id))
     fresh_tx = res.scalar_one_or_none() or tx
+    await notify_staff_activity(
+        db,
+        actor_info=get_current_actor_info(request),
+        title="Input Pemasukan",
+        lines=[
+            f"💵 *Jenis:* {tx.order_type} · {tx.payment_method}",
+            f"💰 *Net Diterima:* Rp {float(tx.net_received or 0):,.0f}".replace(",", "."),
+        ],
+        channel="report",
+    )
     return {"ok": True, "transaction": _serialize_tx(fresh_tx)}
 
 
@@ -1539,6 +1550,7 @@ async def api_create_incoming_transaction(
 ):
     from app.services.accounting_lock_service import ensure_period_open
 
+    await ensure_telegram_linked_for_request(db, request)
     await ensure_period_open(db, payload.transaction_date)
     raw_status = (payload.status or "paid").strip().lower()
     if raw_status in ("paid", "dibayar", "sukses"):
@@ -1634,6 +1646,16 @@ async def api_create_incoming_transaction(
     await db.commit()
     res = await db.execute(select(IncomingTransaction).where(IncomingTransaction.id == tx.id))
     fresh_tx = res.scalar_one_or_none() or tx
+    await notify_staff_activity(
+        db,
+        actor_info=get_current_actor_info(request),
+        title="Input Pemasukan",
+        lines=[
+            f"💵 *Jenis:* {tx.order_type} · {tx.payment_method}",
+            f"💰 *Net Diterima:* Rp {float(tx.net_received or 0):,.0f}".replace(",", "."),
+        ],
+        channel="report",
+    )
     return {"ok": True, "transaction": _serialize_tx(fresh_tx)}
 
 
@@ -1651,7 +1673,8 @@ async def api_update_incoming_transaction(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaksi tidak ditemukan.")
     await ensure_period_open(db, tx.transaction_date)
     if payload.transaction_date is not None:
-        await ensure_period_open(db, payload.transaction_date)
+        await ensure_telegram_linked_for_request(db, request)
+    await ensure_period_open(db, payload.transaction_date)
 
     if payload.receipt_no is not None:
         rno_clean = payload.receipt_no.strip() or None
@@ -1733,6 +1756,16 @@ async def api_update_incoming_transaction(
     await db.commit()
     res = await db.execute(select(IncomingTransaction).where(IncomingTransaction.id == tx.id))
     fresh_tx = res.scalar_one_or_none() or tx
+    await notify_staff_activity(
+        db,
+        actor_info=get_current_actor_info(request),
+        title="Input Pemasukan",
+        lines=[
+            f"💵 *Jenis:* {tx.order_type} · {tx.payment_method}",
+            f"💰 *Net Diterima:* Rp {float(tx.net_received or 0):,.0f}".replace(",", "."),
+        ],
+        channel="report",
+    )
     return {"ok": True, "transaction": _serialize_tx(fresh_tx)}
 
 

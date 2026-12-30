@@ -5,12 +5,15 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Res
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
+    ensure_telegram_linked_for_request,
+    get_current_actor_info,
     get_current_role,
     require_admin_role,
     require_auth,
     require_roles,
     validate_upload_file,
 )
+from app.services.staff_activity_notifier import notify_staff_activity
 from app.api.schemas import (
     AssetMaintenanceCreate,
     AssetReanalyzeRequest,
@@ -26,7 +29,7 @@ from app.services.dashboard_auth_service import get_authenticated_role, is_authe
 router = APIRouter(prefix="/assets", tags=["assets"])
 
 
-@router.get("", dependencies=[Depends(require_roles("admin", "admin_input", "warehouse", "purchasing", "staff"))])
+@router.get("", dependencies=[Depends(require_roles("admin", "manager", "accountant", "admin_input", "warehouse", "purchasing", "staff"))])
 async def list_assets_endpoint(
     search: str | None = Query(None, description="Cari kode, nama, merk, serial, vendor, atau lokasi"),
     status_filter: str | None = Query(None, alias="status", description="Filter status aset"),
@@ -63,7 +66,7 @@ async def get_asset_by_qr_label(
     """
     is_auth = is_authenticated_request(request)
     role = get_authenticated_role(request) if is_auth else None
-    include_financial = bool(is_auth and role == "admin")
+    include_financial = bool(is_auth and role in ("admin", "accountant"))
     detail = await asset_service.get_asset_detail(
         db,
         qr_token=qr_token,
@@ -167,19 +170,19 @@ async def create_asset_endpoint(
     return {"ok": True, "asset": detail}
 
 
-@router.get("/{asset_id}", dependencies=[Depends(require_roles("admin", "admin_input", "warehouse", "purchasing", "staff"))])
+@router.get("/{asset_id}", dependencies=[Depends(require_roles("admin", "manager", "accountant", "admin_input", "warehouse", "purchasing", "staff"))])
 async def get_asset_detail_endpoint(
     asset_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     role = get_current_role(request)
-    include_financial = role in ("admin", "admin_input")
+    include_financial = role in ("admin", "accountant", "admin_input")
     detail = await asset_service.get_asset_detail(db, asset_id=asset_id, include_financial=include_financial)
     return {"ok": True, "asset": detail}
 
 
-@router.put("/{asset_id}", dependencies=[Depends(require_roles("admin", "admin_input", "warehouse"))])
+@router.put("/{asset_id}", dependencies=[Depends(require_roles("admin", "manager", "admin_input", "warehouse"))])
 async def update_asset_endpoint(
     asset_id: int,
     payload: FixedAssetUpdate,
@@ -230,8 +233,9 @@ async def add_asset_maintenance_endpoint(
     db: AsyncSession = Depends(get_db),
 ):
     """Tambah catatan pemeliharaan / servis aset (opsional sekaligus membuat transaksi Maintenance)."""
-    role = get_current_role(request)
-    actor = f"dashboard:{role}"
+    await ensure_telegram_linked_for_request(db, request)
+    actor_info = get_current_actor_info(request)
+    role = actor_info["role"]
     mt = await asset_service.add_asset_maintenance(
         db,
         asset_id=asset_id,
@@ -245,12 +249,23 @@ async def add_asset_maintenance_endpoint(
         performed_by=payload.performed_by,
         create_expense=payload.create_expense,
         pay_method=payload.pay_method,
-        actor=actor,
+        actor=actor_info["actor"],
     )
     await db.commit()
     detail = await asset_service.get_asset_detail(
         db,
         asset_id=asset_id,
-        include_financial=role in ("admin", "admin_input"),
+        include_financial=role in ("admin", "accountant", "admin_input"),
+    )
+    await notify_staff_activity(
+        db,
+        actor_info=actor_info,
+        title="Servis / Maintenance Aset",
+        lines=[
+            f"🛠️ *Aset:* {detail.get('name', asset_id)} ({detail.get('asset_code', '-')})",
+            f"🔧 *Tindakan:* {payload.maintenance_type}",
+            f"📝 *Deskripsi:* {payload.description}",
+        ],
+        channel="report",
     )
     return {"ok": True, "maintenance_id": mt.id, "asset": detail}

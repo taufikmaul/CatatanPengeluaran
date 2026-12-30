@@ -34,7 +34,7 @@ from app.api.expenses import _to_response_dict
 router = APIRouter(
     prefix="/suppliers",
     tags=["suppliers"],
-    dependencies=[Depends(require_roles("admin", "purchasing", "admin_input"))],
+    dependencies=[Depends(require_roles("admin", "accountant", "purchasing", "admin_input"))],
 )
 
 
