@@ -38,12 +38,12 @@ const DrawerContent = React.forwardRef<
     <DrawerPrimitive.Content
       ref={ref}
       className={cn(
-        "fixed inset-x-0 bottom-0 z-50 mt-24 flex h-auto flex-col rounded-t-[24px] border border-slate-200 bg-background shadow-2xl focus:outline-none",
+        "fixed inset-x-0 bottom-0 z-50 mt-16 flex h-auto max-h-[90dvh] flex-col rounded-t-[22px] border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)] pb-[env(safe-area-inset-bottom,0px)] shadow-2xl overscroll-contain focus:outline-none",
         className
       )}
       {...props}
     >
-      <div className="mx-auto mt-3 h-1.5 w-12 rounded-full bg-slate-300" />
+      <div className="drag-handle mx-auto mt-2.5 h-1.5 w-11 shrink-0 rounded-full bg-[var(--ledger-hairline)]" />
       {children}
     </DrawerPrimitive.Content>
   </DrawerPortal>
@@ -79,7 +79,7 @@ const DrawerTitle = React.forwardRef<
   <DrawerPrimitive.Title
     ref={ref}
     className={cn(
-      "text-lg font-semibold leading-none tracking-tight text-slate-900",
+      "text-base font-bold leading-none tracking-tight text-[var(--ledger-ink)]",
       className
     )}
     {...props}

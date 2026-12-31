@@ -59,6 +59,8 @@ export interface DataTableBaseProps<TData extends object> {
   header?: ReactNode;
   /** Konten tambahan di dalam card (misal Mobile Card View `block md:hidden`) */
   children?: ReactNode;
+  /** Render otomatis kartu mobile (< md) per baris halaman aktif dan sembunyikan tabel lebar di mobile */
+  renderMobileRow?: (row: TData, meta: { index: number }) => ReactNode;
   /** Custom empty state jika data kosong & tidak sedang loading */
   emptyState?: ReactNode;
   /** Callback klik baris */
@@ -121,6 +123,7 @@ function DataTableCore<TData extends object>({
   paginationProps,
   header,
   children,
+  renderMobileRow,
   emptyState,
   onRowClick,
   tableLayout = { dense: true, columnsResizable: true },
@@ -163,6 +166,9 @@ function DataTableCore<TData extends object>({
   );
 
   const isEmpty = !isLoading && recordCount === 0;
+  const effectiveTableWrapperClass =
+    tableWrapperClassName ?? (renderMobileRow ? "hidden md:block" : undefined);
+  const mobileRows = renderMobileRow ? table.getRowModel().rows : [];
 
   return (
     <SearchHighlightProvider query={effectiveSearchQuery}>
@@ -197,7 +203,7 @@ function DataTableCore<TData extends object>({
             emptyState
           ) : (
             <>
-              <div className={tableWrapperClassName}>
+              <div className={effectiveTableWrapperClass}>
                 <div
                   data-slot="data-grid-scroll-area"
                   className={cn("relative overflow-hidden", scrollAreaClassName)}
@@ -212,6 +218,20 @@ function DataTableCore<TData extends object>({
                   </div>
                 </div>
               </div>
+              {renderMobileRow && !isEmpty && (
+                <div className="md:hidden divide-y divide-[color:var(--ledger-hairline)]">
+                  {mobileRows.map((r, idx) => {
+                    const node = renderMobileRow(r.original, { index: idx });
+                    return (
+                      <React.Fragment key={r.id}>
+                        {effectiveSearchQuery
+                          ? highlightReactNode(node, effectiveSearchQuery)
+                          : node}
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
+              )}
               {children
                 ? effectiveSearchQuery
                   ? highlightReactNode(children, effectiveSearchQuery)

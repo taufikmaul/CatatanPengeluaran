@@ -2,6 +2,13 @@ import React from "react";
 import { PurchaseRequest } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { HighlightText } from "@/components/common/HighlightText";
 import { formatRupiah, formatRupiahCompact, formatDateId } from "@/lib/formatters";
 import {
@@ -21,6 +28,7 @@ import {
   PackageCheck,
   XCircle,
   FileText,
+  MoreHorizontal,
   Send,
   Eye,
 } from "lucide-react";
@@ -190,104 +198,119 @@ export const RequestCard: React.FC<RequestCardProps> = ({
           </div>
         </div>
 
-        {/* Actions on dedicated line */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-zinc-100 dark:border-zinc-800/80">
-          {showApprovalActions && isPending && onApprove && onReject && (
-            <>
+        {/* Actions: Primary decision buttons on left; compact Sub-Menu + Item Expand on right */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-zinc-100 dark:border-zinc-800/80">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {showApprovalActions && isPending && onApprove && onReject && (
+              <>
+                <Button
+                  size="sm"
+                  onClick={() => onApprove(req)}
+                  disabled={isApproving}
+                  className="h-9 px-3 text-xs bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg flex items-center gap-1.5 font-semibold"
+                >
+                  <Check className="w-3.5 h-3.5" /> Setujui
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => onReject(req)}
+                  className="h-9 px-3 text-xs text-rose-700 border-rose-300 dark:text-rose-300 dark:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg flex items-center gap-1.5 font-semibold"
+                >
+                  <X className="w-3.5 h-3.5" /> Tolak
+                </Button>
+              </>
+            )}
+
+            {isDraft && onSubmitDraft && itemCount > 0 && (
               <Button
                 size="sm"
-                onClick={() => onApprove(req)}
-                disabled={isApproving}
-                className="h-10 sm:h-9 px-3.5 text-xs bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl flex items-center gap-1.5 font-semibold"
+                onClick={() => onSubmitDraft(req)}
+                disabled={isSubmittingDraft}
+                className="h-9 px-3 text-xs bg-amber-700 hover:bg-amber-800 text-white rounded-lg inline-flex items-center gap-1.5 font-semibold"
               >
-                <Check className="w-3.5 h-3.5" /> Setujui
+                <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{isSubmittingDraft ? "Mengirim..." : "Ajukan"}</span>
               </Button>
+            )}
+
+            {onViewDetail && (
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => onReject(req)}
-                className="h-10 sm:h-9 px-3 text-xs text-rose-700 border-rose-300 dark:text-rose-300 dark:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl flex items-center gap-1.5 font-semibold"
+                onClick={() => onViewDetail(req)}
+                className="h-9 sm:h-8 px-2.5 text-xs text-zinc-700 dark:text-zinc-200 rounded-lg inline-flex items-center gap-1"
               >
-                <X className="w-3.5 h-3.5" /> Tolak
+                <Eye className="w-3.5 h-3.5" />
+                <span>Detail</span>
               </Button>
-            </>
-          )}
+            )}
+          </div>
 
-          {isDraft && onSubmitDraft && itemCount > 0 && (
+          <div className="flex items-center gap-1.5 ml-auto">
+            {((!isDraft && onDuplicate) || (isEditable && (onEdit || onDelete))) && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label={`Aksi lainnya untuk ${req.title || "pengajuan"}`}
+                    className="h-9 sm:h-8 w-9 sm:w-8 p-0 rounded-lg"
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-44 rounded-xl p-1.5">
+                  {!isDraft && onDuplicate && (
+                    <DropdownMenuItem
+                      onClick={() => onDuplicate(req)}
+                      className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Ulangi Request</span>
+                    </DropdownMenuItem>
+                  )}
+                  {isEditable && onEdit && (
+                    <DropdownMenuItem
+                      onClick={() => onEdit(req)}
+                      className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                      <span>Ubah Daftar</span>
+                    </DropdownMenuItem>
+                  )}
+                  {isEditable && onDelete && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        onClick={() => onDelete(req)}
+                        className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer text-rose-700 focus:text-rose-700"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Hapus Pengajuan</span>
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+
             <Button
               size="sm"
-              onClick={() => onSubmitDraft(req)}
-              disabled={isSubmittingDraft}
-              className="h-10 sm:h-9 px-3.5 text-xs bg-amber-700 hover:bg-amber-800 text-white rounded-xl inline-flex items-center gap-1.5 font-semibold"
+              variant="outline"
+              aria-label={isExpanded ? "Tutup rincian barang" : "Lihat rincian barang"}
+              aria-expanded={isExpanded}
+              onClick={onToggleExpand}
+              className="h-9 sm:h-8 px-2.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200 rounded-lg inline-flex items-center gap-1"
             >
-              <Send className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{isSubmittingDraft ? "Mengirim..." : "Ajukan"}</span>
+              <span>{isExpanded ? "Tutup" : `${itemCount || 1} Barang`}</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                  isExpanded ? "rotate-180" : ""
+                }`}
+              />
             </Button>
-          )}
-
-          {onViewDetail && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => onViewDetail(req)}
-              title="Lihat rincian status request belanja"
-              className="h-10 sm:h-8 px-2.5 text-xs text-zinc-700 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 rounded-lg inline-flex items-center gap-1"
-            >
-              <Eye className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Detail</span>
-            </Button>
-          )}
-
-          {!isDraft && onDuplicate && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => onDuplicate(req)}
-              title="Ulangi isi barang dari request ini"
-              className="h-10 sm:h-8 px-2.5 text-xs text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 rounded-lg inline-flex items-center gap-1"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Ulangi</span>
-            </Button>
-          )}
-
-          {isEditable && onEdit && (
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label={`Ubah ${req.title}`}
-              onClick={() => onEdit(req)}
-              className="h-10 sm:h-8 w-10 sm:w-8 p-0 text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 rounded-lg"
-            >
-              <Edit2 className="w-3.5 h-3.5" />
-            </Button>
-          )}
-
-          {isEditable && onDelete && (
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label={`Hapus ${req.title}`}
-              onClick={() => onDelete(req)}
-              className="h-10 sm:h-8 w-10 sm:w-8 p-0 text-zinc-500 hover:text-rose-700 rounded-lg"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </Button>
-          )}
-
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-label={isExpanded ? "Tutup rincian" : "Lihat rincian"}
-            onClick={onToggleExpand}
-            className="h-10 sm:h-8 w-10 sm:w-8 p-0 text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 rounded-lg"
-          >
-            <ChevronDown
-              className={`w-4 h-4 transition-transform duration-200 ${
-                isExpanded ? "rotate-180" : ""
-              }`}
-            />
-          </Button>
+          </div>
         </div>
       </div>
 

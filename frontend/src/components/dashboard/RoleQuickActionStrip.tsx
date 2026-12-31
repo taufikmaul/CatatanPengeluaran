@@ -67,15 +67,15 @@ const HOME_TAB_BY_ROLE: Record<string, AppTab> = {
 
 const HEADER_COPY: Record<string, { title: string; subtitle: string }> = {
   staff: {
-    title: "Rak & Stok Bahan — Akses Cepat Staff",
+    title: "Rak & Stok Bahan · Akses Cepat Staff",
     subtitle: "Scan QR rak untuk ambil, kembalikan, restock, waste, atau opname stok.",
   },
   manager: {
-    title: "Manajemen Rak & Cetak QR — Staff Manager",
+    title: "Manajemen Rak & Cetak QR · Staff Manager",
     subtitle: "Kelola rak bahan & display etalase, atur isi rak, dan cetak stiker QR.",
   },
   warehouse: {
-    title: "Penerimaan Barang Datang — Bagian Gudang",
+    title: "Penerimaan Barang Datang · Bagian Gudang",
     subtitle: "Verifikasi qty fisik terhadap PO Purchasing, lalu tempatkan ke rak.",
   },
   purchasing: {
@@ -83,15 +83,15 @@ const HEADER_COPY: Record<string, { title: string; subtitle: string }> = {
     subtitle: "Eksekusi pembelian barang disetujui Owner, pilih vendor, dan pantau pengiriman.",
   },
   admin_input: {
-    title: "Daftar Transaksi Harian — Admin Akuntan",
+    title: "Daftar Transaksi Harian · Admin Akuntan",
     subtitle: "Catat pengeluaran & kas masuk, lalu konfirmasi draft struk yang masuk.",
   },
   accountant: {
-    title: "Akuntansi & Laporan SAK EMKM — Akuntan",
+    title: "Akuntansi & Laporan SAK EMKM · Akuntan",
     subtitle: "Review buku besar, jurnal penyesuaian, pelunasan tempo, dan laporan keuangan.",
   },
   admin: {
-    title: "Ringkasan Owner — Kendali Operasional & Kas",
+    title: "Ringkasan Owner · Kendali Operasional & Kas",
     subtitle: "Pantau kas, setujui request belanja, kelola akun staf, atau tanya Asisten AI.",
   },
 };
@@ -376,7 +376,36 @@ export const RoleQuickActionStrip: React.FC<RoleQuickActionStripProps> = ({
       </div>
 
       {kpiCards.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-3 divide-x divide-[color:var(--ledger-hairline)] sm:hidden">
+          {kpiCards.map((card) => (
+            <button
+              key={card.title}
+              type="button"
+              disabled={!card.onClick}
+              onClick={card.onClick}
+              className={`px-2.5 py-2 text-left min-w-0 ${
+                card.onClick ? "ledger-press cursor-pointer" : "cursor-default"
+              }`}
+            >
+              <span className="block text-[10px] font-semibold text-[var(--ledger-muted)] truncate">
+                {card.title}
+              </span>
+              <span
+                className={`block mt-0.5 text-xs font-bold tabular-nums truncate ${
+                  card.tone === "warn"
+                    ? "text-[var(--signal-dp)]"
+                    : "text-[var(--ledger-ink)]"
+                }`}
+              >
+                {card.value}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {kpiCards.length > 0 && (
+        <div className="hidden sm:grid sm:grid-cols-3 gap-2.5">
           {kpiCards.map((card) => (
             <Card
               key={card.title}

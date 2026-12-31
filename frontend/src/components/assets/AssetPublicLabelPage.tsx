@@ -78,7 +78,7 @@ export const AssetPublicLabelPage: React.FC<AssetPublicLabelPageProps> = ({
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-[var(--ledger-canvas)] flex items-center justify-center p-6">
+      <div className="min-h-[100dvh] bg-[var(--ledger-canvas)] flex items-center justify-center p-6">
         <div className="flex flex-col items-center gap-3 text-[var(--ledger-muted)]">
           <Loader2 className="w-7 h-7 animate-spin text-[var(--brand-accent-ink)]" />
           <p className="text-sm font-medium">Memuat kartu identitas aset...</p>
@@ -89,7 +89,7 @@ export const AssetPublicLabelPage: React.FC<AssetPublicLabelPageProps> = ({
 
   if (isError || !data?.asset) {
     return (
-      <div className="min-h-screen bg-[var(--ledger-canvas)] flex items-center justify-center p-6">
+      <div className="min-h-[100dvh] bg-[var(--ledger-canvas)] flex items-center justify-center p-6">
         <Card className="max-w-md w-full border-[var(--signal-unpaid-border)] bg-[var(--ledger-surface)]">
           <CardContent className="p-6 text-center space-y-3">
             <AlertCircle className="w-10 h-10 text-[var(--signal-unpaid)] mx-auto" />
@@ -111,7 +111,7 @@ export const AssetPublicLabelPage: React.FC<AssetPublicLabelPageProps> = ({
   const asset = data.asset;
 
   return (
-    <div className="min-h-screen bg-[var(--ledger-canvas)] text-[var(--ledger-ink)] py-6 px-4">
+    <div className="min-h-[100dvh] bg-[var(--ledger-canvas)] text-[var(--ledger-ink)] py-6 px-4 pb-[calc(2rem+env(safe-area-inset-bottom,0px))]">
       <div className="max-w-2xl mx-auto space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">

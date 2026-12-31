@@ -632,9 +632,9 @@ export const GeneralReportsTab: React.FC<GeneralReportsTabProps> = ({
   return (
     <div className="space-y-4">
       {/* Header & Filter Bar */}
-      <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="space-y-0.5">
-          <h2 className="text-base sm:text-lg font-bold tracking-tight text-[var(--ledger-ink)]">
+      <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-3 sm:p-4 flex items-center justify-between gap-2.5 flex-wrap">
+        <div className="space-y-0.5 min-w-0">
+          <h2 className="text-base sm:text-lg font-bold tracking-tight text-[var(--ledger-ink)] truncate">
             Laporan Umum Operasional
           </h2>
           <p className="text-xs text-[var(--ledger-muted)]">
@@ -642,7 +642,7 @@ export const GeneralReportsTab: React.FC<GeneralReportsTabProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <label className="sr-only" htmlFor="general-report-month">
             Pilih Bulan
           </label>
@@ -650,7 +650,7 @@ export const GeneralReportsTab: React.FC<GeneralReportsTabProps> = ({
             id="general-report-month"
             value={currentMonth}
             onChange={(e) => onMonthChange(Number(e.target.value))}
-            className="min-h-[44px] sm:min-h-[36px] rounded-lg border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] px-2.5 text-xs font-medium text-[var(--ledger-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="hidden md:inline-block min-h-[36px] rounded-lg border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] px-2.5 text-xs font-medium text-[var(--ledger-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {MONTH_NAMES.map((name, idx) => (
               <option key={name} value={idx + 1}>
@@ -666,7 +666,7 @@ export const GeneralReportsTab: React.FC<GeneralReportsTabProps> = ({
             id="general-report-year"
             value={currentYear}
             onChange={(e) => onYearChange(Number(e.target.value))}
-            className="min-h-[44px] sm:min-h-[36px] rounded-lg border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] px-2.5 text-xs font-medium text-[var(--ledger-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="hidden md:inline-block min-h-[36px] rounded-lg border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] px-2.5 text-xs font-medium text-[var(--ledger-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {yearsList.map((yr) => (
               <option key={yr} value={yr}>
@@ -683,12 +683,12 @@ export const GeneralReportsTab: React.FC<GeneralReportsTabProps> = ({
                 size="sm"
                 onClick={() => activeQuery?.refetch()}
                 disabled={Boolean(activeQuery?.isFetching)}
-                className="min-h-[44px] sm:min-h-[36px] gap-1.5 text-xs border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+                className="min-h-[38px] sm:min-h-[36px] gap-1.5 text-xs border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
               >
                 <RefreshCw
                   className={cn("w-3.5 h-3.5", activeQuery?.isFetching && "animate-spin")}
                 />
-                <span>Muat Ulang</span>
+                <span className="hidden sm:inline">Muat Ulang</span>
               </Button>
 
               <Button
@@ -697,7 +697,7 @@ export const GeneralReportsTab: React.FC<GeneralReportsTabProps> = ({
                 size="sm"
                 onClick={handleExportCsv}
                 disabled={isExporting || Boolean(activeQuery?.isLoading)}
-                className="min-h-[44px] sm:min-h-[36px] gap-1.5 text-xs border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+                className="min-h-[38px] sm:min-h-[36px] gap-1.5 text-xs border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>{isExporting ? "Mengunduh..." : "Export CSV"}</span>
@@ -761,7 +761,7 @@ export const GeneralReportsTab: React.FC<GeneralReportsTabProps> = ({
             />
           ) : (
             <>
-              <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[color:var(--ledger-hairline)]">
+              <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-2 lg:grid-cols-4 [&>*]:border-[color:var(--ledger-hairline)] [&>*:nth-child(odd)]:border-r [&>*:nth-child(-n+2)]:border-b lg:[&>*]:border-b-0 lg:[&>*:not(:last-child)]:border-r">
                 <div className="p-3.5 sm:p-4 space-y-1">
                   <div className="text-xs font-semibold text-[var(--ledger-muted)]">Net Omset</div>
                   <div className="text-lg sm:text-xl font-bold text-[var(--ledger-ink)] tabular-nums">
@@ -912,7 +912,7 @@ export const GeneralReportsTab: React.FC<GeneralReportsTabProps> = ({
             />
           ) : (
             <>
-              <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[color:var(--ledger-hairline)]">
+              <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-2 lg:grid-cols-4 [&>*]:border-[color:var(--ledger-hairline)] [&>*:nth-child(odd)]:border-r [&>*:nth-child(-n+2)]:border-b lg:[&>*]:border-b-0 lg:[&>*:not(:last-child)]:border-r">
                 <div className="p-3.5 sm:p-4 space-y-1">
                   <div className="text-xs font-semibold text-[var(--ledger-muted)]">
                     Total Belanja Bahan Netto
@@ -1017,7 +1017,7 @@ export const GeneralReportsTab: React.FC<GeneralReportsTabProps> = ({
             />
           ) : (
             <>
-              <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[color:var(--ledger-hairline)]">
+              <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-2 lg:grid-cols-4 [&>*]:border-[color:var(--ledger-hairline)] [&>*:nth-child(odd)]:border-r [&>*:nth-child(-n+2)]:border-b lg:[&>*]:border-b-0 lg:[&>*:not(:last-child)]:border-r">
                 <div className="p-3.5 sm:p-4 space-y-1">
                   <div className="text-xs font-semibold text-[var(--ledger-muted)]">
                     Total Biaya Logistik
@@ -1114,7 +1114,7 @@ export const GeneralReportsTab: React.FC<GeneralReportsTabProps> = ({
             />
           ) : (
             <>
-              <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[color:var(--ledger-hairline)]">
+              <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-2 lg:grid-cols-4 [&>*]:border-[color:var(--ledger-hairline)] [&>*:nth-child(odd)]:border-r [&>*:nth-child(-n+2)]:border-b lg:[&>*]:border-b-0 lg:[&>*:not(:last-child)]:border-r">
                 <div className="p-3.5 sm:p-4 space-y-1">
                   <div className="text-xs font-semibold text-[var(--ledger-muted)]">
                     HPP Teoritis Penjualan

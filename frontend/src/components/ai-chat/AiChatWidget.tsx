@@ -81,7 +81,7 @@ export function AiChatWidget({
           onClick={() => setIsOpen(true)}
           aria-label="Buka Asisten Keuangan AI"
           className={cn(
-            "fixed right-4 sm:right-5 z-40 gap-2 rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-[1.02] active:scale-[0.98] font-semibold",
+            "hidden md:inline-flex fixed right-4 sm:right-5 z-40 gap-2 rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-[1.02] active:scale-[0.98] font-semibold",
             hasMobileFab
               ? "h-10 px-3.5 text-xs sm:h-11 sm:px-4 sm:text-sm bottom-[calc(8.75rem+env(safe-area-inset-bottom))] sm:bottom-5"
               : "h-10 px-3.5 text-xs sm:h-11 sm:px-4 sm:text-sm bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-5"
@@ -98,8 +98,8 @@ export function AiChatWidget({
           aria-label="Asisten Keuangan AI"
           className={cn(
             "fixed z-50 flex flex-col overflow-hidden bg-card",
-            "inset-0 rounded-none",
-            "sm:inset-auto sm:bottom-5 sm:right-5 sm:h-[600px] sm:max-h-[calc(100vh-2.5rem)] sm:w-[420px] sm:max-w-[calc(100vw-2rem)] sm:rounded-3xl",
+            "inset-0 rounded-none h-[100dvh]",
+            "sm:inset-auto sm:bottom-5 sm:right-5 sm:h-[600px] sm:max-h-[calc(100dvh-2.5rem)] sm:w-[420px] sm:max-w-[calc(100vw-2rem)] sm:rounded-3xl",
             "sm:shadow-[0_0_0_1px_oklch(0_0_0/0.06),0_1px_2px_oklch(0_0_0/0.04),0_12px_32px_-12px_oklch(0_0_0/0.18)]",
             "dark:sm:shadow-[0_0_0_1px_oklch(1_0_0/0.1),0_12px_32px_-12px_oklch(0_0_0/0.6)]"
           )}

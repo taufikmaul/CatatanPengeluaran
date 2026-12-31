@@ -14,6 +14,13 @@ import {
 import { TelegramIcon } from "@/components/ui/TelegramIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DataTable } from "@/components/common/DataTable";
 import { LedgerStateBlock } from "@/components/common/LedgerPrimitives";
@@ -53,6 +60,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  MoreHorizontal,
   Receipt,
 } from "lucide-react";
 
@@ -1435,62 +1443,77 @@ export const ExpenseTable: React.FC<ExpenseTableProps> = ({
     );
   }
 
+  const hasTableTools = Boolean(
+    onOpenActivityLog || onOpenDataHygiene || onOpenAuditDuplicates
+  );
+
   const tableHeader = (
-    <div className="flex flex-row items-center justify-between flex-wrap gap-2">
-      <div className="flex items-baseline gap-2 flex-wrap">
-        <h3 className="text-sm font-bold text-[var(--ledger-ink)]">
+    <div className="flex flex-row items-center justify-between gap-2">
+      <div className="flex items-baseline gap-1.5 min-w-0">
+        <h3 className="text-sm font-bold text-[var(--ledger-ink)] truncate">
           Daftar Transaksi
         </h3>
-        <span className="text-xs font-mono-ledger tabular-nums text-[var(--ledger-muted)]">
+        <span className="text-xs font-mono-ledger tabular-nums text-[var(--ledger-muted)] shrink-0">
           {isGroupedMode
-            ? `${totalCount} invoice${
-                totalItemsCount !== undefined ? ` (${totalItemsCount} item)` : ""
+            ? `${totalCount} inv${
+                totalItemsCount !== undefined ? ` · ${totalItemsCount}` : ""
               }`
             : `${totalCount} item`}
         </span>
       </div>
-      <div className="flex items-center gap-1.5 flex-wrap">
+      <div className="flex items-center gap-1.5 shrink-0">
         {onViewModeChange && (
           <InvoiceViewModeToggle mode={viewMode} onChange={onViewModeChange} />
         )}
-        {onOpenDataHygiene && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onOpenDataHygiene}
-            className="h-8 rounded-lg text-xs gap-1.5 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
-            title="Cek kesehatan & rapikan data transaksi secara otomatis"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-            <span>Rapikan Data</span>
-          </Button>
+        {hasTableTools && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-label="Sub-menu log dan alat transaksi"
+                className="h-8 px-2.5 rounded-lg text-xs gap-1 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+              >
+                <MoreHorizontal className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Alat &amp; Log</span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="w-52 rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-1.5 shadow-xl"
+            >
+              {onOpenActivityLog && (
+                <DropdownMenuItem
+                  onClick={onOpenActivityLog}
+                  className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                >
+                  <History className="w-3.5 h-3.5 text-[var(--signal-transfer)]" />
+                  <span>Log Aktivitas Belanja</span>
+                </DropdownMenuItem>
+              )}
+              {onOpenDataHygiene && (
+                <DropdownMenuItem
+                  onClick={onOpenDataHygiene}
+                  className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
+                  <span>Rapikan Data &amp; Satuan</span>
+                </DropdownMenuItem>
+              )}
+              {onOpenAuditDuplicates && (
+                <DropdownMenuItem
+                  onClick={onOpenAuditDuplicates}
+                  className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 text-[var(--signal-dp)]" />
+                  <span>Audit Entri Duplikat</span>
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
-        {onOpenAuditDuplicates && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onOpenAuditDuplicates}
-            className="h-8 rounded-lg text-xs gap-1.5 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
-          >
-            <ShieldAlert className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-            <span>Audit Duplikat</span>
-          </Button>
-        )}
-        {onOpenActivityLog && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onOpenActivityLog}
-            className="h-8 rounded-lg text-xs gap-1.5 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
-          >
-            <History className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-            <span>Log Aktivitas Belanja</span>
-          </Button>
-        )}
-        <span className="text-xs font-mono-ledger tabular-nums text-[var(--ledger-muted)] hidden sm:inline ml-1">
+        <span className="text-xs font-mono-ledger tabular-nums text-[var(--ledger-muted)] hidden md:inline ml-1">
           Hal. {page}/{totalPages}
         </span>
       </div>
@@ -1587,8 +1610,8 @@ export const ExpenseTable: React.FC<ExpenseTableProps> = ({
                     </div>
                   </div>
 
-                  {/* Status + Expand Items Trigger */}
-                  <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+                  {/* Compact Status + Expand Items Row */}
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -1605,12 +1628,12 @@ export const ExpenseTable: React.FC<ExpenseTableProps> = ({
                         }
                       }}
                       className={cn(
-                        "min-h-[44px] inline-flex items-center gap-1.5 px-3 rounded-xl text-xs font-semibold border",
+                        "ledger-press min-h-[38px] inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-semibold border",
                         g.is_paid
-                          ? "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800"
+                          ? "bg-[var(--signal-cleared-soft)] text-[var(--signal-cleared)] border-[var(--signal-cleared-border)]"
                           : g.is_dp || hasCod || g.is_mixed_pay_status
-                          ? "bg-amber-50 text-amber-900 border-amber-300 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800"
-                          : "bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/40 dark:text-rose-200 dark:border-rose-800"
+                          ? "bg-[var(--signal-dp-soft)] text-[var(--signal-dp)] border-[var(--signal-dp-border)]"
+                          : "bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)] border-[var(--signal-unpaid-border)]"
                       )}
                     >
                       {g.is_paid ? (
@@ -1624,9 +1647,9 @@ export const ExpenseTable: React.FC<ExpenseTableProps> = ({
                           <span>DP {Math.round(g.payment_progress_pct)}%</span>
                         </>
                       ) : g.is_mixed_pay_status ? (
-                        <span>Sebagian Lunas</span>
+                        <span>Sebagian</span>
                       ) : (
-                        <span>Hutang</span>
+                        <span>Tempo</span>
                       )}
                     </button>
 
@@ -1636,10 +1659,10 @@ export const ExpenseTable: React.FC<ExpenseTableProps> = ({
                           href={tgMeta.url!}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-[#229ED9]"
+                          className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg border border-[color:var(--ledger-hairline)] bg-[var(--ledger-canvas)] text-[#229ED9]"
                           aria-label="Buka pesan di Telegram"
                         >
-                          <TelegramIcon className="w-4 h-4" />
+                          <TelegramIcon className="w-3.5 h-3.5" />
                         </a>
                       )}
                       <Button
@@ -1648,17 +1671,17 @@ export const ExpenseTable: React.FC<ExpenseTableProps> = ({
                         size="sm"
                         onClick={() => toggleMobileExpand(g.group_key)}
                         aria-expanded={isExpanded}
-                        className="min-h-[44px] px-3 rounded-xl text-xs font-semibold gap-1.5 border-slate-300 dark:border-slate-700"
+                        className="min-h-[38px] h-9 px-2.5 rounded-lg text-xs font-semibold gap-1 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
                       >
                         {isExpanded ? (
                           <>
-                            <ChevronUp className="w-4 h-4" />
-                            <span>Tutup Items</span>
+                            <ChevronUp className="w-3.5 h-3.5" />
+                            <span>Tutup</span>
                           </>
                         ) : (
                           <>
-                            <ChevronDown className="w-4 h-4" />
-                            <span>Lihat {g.items_count} Item</span>
+                            <ChevronDown className="w-3.5 h-3.5" />
+                            <span>{g.items_count} Item</span>
                           </>
                         )}
                       </Button>
@@ -1806,69 +1829,44 @@ export const ExpenseTable: React.FC<ExpenseTableProps> = ({
                     : "hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
                 )}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                      {formatDateId(e.expense_date)}
-                    </span>
-                    <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100 leading-snug flex items-center gap-1.5 flex-wrap">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-[var(--ledger-muted)]">
+                      <span className="font-semibold">{formatDateId(e.expense_date)}</span>
+                      <span>·</span>
+                      <span className="font-medium text-[var(--ledger-ink)] truncate">
+                        {e.supplier || "-"}
+                      </span>
+                    </div>
+                    <h4 className="text-sm font-bold text-[var(--ledger-ink)] leading-snug flex items-center gap-1.5 flex-wrap">
                       <span>{e.item_name}</span>
                       {highlightedExpenseId === e.id && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-blue-100 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300 border border-blue-300 dark:border-blue-700 shrink-0 animate-pulse">
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-[var(--brand-soft)] text-[var(--brand-soft-ink)] border border-[var(--brand-soft-border)] shrink-0">
                           Terpilih
                         </span>
                       )}
                     </h4>
-                    {e.notes && e.notes !== "-" && (
-                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                        {e.notes}
-                      </p>
-                    )}
+                    <div className="text-[11px] text-[var(--ledger-muted)] tabular-nums">
+                      {e.qty} {e.unit || "Pcs"} × {formatRupiah(e.unit_price)}
+                      {e.notes && e.notes !== "-" ? ` · ${e.notes}` : ""}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <span className="font-bold text-[var(--ledger-ink)] text-sm tabular-nums">
+                      {formatRupiah(e.total_price)}
+                    </span>
                     <span
-                      className={`inline-block px-2.5 py-1 rounded-full text-[11px] font-semibold border ${catColor.bg} ${catColor.border}`}
+                      className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border ${catColor.bg} ${catColor.border}`}
                     >
                       {e.category || "Operasional"}
                     </span>
-                    {categoryCoaMap?.[e.category || "Operasional"]?.code && (
-                      <span className="font-mono text-[9px] px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                        {categoryCoaMap[e.category || "Operasional"].code}
-                      </span>
-                    )}
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 dark:bg-slate-800/50 p-2.5 rounded-xl border border-slate-100 dark:border-slate-800">
-                  <div>
-                    <span className="text-[11px] text-slate-600 dark:text-slate-400 block font-medium">Toko / Supplier</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200 truncate block">
-                      {e.supplier || "-"}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[11px] text-slate-600 dark:text-slate-400 block font-medium">Qty & Satuan</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">
-                      {e.qty} {e.unit || "Pcs"}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[11px] text-slate-600 dark:text-slate-400 block font-medium">Harga Satuan</span>
-                    <span className="font-medium text-slate-700 dark:text-slate-300">
-                      {formatRupiah(e.unit_price)}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[11px] text-slate-600 dark:text-slate-400 block font-medium">Total Nominal</span>
-                    <span className="font-bold text-slate-950 dark:text-white text-sm">
-                      {formatRupiah(e.total_price)}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-1 gap-2 flex-wrap">
+                <div className="flex items-center justify-between pt-0.5 gap-2">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <button
+                      type="button"
                       onClick={() => {
                         if (bd.isDp && onOpenPaymentModal) {
                           onOpenPaymentModal(e, "full");
@@ -1876,106 +1874,119 @@ export const ExpenseTable: React.FC<ExpenseTableProps> = ({
                           onToggleStatus(e);
                         }
                       }}
-                      className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold border ${
+                      className={cn(
+                        "ledger-press min-h-[38px] inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-semibold border",
                         isLunas
-                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          ? "bg-[var(--signal-cleared-soft)] text-[var(--signal-cleared)] border-[var(--signal-cleared-border)]"
                           : bd.isDp
-                          ? "bg-amber-50 text-amber-800 border-amber-300"
-                          : "bg-rose-50 text-rose-700 border-rose-200"
-                      }`}
+                          ? "bg-[var(--signal-dp-soft)] text-[var(--signal-dp)] border-[var(--signal-dp-border)]"
+                          : "bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)] border-[var(--signal-unpaid-border)]"
+                      )}
                     >
                       {isLunas ? (
                         <>
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                          <CheckCircle2 className="w-3.5 h-3.5" />
                           <span>Lunas</span>
                         </>
                       ) : bd.isDp ? (
                         <>
-                          <Clock className="w-3.5 h-3.5 text-amber-600" />
+                          <Clock className="w-3.5 h-3.5" />
                           <span>DP {Math.round(bd.progressPct)}%</span>
                         </>
                       ) : (
                         <>
-                          <Clock className="w-3.5 h-3.5 text-rose-600" />
-                          <span>Hutang</span>
+                          <Clock className="w-3.5 h-3.5" />
+                          <span>Tempo</span>
                         </>
                       )}
                     </button>
 
-                    {isLunas && ((e.payments_count || 0) > 1 || (e.payments && e.payments.some((p) => p.payment_type === "dp"))) && (
-                      <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                        <History className="w-3 h-3" />
-                        <span>DP Dilunasi</span>
-                      </span>
-                    )}
-
                     {e.is_reimbursement && (
-                      <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                      <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10.5px] font-semibold bg-[var(--signal-talangan-soft)] text-[var(--signal-talangan)] border border-[var(--signal-talangan-border)]">
                         <Briefcase className="w-3 h-3" />
-                        <span>Reimburse</span>
+                        <span>Talangan</span>
                       </span>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {onViewExpense && (
                       <Button
+                        type="button"
                         variant="outline"
-                        size="icon"
+                        size="sm"
                         onClick={() => onViewExpense(e)}
-                        className="min-h-[44px] min-w-[44px] rounded-xl border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-blue-600"
-                        title="Lihat detail transaksi"
+                        className="min-h-[38px] h-9 px-2.5 rounded-lg border-[color:var(--ledger-hairline)] text-xs font-semibold gap-1 text-[var(--ledger-ink)]"
                       >
-                        <Eye className="w-4 h-4" />
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Detail</span>
                       </Button>
                     )}
 
-                    {onInspectItemPrice && (
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        onClick={() => onInspectItemPrice(e.item_name, e.master_item_id)}
-                        className="min-h-[44px] min-w-[44px] rounded-xl border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-blue-600"
-                        title="Riwayat harga barang"
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          aria-label={`Aksi lainnya untuk ${e.item_name}`}
+                          className="min-h-[38px] h-9 w-9 rounded-lg border-[color:var(--ledger-hairline)] text-[var(--ledger-ink)]"
+                        >
+                          <MoreHorizontal className="w-4 h-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        align="end"
+                        className="w-48 rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-1.5 shadow-xl"
                       >
-                        <LineChart className="w-4 h-4" />
-                      </Button>
-                    )}
-
-                    {onRepeatExpense && (
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        onClick={() => onRepeatExpense(e)}
-                        className="min-h-[44px] min-w-[44px] rounded-xl border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-emerald-600"
-                        title="Beli Lagi"
-                      >
-                        <Repeat className="w-4 h-4" />
-                      </Button>
-                    )}
-
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      onClick={() => onEditExpense(e)}
-                      className="min-h-[44px] min-w-[44px] rounded-xl border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-blue-600"
-                      title="Edit transaksi"
-                    >
-                      <Edit2 className="w-4 h-4" />
-                    </Button>
-
-                    {canDelete && (
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        onClick={() => handleDelete(e.id)}
-                        disabled={deletingId === e.id}
-                        className="min-h-[44px] min-w-[44px] rounded-xl border-slate-200 dark:border-slate-800 text-slate-500 hover:text-rose-600"
-                        title="Hapus data"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </Button>
-                    )}
+                        <DropdownMenuItem
+                          onClick={() => onEditExpense(e)}
+                          className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                          <span>Edit Transaksi</span>
+                        </DropdownMenuItem>
+                        {onRepeatExpense && (
+                          <DropdownMenuItem
+                            onClick={() => onRepeatExpense(e)}
+                            className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                          >
+                            <Repeat className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
+                            <span>Beli Lagi (Ulangi)</span>
+                          </DropdownMenuItem>
+                        )}
+                        {onInspectItemPrice && (
+                          <DropdownMenuItem
+                            onClick={() => onInspectItemPrice(e.item_name, e.master_item_id)}
+                            className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                          >
+                            <LineChart className="w-3.5 h-3.5" />
+                            <span>Riwayat Harga</span>
+                          </DropdownMenuItem>
+                        )}
+                        {tgMeta.isUrl && (
+                          <DropdownMenuItem asChild className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer">
+                            <a href={tgMeta.url!} target="_blank" rel="noopener noreferrer">
+                              <TelegramIcon className="w-3.5 h-3.5 text-[#229ED9]" />
+                              <span>Buka Struk Telegram</span>
+                            </a>
+                          </DropdownMenuItem>
+                        )}
+                        {canDelete && (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onClick={() => handleDelete(e.id)}
+                              disabled={deletingId === e.id}
+                              className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer text-[var(--signal-unpaid)] focus:text-[var(--signal-unpaid)]"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Hapus Transaksi</span>
+                            </DropdownMenuItem>
+                          </>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
                 </div>
               </div>

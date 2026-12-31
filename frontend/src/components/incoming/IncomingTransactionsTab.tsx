@@ -14,7 +14,16 @@ import {
 import { formatRupiah, toIsoDate } from "@/lib/formatters";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { DateRangePicker } from "@/components/ui/date-range-picker";
+import { cn } from "@/lib/utils";
 import {
   InputGroup,
   InputGroupAddon,
@@ -66,6 +75,8 @@ import {
   Pencil,
   Route,
   ShieldAlert,
+  SlidersHorizontal,
+  MoreHorizontal,
   X,
 } from "lucide-react";
 import type { IncomingTransaction, BulkIncomingTxRow } from "@/types";
@@ -98,6 +109,8 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
   const [duplicateAuditOpen, setDuplicateAuditOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [subTab, setSubTab] = useState<string>("list");
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [mobileExpandedTxIds, setMobileExpandedTxIds] = useState<Record<number, boolean>>({});
 
   // Filters — default ke periode header bila tersedia
   const [startDate, setStartDate] = useState(headerStartDate || "");
@@ -696,14 +709,14 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
   const netReceived = summary?.net_received || 0;
 
   return (
-    <div className="space-y-3">
-      {/* 1. Editorial Header Strip (No Hero Card) */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-2.5">
+    <div className="space-y-2.5 sm:space-y-3">
+      {/* 1. Editorial Header Strip (Compact Grouped Sub-Menus on Mobile) */}
+      <div className="flex items-center lg:items-end justify-between gap-2 flex-wrap">
         <div className="space-y-0.5 min-w-0">
-          <h2 className="text-lg font-bold tracking-tight text-[var(--ledger-ink)]">
+          <h2 className="text-base sm:text-lg font-bold tracking-tight text-[var(--ledger-ink)]">
             Buku Uang Masuk &amp; Penjualan
           </h2>
-          <p className="text-xs text-[var(--ledger-muted)] tabular-nums">
+          <p className="hidden sm:block text-xs text-[var(--ledger-muted)] tabular-nums">
             {summary?.paid_count || 0} transaksi berhasil • Net diterima{" "}
             <strong className="font-semibold text-[var(--signal-cleared)]">
               {formatRupiah(netReceived)}
@@ -719,90 +732,124 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 self-start lg:self-auto">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setAiMapOpen(true)}
-            className={`gap-1.5 h-8 rounded-lg text-xs font-medium ${
-              unmappedCount > 0
-                ? "border-blue-300 bg-blue-50/70 text-blue-800 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200"
-                : "border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
-            }`}
-            title="Cocokkan dan isi rekening tujuan secara otomatis dengan AI berdasarkan tipe order dan metode bayar"
-          >
-            <Route className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-            <span>Set Rekening AI</span>
-            {unmappedCount > 0 && (
-              <span className="ml-0.5 rounded bg-blue-700 px-1.5 py-0.2 text-[10px] font-semibold text-white tabular-nums">
-                {unmappedCount}
-              </span>
-            )}
-          </Button>
+        <div className="flex items-center gap-1.5 shrink-0 ml-auto sm:ml-0">
+          {/* Sub-Menu 1: Alat AI & Audit */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className={cn(
+                  "gap-1.5 h-9 sm:h-8 rounded-lg text-xs font-semibold",
+                  unmappedCount > 0
+                    ? "border-[var(--signal-dp-border)] bg-[var(--signal-dp-soft)] text-[var(--signal-dp)]"
+                    : "border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+                )}
+              >
+                <Route className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
+                <span>Alat</span>
+                {unmappedCount > 0 && (
+                  <span className="rounded-full bg-[var(--signal-dp)] px-1.5 py-0.2 text-[10px] font-bold text-white tabular-nums">
+                    {unmappedCount}
+                  </span>
+                )}
+                <ChevronDown className="w-3 h-3 opacity-70" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="w-56 rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-1.5 shadow-xl"
+            >
+              <DropdownMenuLabel className="text-[11px] font-semibold text-[var(--ledger-muted)] px-2 py-1">
+                Otomasi &amp; Kualitas Data
+              </DropdownMenuLabel>
+              <DropdownMenuItem
+                onClick={() => setAiMapOpen(true)}
+                className="min-h-[40px] text-xs gap-2 rounded-lg cursor-pointer justify-between"
+              >
+                <span className="inline-flex items-center gap-2 font-medium">
+                  <Route className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <span>Set Rekening AI</span>
+                </span>
+                {unmappedCount > 0 && (
+                  <span className="rounded bg-blue-700 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                    {unmappedCount}
+                  </span>
+                )}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setDuplicateAuditOpen(true)}
+                className="min-h-[40px] text-xs gap-2 rounded-lg cursor-pointer"
+              >
+                <ShieldAlert className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
+                <span>Analisa Transaksi Duplikat</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setDuplicateAuditOpen(true)}
-            className="gap-1.5 h-8 rounded-lg text-xs border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
-            title="Pindai dan bersihkan transaksi masuk yang tercatat ganda atau duplikat"
-          >
-            <ShieldAlert className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" aria-hidden="true" />
-            <span>Analisa Duplikat</span>
-          </Button>
+          {/* Sub-Menu 2: Impor, Masal & Ekspor CSV */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1.5 h-9 sm:h-8 rounded-lg text-xs font-semibold border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+              >
+                <Upload className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
+                <span>Impor</span>
+                <ChevronDown className="w-3 h-3 opacity-70" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="w-56 rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-1.5 shadow-xl"
+            >
+              <DropdownMenuLabel className="text-[11px] font-semibold text-[var(--ledger-muted)] px-2 py-1">
+                Impor &amp; Input Massal
+              </DropdownMenuLabel>
+              <DropdownMenuItem
+                onClick={() => setImportOpen(true)}
+                className="min-h-[40px] text-xs gap-2 rounded-lg cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                <span>Import Laporan POS</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setCsvTemplateOpen(true)}
+                className="min-h-[40px] text-xs gap-2 rounded-lg cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>Import Template CSV</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setBulkDialogOpen(true)}
+                className="min-h-[40px] text-xs gap-2 rounded-lg cursor-pointer"
+              >
+                <Table2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                <span>Input Tabel Masal</span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onClick={handleExportCsv}
+                disabled={isExporting}
+                className="min-h-[40px] text-xs gap-2 rounded-lg cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-[var(--ledger-muted)]" />
+                <span>{isExporting ? "Mengekspor..." : "Export CSV Aktif"}</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleExportCsv}
-            disabled={isExporting}
-            className="gap-1.5 h-8 rounded-lg text-xs border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
-            title="Download CSV transaksi sesuai filter yang aktif"
-          >
-            <Download className="w-3.5 h-3.5 text-[var(--ledger-muted)]" />
-            <span>{isExporting ? "Mengekspor..." : "Export CSV"}</span>
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setCsvTemplateOpen(true)}
-            className="gap-1.5 h-8 rounded-lg text-xs border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
-            title="Import file CSV dengan opsi perbarui data yang sudah ada"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            <span>Import CSV</span>
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setImportOpen(true)}
-            className="gap-1.5 h-8 rounded-lg text-xs border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
-            title="Import laporan riwayat penjualan POS Moka / Olsera multi-baris"
-          >
-            <Upload className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-            <span>Import POS</span>
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setBulkDialogOpen(true)}
-            className="gap-1.5 h-8 rounded-lg text-xs border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
-            title="Input banyak transaksi sekaligus atau paste dari Excel/Sheets"
-          >
-            <Table2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-            <span>Input Masal</span>
-          </Button>
-
+          {/* Primary CTA */}
           <Button
             onClick={handleAddSingleTx}
             size="sm"
-            className="gap-1.5 h-8 rounded-lg text-xs bg-slate-900 hover:bg-slate-800 text-white dark:bg-slate-100 dark:hover:bg-slate-200 dark:text-slate-900 font-semibold ledger-press"
+            className="gap-1.5 h-9 sm:h-8 px-3 rounded-lg text-xs bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white font-semibold ledger-press"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Tambah Satuan</span>
+            <span>Tambah</span>
           </Button>
         </div>
       </div>
@@ -972,8 +1019,60 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 items-center">
-                  <div className="lg:col-span-3 min-w-0">
+                {/* Mobile Search + Filter Toggle */}
+                <div className="flex items-center gap-1.5 sm:hidden">
+                  <div className="flex-1 min-w-0">
+                    <InputGroup className="h-10 bg-[var(--ledger-canvas)]">
+                      <InputGroupAddon align="inline-start" className="pl-2.5 pr-1">
+                        <Search className="size-3.5 text-[var(--ledger-muted)]" />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        placeholder="Cari No Struk, Order, Pelanggan..."
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        aria-label="Cari transaksi masuk"
+                        className="h-10 text-xs"
+                      />
+                      {search.length > 0 && (
+                        <InputGroupAddon align="inline-end" className="pr-1.5">
+                          <InputGroupButton
+                            size="icon-xs"
+                            aria-label="Bersihkan kata kunci"
+                            onClick={() => setSearch("")}
+                          >
+                            <X className="size-3" />
+                          </InputGroupButton>
+                        </InputGroupAddon>
+                      )}
+                    </InputGroup>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setMobileFiltersOpen((v) => !v)}
+                    aria-expanded={mobileFiltersOpen}
+                    className={cn(
+                      "ledger-press min-h-[40px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0",
+                      mobileFiltersOpen ||
+                        orderType !== "all" ||
+                        bankAccountId !== "all" ||
+                        statusFilter !== "all"
+                        ? "border-[var(--brand-soft-border)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)]"
+                        : "border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+                    )}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Filter</span>
+                  </button>
+                </div>
+
+                <div
+                  className={cn(
+                    "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 items-center",
+                    !mobileFiltersOpen && "hidden sm:grid"
+                  )}
+                >
+                  <div className="hidden sm:block lg:col-span-3 min-w-0">
                     <InputGroup className="h-9 bg-[var(--ledger-surface)]">
                       <InputGroupAddon align="inline-start" className="pl-2.5 pr-1">
                         <Search className="size-3.5 text-[var(--ledger-muted)]" />
@@ -1106,6 +1205,202 @@ export const IncomingTransactionsTab: React.FC<IncomingTransactionsTabProps> = (
                   searchQuery={search}
                   containerClassName="border-0 rounded-none shadow-none"
                   footerClassName="border-t border-[color:var(--ledger-hairline)] px-3.5 py-2 ledger-recessed-subtle"
+                  renderMobileRow={(tx) => {
+                    const isCancelled = tx.status === "void" || tx.status === "cancelled";
+                    const isPartial = tx.status === "dp" || tx.status === "receivable";
+                    const totalDed = (tx.discount_amount || 0) + (tx.platform_fee || 0);
+                    const isExp = Boolean(mobileExpandedTxIds[tx.id]);
+                    const hasItems = tx.items && tx.items.length > 0;
+                    const accName =
+                      accounts.find((a) => a.id === tx.bank_account_id)?.name ||
+                      tx.bank_account_name ||
+                      "Belum Terpetakan";
+
+                    return (
+                      <div className="p-3 space-y-2">
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-[var(--ledger-muted)]">
+                              <span className="font-semibold tabular-nums">
+                                {tx.transaction_date}
+                                {tx.transaction_time ? ` · ${tx.transaction_time.slice(0, 5)}` : ""}
+                              </span>
+                              {tx.receipt_no && (
+                                <span className="font-mono-ledger text-[10px] px-1.5 py-0.2 rounded bg-[var(--ledger-recessed)] text-[var(--ledger-ink)]">
+                                  #{tx.receipt_no}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-sm font-bold text-[var(--ledger-ink)] leading-snug truncate">
+                              {tx.customer_name && tx.customer_name !== "-"
+                                ? tx.customer_name
+                                : tx.order_type || "Penjualan POS"}
+                            </div>
+                            <div className="text-[11px] text-[var(--ledger-muted)] flex items-center gap-1.5 flex-wrap">
+                              <span>{tx.order_type || "POS"}</span>
+                              <span>·</span>
+                              <span>{tx.payment_method || "Tunai"}</span>
+                              <span>·</span>
+                              <span
+                                className={cn(
+                                  "font-medium",
+                                  !tx.bank_account_id
+                                    ? "text-[var(--signal-dp)]"
+                                    : "text-[var(--ledger-ink)]"
+                                )}
+                              >
+                                {accName}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="text-right shrink-0 space-y-0.5">
+                            <div
+                              className={cn(
+                                "text-sm font-bold tabular-nums",
+                                isCancelled
+                                  ? "line-through text-[var(--ledger-muted)]"
+                                  : "text-[var(--signal-cleared)]"
+                              )}
+                            >
+                              {isCancelled ? formatRupiah(0) : formatRupiah(tx.net_received)}
+                            </div>
+                            {totalDed > 0 && !isCancelled && (
+                              <div className="text-[10px] text-[var(--signal-unpaid)] tabular-nums">
+                                Potongan -{formatRupiah(totalDed)}
+                              </div>
+                            )}
+                            {isPartial && (
+                              <div className="text-[10px] text-[var(--signal-dp)] font-semibold tabular-nums">
+                                Sisa {formatRupiah(tx.remaining_amount ?? Math.max(0, tx.net_received - (tx.paid_amount ?? 0)))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-0.5">
+                          <div className="flex items-center gap-1.5">
+                            {tx.status === "paid" ? (
+                              <Badge className="bg-[var(--signal-cleared-soft)] text-[var(--signal-cleared)] border border-[var(--signal-cleared-border)] text-[10.5px]">
+                                Dibayar
+                              </Badge>
+                            ) : tx.status === "dp" ? (
+                              <Badge className="bg-[var(--signal-transfer-soft)] text-[var(--signal-transfer)] border border-[var(--signal-transfer-border)] text-[10.5px]">
+                                DP Pre-Order
+                              </Badge>
+                            ) : tx.status === "receivable" ? (
+                              <Badge className="bg-[var(--signal-dp-soft)] text-[var(--signal-dp)] border border-[var(--signal-dp-border)] text-[10.5px]">
+                                Piutang
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="text-[10.5px]">
+                                Void
+                              </Badge>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            {hasItems && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() =>
+                                  setMobileExpandedTxIds((prev) => ({
+                                    ...prev,
+                                    [tx.id]: !prev[tx.id],
+                                  }))
+                                }
+                                className="h-9 px-2.5 rounded-lg text-xs font-semibold gap-1 border-[color:var(--ledger-hairline)]"
+                              >
+                                <span>{tx.items.length} Produk</span>
+                                <ChevronDown
+                                  className={cn(
+                                    "w-3.5 h-3.5 transition-transform",
+                                    isExp && "rotate-180"
+                                  )}
+                                />
+                              </Button>
+                            )}
+
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="icon"
+                                  aria-label={`Aksi transaksi ${tx.receipt_no || tx.id}`}
+                                  className="h-9 w-9 rounded-lg border-[color:var(--ledger-hairline)]"
+                                >
+                                  <MoreHorizontal className="w-4 h-4" />
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent
+                                align="end"
+                                className="w-48 rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-1.5 shadow-xl"
+                              >
+                                {!isCancelled && (
+                                  <DropdownMenuItem
+                                    onClick={() => setPaymentTx(tx)}
+                                    className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                                  >
+                                    <Banknote className="w-3.5 h-3.5 text-[var(--signal-cleared)]" />
+                                    <span>Bayar / Pelunasan</span>
+                                  </DropdownMenuItem>
+                                )}
+                                <DropdownMenuItem
+                                  onClick={() => handleEditTx(tx)}
+                                  className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  <span>Edit Transaksi</span>
+                                </DropdownMenuItem>
+                                {isAdmin && (
+                                  <>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                      onClick={() => {
+                                        if (confirm(`Hapus transaksi ${tx.receipt_no || tx.id}?`)) {
+                                          deleteMutation.mutate(tx.id);
+                                        }
+                                      }}
+                                      className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer text-[var(--signal-unpaid)] focus:text-[var(--signal-unpaid)]"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      <span>Hapus Struk</span>
+                                    </DropdownMenuItem>
+                                  </>
+                                )}
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
+                        </div>
+
+                        {isExp && hasItems && (
+                          <div className="rounded-lg bg-[var(--ledger-canvas)] border border-[color:var(--ledger-hairline)] p-2.5 space-y-1.5 text-xs">
+                            {tx.items.map((it) => (
+                              <div
+                                key={it.id}
+                                className="flex items-start justify-between gap-2 border-b border-[color:var(--ledger-hairline)] pb-1.5 last:border-0 last:pb-0"
+                              >
+                                <div className="min-w-0">
+                                  <span className="font-semibold text-[var(--ledger-ink)] block truncate">
+                                    {it.product_name}
+                                  </span>
+                                  <span className="text-[11px] text-[var(--ledger-muted)] tabular-nums">
+                                    {it.qty} × {formatRupiah(it.unit_price + it.extra_price)}
+                                  </span>
+                                </div>
+                                <span className="font-semibold text-[var(--ledger-ink)] tabular-nums shrink-0">
+                                  {formatRupiah(it.gross_amount)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }}
                 />
               )}
             </div>

@@ -75,6 +75,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuLabel,
 } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 import { formatRupiah, formatUnitRupiah, formatDateId } from "@/lib/formatters";
 import { formatConversionQty } from "@/lib/packagingConversion";
 import { toast } from "sonner";
@@ -105,6 +106,7 @@ import {
   Scale,
   Receipt,
   CheckCircle,
+  MoreHorizontal,
 } from "lucide-react";
 
 const RECIPE_UNIT_BASE = ["Gram", "ml", "Pcs", "Butir", "Lembar", "cm"] as const;
@@ -247,6 +249,7 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
   const [filterCat, setFilterCat] = useState("");
   const [filterRecipeStatus, setFilterRecipeStatus] = useState<"" | "configured" | "unconfigured">("");
   const [filterTipeSatuan, setFilterTipeSatuan] = useState<"" | "keduanya" | "paket" | "ecer">("");
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   // Edit dialog state
   const [editingItem, setEditingItem] = useState<MasterItem | null>(null);
@@ -1503,24 +1506,106 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
   });
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5 sm:space-y-3">
       {/* 1. Editorial Header Strip */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5">
+      <div className="flex items-center sm:items-end justify-between gap-2 flex-wrap">
         <div className="space-y-0.5 min-w-0">
-          <h2 className="text-lg font-bold tracking-tight text-[var(--ledger-ink)]">
-            {isSimple ? "Item & Satuan" : "Katalog Master Item & Satuan Baku"}
+          <h2 className="text-base sm:text-lg font-bold tracking-tight text-[var(--ledger-ink)]">
+            {isSimple ? "Item & Satuan" : "Katalog Master Item"}
           </h2>
-          <p className="text-xs text-[var(--ledger-muted)] tabular-nums">
+          <p className="hidden sm:block text-xs text-[var(--ledger-muted)] tabular-nums">
             {isSimple
               ? `${bentoStats.total} item di ${bentoStats.categoriesCount} kategori`
               : `${bentoStats.total} master item di ${bentoStats.categoriesCount} kategori • Standarisasi nama & konversi satuan resep`}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-1.5 ml-auto sm:ml-0">
           <ViewModeToggle mode={viewMode} onChange={setViewMode} />
           {!isSimple && canDelete && (
             <>
+              {/* Mobile (< sm): Single Unified Tools & Import Sub-Menu */}
+              <div className="sm:hidden">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8 px-2.5 rounded-lg text-xs font-semibold gap-1 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+                    >
+                      <MoreHorizontal className="w-3.5 h-3.5" />
+                      <span>Alat</span>
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="end"
+                    className="w-56 rounded-xl border border-[color:var(--ledger-hairline)] p-1.5 shadow-xl bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+                  >
+                    <DropdownMenuLabel className="text-[11px] font-semibold text-[var(--ledger-muted)] px-2 py-1">
+                      Alat, Audit &amp; Impor
+                    </DropdownMenuLabel>
+                    <DropdownMenuItem
+                      onClick={() => setIsBulkFormOpen(true)}
+                      className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                    >
+                      <Table2 className="w-3.5 h-3.5 text-blue-500" />
+                      <span>Form Input Masal</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => setIsCsvImportOpen(true)}
+                      className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>Import dari CSV</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => setShowBulkBox((v) => !v)}
+                      className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-amber-500" />
+                      <span>{showBulkBox ? "Tutup Form Paste" : "Paste Teks Sekaligus"}</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onClick={() => {
+                        setShowAuditModal(true);
+                        refetchAudit();
+                      }}
+                      className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                    >
+                      <SearchCheck className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Audit Item Duplikat</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={autoFillRecipeMutation.isPending || masterItems.length === 0}
+                      onClick={() => autoFillRecipeMutation.mutate()}
+                      className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Auto-Isi Satuan Resep</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={importHistoryMutation.isPending}
+                      onClick={() => importHistoryMutation.mutate()}
+                      className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                    >
+                      <DatabaseZap className="w-3.5 h-3.5 text-blue-500" />
+                      <span>Tarik dari Histori Belanja</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={syncExistingMutation.isPending || masterItems.length === 0}
+                      onClick={() => syncExistingMutation.mutate()}
+                      className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Cocokkan Transaksi ({masterItems.length})</span>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+
+              {/* Desktop (sm+): Separate Alat & Import Dropdowns */}
+              <div className="hidden sm:contents">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
@@ -1645,6 +1730,7 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
                 />
                 <span className="hidden sm:inline">Cocokkan ({masterItems.length})</span>
               </Button>
+              </div>
             </>
           )}
 
@@ -2290,20 +2376,39 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
         }
         header={
           <>
-            <div className="p-3 sm:px-3.5 sm:py-2.5 border-b border-[color:var(--ledger-hairline)] flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-              <div className="flex-1 max-w-md min-w-0">
-                <div className="relative">
+            <div className="p-2.5 sm:px-3.5 sm:py-2.5 border-b border-[color:var(--ledger-hairline)] space-y-2 lg:space-y-0 lg:flex lg:items-center lg:justify-between lg:gap-2.5">
+              <div className="flex items-center gap-1.5 flex-1 lg:max-w-md min-w-0">
+                <div className="relative flex-1 min-w-0">
                   <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ledger-muted)]" />
                   <Input
-                    placeholder="Cari nama item baku atau kata kunci alias..."
+                    placeholder="Cari nama item atau alias..."
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    className="pl-8 h-9 text-xs rounded-lg bg-[var(--ledger-surface)] border-[color:var(--ledger-hairline)]"
+                    className="pl-8 h-10 sm:h-9 text-xs rounded-lg bg-[var(--ledger-canvas)] sm:bg-[var(--ledger-surface)] border-[color:var(--ledger-hairline)]"
                   />
                 </div>
-                <SearchMinCharHint query={search} />
+                <button
+                  type="button"
+                  onClick={() => setMobileFiltersOpen((v) => !v)}
+                  aria-expanded={mobileFiltersOpen}
+                  className={cn(
+                    "sm:hidden ledger-press min-h-[40px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0",
+                    mobileFiltersOpen || filterCat || filterRecipeStatus || filterTipeSatuan
+                      ? "border-[var(--brand-soft-border)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)]"
+                      : "border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+                  )}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Filter</span>
+                </button>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <SearchMinCharHint query={search} />
+              <div
+                className={cn(
+                  "flex-wrap items-center gap-2",
+                  mobileFiltersOpen ? "flex" : "hidden sm:flex"
+                )}
+              >
                 {!isSimple && (
                   <Filters
                     variant="advanced"
@@ -2489,11 +2594,114 @@ export const MasterItemsTab: React.FC<MasterItemsTabProps> = ({
           )}
           </>
         }
+        renderMobileRow={(item) => {
+          const hasRecipe = Boolean(
+            item.satuan_resep && item.konversi_resep && item.konversi_resep > 0
+          );
+          const displayPrice =
+            item.last_unit_price > 0
+              ? formatRupiah(item.last_unit_price)
+              : item.estimated_price && item.estimated_price > 0
+              ? `~${formatRupiah(item.estimated_price)}`
+              : "-";
+
+          return (
+            <div className="p-3 space-y-2">
+              <div className="flex items-start justify-between gap-2.5">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {onInspectItemPrice ? (
+                      <button
+                        type="button"
+                        onClick={() => onInspectItemPrice(item.item_name, item.id)}
+                        className="font-bold text-sm text-[var(--ledger-ink)] text-left hover:underline"
+                      >
+                        {item.item_name}
+                      </button>
+                    ) : (
+                      <span className="font-bold text-sm text-[var(--ledger-ink)]">
+                        {item.item_name}
+                      </span>
+                    )}
+                    {!hasRecipe && (
+                      <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-[var(--signal-dp-soft)] text-[var(--signal-dp)]">
+                        Resep belum diatur
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-[var(--ledger-muted)] flex items-center gap-1.5 flex-wrap">
+                    <span>{item.category}</span>
+                    <span>·</span>
+                    <span>Beli: {item.satuan_beli || "Pcs"}</span>
+                    {hasRecipe && (
+                      <>
+                        <span>·</span>
+                        <span className="text-[var(--signal-cleared)] font-medium tabular-nums">
+                          1 {item.satuan_beli || "Pcs"} = {item.konversi_resep} {item.satuan_resep}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="text-right shrink-0">
+                  <div className="text-sm font-bold text-[var(--ledger-ink)] tabular-nums">
+                    {displayPrice}
+                  </div>
+                  <div className="text-[10.5px] text-[var(--ledger-muted)] truncate max-w-[120px]">
+                    {item.last_supplier || item.default_supplier || "-"}
+                  </div>
+                </div>
+              </div>
+
+              {(canEdit || canDelete || onInspectItemPrice) && (
+                <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                  {onInspectItemPrice && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => onInspectItemPrice(item.item_name, item.id)}
+                      className="h-8 px-2.5 text-xs rounded-lg gap-1 border-[color:var(--ledger-hairline)]"
+                    >
+                      <LineChart className="w-3.5 h-3.5" />
+                      <span>Harga</span>
+                    </Button>
+                  )}
+                  {canEdit && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => startEdit(item)}
+                      className="h-8 px-2.5 text-xs rounded-lg gap-1 border-[color:var(--ledger-hairline)]"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </Button>
+                  )}
+                  {canDelete && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      aria-label={`Hapus ${item.item_name}`}
+                      onClick={() => deleteMutation.mutate(item.id)}
+                      className="h-8 w-8 rounded-lg border-[color:var(--ledger-hairline)] text-[var(--signal-unpaid)]"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        }}
       />
 
-      {/* Floating Action Bar ketika item dipilih */}
+      {/* Floating Action Bar ketika item dipilih (naik di atas MobileBottomNav pada layar mobile) */}
       {!isSimple && selectedIds.length >= 2 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 backdrop-blur-md text-white px-5 py-3 rounded-2xl shadow-xl flex items-center gap-4 border border-slate-700/80 animate-in fade-in slide-in-from-bottom-4">
+        <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-6 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 backdrop-blur-md text-white px-4 py-2.5 rounded-2xl shadow-xl flex items-center gap-3 border border-slate-700/80 max-w-[calc(100vw-1.5rem)] animate-in fade-in slide-in-from-bottom-4">
           <div className="flex items-center gap-2">
             <Layers className="w-4 h-4 text-blue-400" />
             <span className="text-xs font-semibold">

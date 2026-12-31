@@ -79,6 +79,7 @@ import {
   RotateCcw,
   Search,
   ShoppingBag,
+  SlidersHorizontal,
   Trash2,
   Truck,
   Undo2,
@@ -251,7 +252,10 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
   // Batch selection & confirmation states
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [settleBankAccountId, setSettleBankAccountId] = useState<string>("");
-  const [isUsersExpanded, setIsUsersExpanded] = useState<boolean>(true);
+  const [isUsersExpanded, setIsUsersExpanded] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true
+  );
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [settleModalState, setSettleModalState] = useState<{
@@ -2216,22 +2220,79 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
               </div>
 
               {/* Row B: Integrated Search, Employee, Type & Period Controls */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-2 items-center">
-                <div className="xl:col-span-3 min-w-0">
-                  <InputGroup className="h-9 bg-[var(--ledger-surface)]">
-                    <InputGroupAddon align="inline-start" className="pl-2.5 pr-1">
-                      <Search className="size-3.5 text-[var(--ledger-muted)]" />
-                    </InputGroupAddon>
-                    <InputGroupInput
-                      value={search}
-                      onChange={(e) => {
-                        setSearch(e.target.value);
-                        setPage(1);
-                      }}
-                      placeholder="Cari barang, toko, pelaku transfer, atau no nota..."
-                      aria-label="Cari talangan"
-                      className="h-9 text-xs"
-                    />
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 sm:hidden">
+                  <div className="flex-1 min-w-0">
+                    <InputGroup className="h-10 bg-[var(--ledger-canvas)]">
+                      <InputGroupAddon align="inline-start" className="pl-2.5 pr-1">
+                        <Search className="size-3.5 text-[var(--ledger-muted)]" />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        value={search}
+                        onChange={(e) => {
+                          setSearch(e.target.value);
+                          setPage(1);
+                        }}
+                        placeholder="Cari barang, karyawan, no nota..."
+                        aria-label="Cari talangan"
+                        className="h-10 text-xs"
+                      />
+                      {search.length > 0 && (
+                        <InputGroupAddon align="inline-end" className="pr-1.5">
+                          <InputGroupButton
+                            size="icon-xs"
+                            aria-label="Bersihkan kata kunci"
+                            onClick={() => {
+                              setSearch("");
+                              setPage(1);
+                            }}
+                          >
+                            <X className="size-3" />
+                          </InputGroupButton>
+                        </InputGroupAddon>
+                      )}
+                    </InputGroup>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMobileFiltersOpen((v) => !v)}
+                    aria-expanded={mobileFiltersOpen}
+                    className={cn(
+                      "ledger-press min-h-[40px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0",
+                      mobileFiltersOpen ||
+                        selectedUserId !== null ||
+                        talanganType !== "all" ||
+                        periodMode !== "all"
+                        ? "border-[var(--brand-soft-border)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)]"
+                        : "border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+                    )}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Filter</span>
+                  </button>
+                </div>
+
+                <div
+                  className={cn(
+                    "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-2 items-center",
+                    !mobileFiltersOpen && "hidden sm:grid"
+                  )}
+                >
+                  <div className="hidden sm:block xl:col-span-3 min-w-0">
+                    <InputGroup className="h-9 bg-[var(--ledger-surface)]">
+                      <InputGroupAddon align="inline-start" className="pl-2.5 pr-1">
+                        <Search className="size-3.5 text-[var(--ledger-muted)]" />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        value={search}
+                        onChange={(e) => {
+                          setSearch(e.target.value);
+                          setPage(1);
+                        }}
+                        placeholder="Cari barang, toko, pelaku transfer, atau no nota..."
+                        aria-label="Cari talangan"
+                        className="h-9 text-xs"
+                      />
                       {search.length > 0 && (
                         <InputGroupAddon align="inline-end" className="pr-1.5">
                           <InputGroupButton
@@ -2402,6 +2463,7 @@ export const TalanganTab: React.FC<TalanganTabProps> = ({
                       <RotateCcw className="w-3.5 h-3.5" />
                     </Button>
                   )}
+                </div>
                 </div>
               </div>
 

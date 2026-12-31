@@ -22,6 +22,7 @@ import {
   setMenuAnonymizeLock,
   updateMenu,
 } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import { formatRupiah } from "@/lib/formatters";
 import {
   FoodCostStatus,
@@ -114,6 +115,7 @@ import {
   TrendingUp,
   Unlock,
   Upload,
+  MoreHorizontal,
   X,
 } from "lucide-react";
 
@@ -638,6 +640,10 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [shareExpireHours, setShareExpireHours] = useState(24);
   const [generatedShareUrl, setGeneratedShareUrl] = useState("");
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const activeExtraFilterCount =
+    (categoryFilter !== "all" ? 1 : 0) +
+    (!isSimple && hppStatusFilter !== "all" ? 1 : 0);
 
   const effectiveSearch = useMemo(() => getEffectiveSearchQuery(search), [search]);
 
@@ -1689,13 +1695,13 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
   });
 
   return (
-    <div className="space-y-3">
-      {/* 1. Editorial Header Strip */}
-      <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-2.5">
+    <div className="space-y-2.5 sm:space-y-3">
+      {/* 1. Editorial Header Strip (Compact Sub-Menu on Mobile/Tablet, Full Toolbar on Desktop) */}
+      <div className="flex items-center lg:items-end justify-between gap-2 flex-wrap">
         <div className="space-y-0.5 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-lg font-bold tracking-tight text-[var(--ledger-ink)]">
-              {isSimple ? "Menu & Resep" : "Katalog Menu & Margin HPP"}
+            <h2 className="text-base sm:text-lg font-bold tracking-tight text-[var(--ledger-ink)]">
+              {isSimple ? "Menu & Resep" : "Menu & Margin HPP"}
             </h2>
             {!isSimple && effectiveAnonymized && (
               <Badge className="bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-[10px] font-semibold gap-1 px-2 py-0.5 rounded-md">
@@ -1704,13 +1710,13 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
               </Badge>
             )}
           </div>
-          <p className="text-xs text-[var(--ledger-muted)] tabular-nums">
+          <p className="hidden sm:block text-xs text-[var(--ledger-muted)] tabular-nums">
             {displayedTotal} produk terdaftar • {summary?.finished_count ?? 0} Menu Jual,{" "}
             {summary?.prepared_count ?? 0} Prepared, {summary?.bundle_count ?? 0} Bundling
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 self-start lg:self-center">
+        <div className="flex flex-wrap items-center gap-1.5 ml-auto lg:ml-0">
           <ViewModeToggle mode={viewMode} onChange={setViewMode} />
           {isSimple ? (
             <Button
@@ -1718,13 +1724,160 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
               size="sm"
               onClick={() => openCreateModal("finished")}
               disabled={effectiveAnonymized}
-              className="h-8 rounded-lg text-xs font-semibold gap-1.5 bg-slate-900 hover:bg-slate-800 text-white dark:bg-slate-100 dark:hover:bg-slate-200 dark:text-slate-900"
+              className="h-8 rounded-lg text-xs font-semibold gap-1.5 bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Tambah Resep</span>
+              <span>Tambah</span>
             </Button>
           ) : (
           <>
+          {/* Mobile/Tablet (< lg): Consolidated Sub-Menu Dropdown for all 7 secondary tools */}
+          <div className="lg:hidden">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 px-2.5 rounded-lg text-xs font-semibold gap-1 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+                >
+                  <MoreHorizontal className="w-3.5 h-3.5" />
+                  <span>Alat</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="w-60 rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-1.5 shadow-xl"
+              >
+                <DropdownMenuLabel className="text-[11px] font-semibold text-[var(--ledger-muted)] px-2 py-1">
+                  Sub-Menu Resep &amp; HPP
+                </DropdownMenuLabel>
+                {!effectiveAnonymized && (
+                  <DropdownMenuItem
+                    onClick={() => openCreateModal("prepared")}
+                    className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                  >
+                    <Layers className="w-3.5 h-3.5 text-[var(--signal-dp)]" />
+                    <span>Tambah Resep Prepared</span>
+                  </DropdownMenuItem>
+                )}
+                {!effectiveAnonymized && (
+                  <DropdownMenuItem
+                    onClick={() => setSimulatorOpen(true)}
+                    disabled={items.length === 0 && itemTypeFilter === "all"}
+                    className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Simulasi Harga Bahan</span>
+                  </DropdownMenuItem>
+                )}
+                {!effectiveAnonymized && items.length > 0 && (
+                  <DropdownMenuItem
+                    onClick={() => {
+                      if (quickEditMode) {
+                        setQuickEditMode(false);
+                        setQuickEdits({});
+                      } else {
+                        setQuickEditMode(true);
+                      }
+                    }}
+                    className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                  >
+                    <PencilLine className="w-3.5 h-3.5" />
+                    <span>{quickEditMode ? "Keluar Quick-Edit" : "Quick-Edit Massal"}</span>
+                  </DropdownMenuItem>
+                )}
+                {isAdmin && !effectiveAnonymized && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onClick={() => setCategoryManagerOpen(true)}
+                      className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                    >
+                      <Tags className="w-3.5 h-3.5 text-amber-700" />
+                      <span>Kelola Kategori Menu</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => setCustomMappingsOpen(true)}
+                      className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                    >
+                      <CakeSlice className="w-3.5 h-3.5 text-rose-600" />
+                      <span>Mapping Produksi Dapur</span>
+                    </DropdownMenuItem>
+                    {!isLockedReadOnly && (
+                      <>
+                        <DropdownMenuItem
+                          onClick={() => setBulkFormOpen(true)}
+                          className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                        >
+                          <Table2 className="w-3.5 h-3.5 text-blue-500" />
+                          <span>Input Menu Masal</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => setImportCsvOpen(true)}
+                          className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
+                          <span>Import CSV Menu</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          disabled={posImportMutation.isPending}
+                          onClick={() => posImportMutation.mutate()}
+                          className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5 text-indigo-500" />
+                          <span>Tarik Menu dari POS</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => setChannelSettingsOpen(true)}
+                          className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                        >
+                          <Settings2 className="w-3.5 h-3.5 text-amber-600" />
+                          <span>Atur Komisi Channel</span>
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  disabled={isLockedReadOnly}
+                  onClick={() => {
+                    const next = !anonymizeMode;
+                    setAnonymizeMode(next);
+                    if (next) {
+                      setQuickEditMode(false);
+                      setQuickEdits({});
+                    }
+                  }}
+                  className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                >
+                  {effectiveAnonymized ? (
+                    <>
+                      <Eye className="w-3.5 h-3.5 text-blue-500" />
+                      <span>Tampilkan Nama Asli</span>
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff className="w-3.5 h-3.5" />
+                      <span>Aktifkan Mode Anonim</span>
+                    </>
+                  )}
+                </DropdownMenuItem>
+                {items.length > 0 && (
+                  <DropdownMenuItem
+                    onClick={handleExportCsv}
+                    className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export CSV</span>
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+
+          <div className="hidden lg:contents">
           {/* Master Kategori Menu & Mapping Custom Cake */}
           {isAdmin && !effectiveAnonymized && (
             <>
@@ -2028,7 +2181,7 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* 5. Tambah Prepared & Primary Action: Tambah Menu */}
+          {/* 5. Tambah Prepared (Desktop) & Primary Action: Tambah Menu */}
           <Button
             type="button"
             variant="outline"
@@ -2040,15 +2193,17 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
             <Layers className="w-3.5 h-3.5" />
             <span>+ Prepared</span>
           </Button>
+          </div>
+
           <Button
             type="button"
             size="sm"
             onClick={() => openCreateModal("finished")}
             disabled={effectiveAnonymized}
-            className="h-9 rounded-xl text-xs font-semibold gap-1.5 bg-blue-600 hover:bg-blue-700 text-white shadow-xs"
+            className="h-8 lg:h-9 rounded-lg lg:rounded-xl text-xs font-semibold gap-1.5 bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white shadow-xs"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Tambah Menu</span>
+            <span>Tambah</span>
           </Button>
           </>
           )}
@@ -2241,22 +2396,45 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
         />
 
         <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden">
-          <div className="p-3 sm:px-3.5 sm:py-2.5 border-b border-[color:var(--ledger-hairline)]">
+          <div className="p-3 sm:px-3.5 sm:py-2.5 border-b border-[color:var(--ledger-hairline)] space-y-2 sm:space-y-0">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
               <div className="lg:col-span-2 min-w-0">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[var(--ledger-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <Input
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder={
-                      effectiveAnonymized
-                        ? "Cari kode anonim atau kategori..."
-                        : "Cari nama menu, prepared, kode anonim, SKU..."
-                    }
-                    className="pl-8 h-9 text-xs rounded-lg bg-[var(--ledger-surface)] border-[color:var(--ledger-hairline)]"
-                    aria-label="Cari menu"
-                  />
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <Search className="w-3.5 h-3.5 text-[var(--ledger-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Input
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder={
+                        effectiveAnonymized
+                          ? "Cari kode anonim atau kategori..."
+                          : "Cari nama menu, prepared, kode, SKU..."
+                      }
+                      className="pl-8 h-9 text-xs rounded-lg bg-[var(--ledger-surface)] border-[color:var(--ledger-hairline)]"
+                      aria-label="Cari menu"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setMobileFiltersOpen((prev) => !prev)}
+                    aria-expanded={mobileFiltersOpen}
+                    className={cn(
+                      "sm:hidden h-9 px-2.5 rounded-lg text-xs font-semibold gap-1.5 shrink-0 border-[color:var(--ledger-hairline)]",
+                      mobileFiltersOpen || activeExtraFilterCount > 0
+                        ? "bg-[var(--brand-soft)] text-[var(--brand-soft-ink)] border-[color:var(--brand-soft-border)]"
+                        : "bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+                    )}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Filter</span>
+                    {activeExtraFilterCount > 0 && (
+                      <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--brand-accent)] text-white text-[10px] font-bold tabular-nums">
+                        {activeExtraFilterCount}
+                      </span>
+                    )}
+                  </Button>
                 </div>
                 <SearchMinCharHint query={search} />
               </div>
@@ -2265,7 +2443,10 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
                 aria-label="Filter kategori menu"
-                className="h-9 rounded-lg border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] px-2.5 text-xs text-[var(--ledger-ink)]"
+                className={cn(
+                  "h-9 rounded-lg border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] px-2.5 text-xs text-[var(--ledger-ink)]",
+                  !mobileFiltersOpen && "hidden sm:block"
+                )}
               >
                 <option value="all">Semua Kategori</option>
                 {categories.map((cat) => (
@@ -2275,7 +2456,7 @@ export const MenuProductsTab: React.FC<MenuProductsTabProps> = ({
                 ))}
               </select>
 
-              <div className="flex gap-2">
+              <div className={cn("flex gap-2", !mobileFiltersOpen && "hidden sm:flex")}>
                 {!isSimple && (
                   <select
                     value={hppStatusFilter}

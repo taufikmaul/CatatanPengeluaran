@@ -86,7 +86,15 @@ import {
   ShieldAlert,
   BookOpen,
   Package,
+  MoreHorizontal,
+  SlidersHorizontal,
 } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 // Sub-components untuk tab Analisis & Grafik (lazy-loaded agar mobile ringkasan tetap ringan)
 const AiAnalysisCard = React.lazy(() => import("@/components/dashboard/AiAnalysisCard").then(m => ({ default: m.AiAnalysisCard })));
@@ -205,6 +213,7 @@ export function OwnerMobileView({
     activeTab === "transactions" ? "transaksi" : "ringkasan"
   );
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [expandedGroupKeys, setExpandedGroupKeys] = useState<Record<string, boolean>>({});
   const isGroupedMode = viewMode === "grouped";
@@ -345,52 +354,36 @@ export function OwnerMobileView({
   };
 
   return (
-    <div className="space-y-3 pb-safe-fab" style={{ paddingBottom: "calc(7rem + env(safe-area-inset-bottom))" }}>
-      {/* 1. Mobile Segmented Tab Switcher (Shadcn Tabs) */}
-      <nav
-        aria-label="Navigasi Tampilan Mobile Owner"
-        className="sticky top-14 md:top-16 z-10 -mx-2.5 px-2.5 py-2 bg-[var(--ledger-canvas)]/95 backdrop-blur-md border-b border-[color:var(--ledger-hairline)]"
-      >
-        <Tabs
-          value={mobileTab}
-          onValueChange={(val) => {
-            const next = val as "ringkasan" | "transaksi" | "analisis";
-            setMobileTab(next);
-            if (next === "transaksi") onNavigateTab?.("transactions");
-            else onNavigateTab?.("overview");
-          }}
-        >
-          <TabsList className="grid w-full grid-cols-3 h-11 rounded-xl bg-[var(--ledger-recessed)] border border-[color:var(--ledger-hairline)] p-1">
-            <TabsTrigger
-              value="ringkasan"
-              className="rounded-lg text-xs font-bold gap-1.5 data-[state=active]:bg-[var(--ledger-surface)] data-[state=active]:text-[var(--brand-accent-ink)] text-[var(--ledger-muted)]"
-            >
-              <LayoutDashboard className="w-3.5 h-3.5 shrink-0" />
-              <span>Ringkasan</span>
-            </TabsTrigger>
-            <TabsTrigger
-              value="transaksi"
-              className="rounded-lg text-xs font-bold gap-1.5 data-[state=active]:bg-[var(--ledger-surface)] data-[state=active]:text-[var(--brand-accent-ink)] text-[var(--ledger-muted)] relative"
-            >
-              <Receipt className="w-3.5 h-3.5 shrink-0" />
-              <span>Transaksi</span>
-              {unpaidCount > 0 && (
-                <span
-                  className="w-2 h-2 rounded-full bg-[var(--signal-unpaid)] shrink-0"
-                  title="Ada tagihan belum lunas"
-                />
-              )}
-            </TabsTrigger>
-            <TabsTrigger
-              value="analisis"
-              className="rounded-lg text-xs font-bold gap-1.5 data-[state=active]:bg-[var(--ledger-surface)] data-[state=active]:text-[var(--brand-accent-ink)] text-[var(--ledger-muted)]"
-            >
-              <LineChart className="w-3.5 h-3.5 shrink-0" />
-              <span>Analisis</span>
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </nav>
+    <div className="space-y-3">
+      {/* 1. Pada Overview: Segmented Switcher (Ikhtisar vs Analisis & AI); pada Transaksi langsung tampilkan daftar agar tidak dobel dengan CashflowHub */}
+      {activeTab !== "transactions" && (
+        <nav aria-label="Mode tampilan ringkasan owner">
+          <Tabs
+            value={mobileTab === "transaksi" ? "ringkasan" : mobileTab}
+            onValueChange={(val) => {
+              const next = val as "ringkasan" | "analisis";
+              setMobileTab(next);
+            }}
+          >
+            <TabsList className="grid w-full grid-cols-2 h-10 rounded-xl bg-[var(--ledger-recessed)] border border-[color:var(--ledger-hairline)] p-1">
+              <TabsTrigger
+                value="ringkasan"
+                className="rounded-lg text-xs font-bold gap-1.5 data-[state=active]:bg-[var(--ledger-surface)] data-[state=active]:text-[var(--brand-accent-ink)] text-[var(--ledger-muted)]"
+              >
+                <LayoutDashboard className="w-3.5 h-3.5 shrink-0" />
+                <span>Ikhtisar Kas</span>
+              </TabsTrigger>
+              <TabsTrigger
+                value="analisis"
+                className="rounded-lg text-xs font-bold gap-1.5 data-[state=active]:bg-[var(--ledger-surface)] data-[state=active]:text-[var(--brand-accent-ink)] text-[var(--ledger-muted)]"
+              >
+                <LineChart className="w-3.5 h-3.5 shrink-0" />
+                <span>Grafik &amp; Analisis</span>
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </nav>
+      )}
 
       {/* Tab: Ringkasan Eksekutif */}
       {mobileTab === "ringkasan" && (
@@ -944,159 +937,185 @@ export function OwnerMobileView({
 
       {/* Tab: Daftar Transaksi Mobile */}
       {mobileTab === "transaksi" && (
-        <div className="space-y-4">
-          {/* Leaderboard & Top Stats Section */}
-          <React.Suspense fallback={null}>
-            <LeaderboardCards
-              topFrequentItems={reportData?.top_frequent_items || []}
-              topExpensiveItems={reportData?.top_expensive_items || []}
-              topUnitPriceItems={reportData?.top_unit_price_items || []}
-              topPriceSpikes={reportData?.top_price_spikes || []}
-              topSuppliers={reportData?.top_suppliers || []}
-              summaryMetrics={reportData?.summary_metrics}
-              monthName={reportData?.month_name || "Bulan Ini"}
-              year={year}
-            />
-          </React.Suspense>
+        <div className="space-y-2.5">
+          {/* Compact Search + Filter + Tools Row */}
+          <div className="bg-[var(--ledger-surface)] border border-[color:var(--ledger-hairline)] rounded-xl p-2.5 space-y-2">
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ledger-muted)] pointer-events-none" />
+                <Input
+                  placeholder="Cari barang, toko, no nota..."
+                  value={search}
+                  onChange={(e) => onSearchChange(e.target.value)}
+                  className="pl-8 pr-8 h-10 rounded-lg bg-[var(--ledger-canvas)] border-[color:var(--ledger-hairline)] text-xs text-[var(--ledger-ink)]"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => onSearchChange("")}
+                    aria-label="Bersihkan kata kunci"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 w-7 flex items-center justify-center text-xs font-bold text-[var(--ledger-muted)]"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
 
-          {/* Search Bar Mobile */}
-          <div>
-            <div className="relative">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
-              <Input
-                placeholder="Cari barang, toko, invoice..."
-                value={search}
-                onChange={(e) => onSearchChange(e.target.value)}
-                className="pl-9 pr-8 min-h-[44px] rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100"
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => onSearchChange("")}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[32px] flex items-center justify-center text-xs font-bold text-slate-500 hover:text-slate-600"
+              <button
+                type="button"
+                onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
+                aria-expanded={showAdvancedFilters}
+                className={cn(
+                  "ledger-press min-h-[40px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 shrink-0",
+                  showAdvancedFilters || category || payMethod || selectedUserId
+                    ? "border-[var(--brand-soft-border)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)]"
+                    : "border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+                )}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Filter</span>
+              </button>
+
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Sub-menu peringkat dan alat data"
+                    className="ledger-press min-h-[40px] w-10 rounded-lg border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)] inline-flex items-center justify-center shrink-0"
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="w-56 rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] p-1.5 shadow-xl"
                 >
-                  ✕
-                </button>
-              )}
+                  <DropdownMenuItem
+                    onClick={() => setShowLeaderboard((v) => !v)}
+                    className="min-h-[40px] text-xs gap-2 rounded-lg cursor-pointer"
+                  >
+                    <TrendingUp className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
+                    <span>
+                      {showLeaderboard
+                        ? "Sembunyikan Peringkat Belanja"
+                        : "Peringkat & Top Toko"}
+                    </span>
+                  </DropdownMenuItem>
+                  {onOpenDataHygiene && (
+                    <DropdownMenuItem
+                      onClick={onOpenDataHygiene}
+                      className="min-h-[40px] text-xs gap-2 rounded-lg cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
+                      <span>Rapikan Data &amp; Satuan</span>
+                    </DropdownMenuItem>
+                  )}
+                  {onOpenAuditDuplicates && (
+                    <DropdownMenuItem
+                      onClick={onOpenAuditDuplicates}
+                      className="min-h-[40px] text-xs gap-2 rounded-lg cursor-pointer"
+                    >
+                      <ShieldAlert className="w-3.5 h-3.5 text-[var(--signal-dp)]" />
+                      <span>Audit Entri Duplikat</span>
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
+
             <SearchMinCharHint query={search} />
-          </div>
 
-          {/* Mode Toggle + Quick Utility Actions */}
-          {onViewModeChange && (
-            <InvoiceViewModeToggle
-              mode={viewMode}
-              onChange={onViewModeChange}
-              mobileFull
-            />
-          )}
+            {/* Single-row Mode Toggle + Quick Filter Status Chips */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {onViewModeChange && (
+                <InvoiceViewModeToggle mode={viewMode} onChange={onViewModeChange} />
+              )}
 
-          {(onOpenDataHygiene || onOpenAuditDuplicates) && (
-            <div className="flex items-center gap-2">
-              {onOpenDataHygiene && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={onOpenDataHygiene}
-                  className="flex-1 min-h-[44px] rounded-xl text-xs gap-1.5 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)] font-semibold"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
-                  <span>Rapikan Data</span>
-                </Button>
-              )}
-              {onOpenAuditDuplicates && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={onOpenAuditDuplicates}
-                  className="flex-1 min-h-[44px] rounded-xl text-xs gap-1.5 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)] font-semibold"
-                >
-                  <ShieldAlert className="w-3.5 h-3.5 text-[var(--signal-dp)]" />
-                  <span>Audit Duplikat</span>
-                </Button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  onStatusChange("");
+                  if (isReimbursement) onReimbursementChange(null);
+                }}
+                className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors border shrink-0 ${
+                  status === "" && isReimbursement === null
+                    ? "bg-[var(--ledger-ink)] text-[var(--ledger-surface)] border-[var(--ledger-ink)]"
+                    : "bg-[var(--ledger-canvas)] text-[var(--ledger-muted)] border-[color:var(--ledger-hairline)]"
+                }`}
+              >
+                Semua ({totalCount})
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onStatusChange(status === "Belum Lunas" ? "" : "Belum Lunas");
+                  if (isReimbursement) onReimbursementChange(null);
+                }}
+                className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors border flex items-center gap-1 shrink-0 ${
+                  status === "Belum Lunas"
+                    ? "bg-[#B4232C] text-white border-[#B4232C]"
+                    : "bg-[var(--ledger-canvas)] text-[var(--signal-unpaid)] border-[color:var(--ledger-hairline)]"
+                }`}
+              >
+                <span>Tempo</span>
+                {unpaidCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)]">
+                    {unpaidCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onStatusChange(status === "Lunas" ? "" : "Lunas");
+                  if (isReimbursement) onReimbursementChange(null);
+                }}
+                className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors border shrink-0 ${
+                  status === "Lunas"
+                    ? "bg-[var(--brand-accent)] text-white border-[var(--brand-accent)]"
+                    : "bg-[var(--ledger-canvas)] text-[var(--signal-cleared)] border-[color:var(--ledger-hairline)]"
+                }`}
+              >
+                Lunas
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onReimbursementChange(isReimbursement ? null : true)}
+                className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors border flex items-center gap-1 shrink-0 ${
+                  isReimbursement
+                    ? "bg-[#5C3D99] text-white border-[#5C3D99]"
+                    : "bg-[var(--ledger-canvas)] text-[var(--signal-talangan)] border-[color:var(--ledger-hairline)]"
+                }`}
+              >
+                <Briefcase className="w-3 h-3 shrink-0" />
+                <span>Talangan</span>
+                {reimburseCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-[var(--signal-talangan-soft)] text-[var(--signal-talangan)]">
+                    {reimburseCount}
+                  </span>
+                )}
+              </button>
             </div>
-          )}
-
-          {/* Quick Filter Status Chips */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-            <button
-              type="button"
-              onClick={() => onStatusChange("")}
-              className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors border ${
-                status === "" && isReimbursement === null
-                  ? "bg-[var(--brand-accent)] text-white border-[var(--brand-accent)]"
-                  : "bg-[var(--ledger-surface)] text-[var(--ledger-muted)] border-[color:var(--ledger-hairline)]"
-              }`}
-            >
-              Semua ({isGroupedMode && totalItemsCount !== undefined ? `${totalCount} inv / ${totalItemsCount} item` : totalCount})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                onStatusChange(status === "Belum Lunas" ? "" : "Belum Lunas");
-                if (isReimbursement) onReimbursementChange(null);
-              }}
-              className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors border flex items-center gap-1.5 ${
-                status === "Belum Lunas"
-                  ? "bg-[#B4232C] text-white border-[#B4232C]"
-                  : "bg-[var(--ledger-surface)] text-[var(--signal-unpaid)] border-[color:var(--ledger-hairline)]"
-              }`}
-            >
-              <span>Belum Lunas</span>
-              {unpaidCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)]">
-                  {unpaidCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                onStatusChange(status === "Lunas" ? "" : "Lunas");
-                if (isReimbursement) onReimbursementChange(null);
-              }}
-              className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors border ${
-                status === "Lunas"
-                  ? "bg-[var(--brand-accent)] text-white border-[var(--brand-accent)]"
-                  : "bg-[var(--ledger-surface)] text-[var(--signal-cleared)] border-[color:var(--ledger-hairline)]"
-              }`}
-            >
-              Lunas
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onReimbursementChange(isReimbursement ? null : true)}
-              className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors border flex items-center gap-1.5 ${
-                isReimbursement
-                  ? "bg-[#5C3D99] text-white border-[#5C3D99]"
-                  : "bg-[var(--ledger-surface)] text-[var(--signal-talangan)] border-[color:var(--ledger-hairline)]"
-              }`}
-            >
-              <Briefcase className="w-3.5 h-3.5 shrink-0" />
-              <span>Talangan</span>
-              {reimburseCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-[var(--signal-talangan-soft)] text-[var(--signal-talangan)]">
-                  {reimburseCount}
-                </span>
-              )}
-            </button>
-
-            {/* Toggle Filter Lanjutan */}
-            <button
-              type="button"
-              onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
-              className="min-h-[44px] px-3 rounded-xl text-xs font-semibold bg-[var(--ledger-surface)] border border-[color:var(--ledger-hairline)] text-[var(--ledger-muted)] flex items-center gap-1 shrink-0"
-            >
-              <Filter className="w-3.5 h-3.5" />
-              <span>Kategori</span>
-            </button>
           </div>
+
+          {/* Collapsible Leaderboard & Top Stats Section (On-Demand) */}
+          {showLeaderboard && (
+            <React.Suspense fallback={null}>
+              <LeaderboardCards
+                topFrequentItems={reportData?.top_frequent_items || []}
+                topExpensiveItems={reportData?.top_expensive_items || []}
+                topUnitPriceItems={reportData?.top_unit_price_items || []}
+                topPriceSpikes={reportData?.top_price_spikes || []}
+                topSuppliers={reportData?.top_suppliers || []}
+                summaryMetrics={reportData?.summary_metrics}
+                monthName={reportData?.month_name || "Bulan Ini"}
+                year={year}
+              />
+            </React.Suspense>
+          )}
 
           {/* Filter Lanjutan Dropdown Kategori & Penginput (Shadcn Card & Select) */}
           {showAdvancedFilters && (

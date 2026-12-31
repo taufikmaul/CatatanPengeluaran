@@ -196,7 +196,7 @@ export const RackQrScanPage: React.FC<RackQrScanPageProps> = ({
 
   if (!isAuthenticated) {
     return (
-      <div className="min-h-screen bg-[var(--ledger-canvas)] flex items-center justify-center p-6">
+      <div className="min-h-[100dvh] bg-[var(--ledger-canvas)] flex items-center justify-center p-6">
         <Card className="max-w-md w-full border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)]">
           <CardContent className="p-6 text-center space-y-4">
             <div className="mx-auto flex justify-center">
@@ -225,7 +225,7 @@ export const RackQrScanPage: React.FC<RackQrScanPageProps> = ({
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-[var(--ledger-canvas)] flex items-center justify-center p-6">
+      <div className="min-h-[100dvh] bg-[var(--ledger-canvas)] flex items-center justify-center p-6">
         <div className="flex flex-col items-center gap-3 text-[var(--ledger-muted)]">
           <Loader2 className="w-7 h-7 animate-spin text-[var(--brand-accent-ink)]" />
           <p className="text-sm font-medium">Memuat kartu stok rak...</p>
@@ -236,7 +236,7 @@ export const RackQrScanPage: React.FC<RackQrScanPageProps> = ({
 
   if (isError || !data?.rack) {
     return (
-      <div className="min-h-screen bg-[var(--ledger-canvas)] flex items-center justify-center p-6">
+      <div className="min-h-[100dvh] bg-[var(--ledger-canvas)] flex items-center justify-center p-6">
         <Card className="max-w-md w-full border-[var(--signal-unpaid-border)] bg-[var(--ledger-surface)]">
           <CardContent className="p-6 text-center space-y-3">
             <AlertCircle className="w-10 h-10 text-[var(--signal-unpaid)] mx-auto" />
@@ -266,7 +266,7 @@ export const RackQrScanPage: React.FC<RackQrScanPageProps> = ({
       : items.filter((it) => (it.layer_label?.trim() || "Umum") === layerFilter);
 
   return (
-    <div className="min-h-screen bg-[var(--ledger-canvas)] text-[var(--ledger-ink)] px-3 sm:px-5 pb-16">
+    <div className="min-h-[100dvh] bg-[var(--ledger-canvas)] text-[var(--ledger-ink)] px-3 sm:px-5 pb-[calc(4rem+env(safe-area-inset-bottom,0px))]">
       <div className="max-w-3xl mx-auto space-y-4">
         {/* Sticky Top Bar */}
         <div className="sticky top-0 z-20 -mx-3 px-3 sm:-mx-5 sm:px-5 py-3 bg-[var(--ledger-canvas)]/95 backdrop-blur-md border-b border-[color:var(--ledger-hairline)] flex items-center justify-between gap-3">

@@ -42,6 +42,7 @@ import {
   Trash2,
   ChevronDown,
   ChevronUp,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 
@@ -87,7 +88,12 @@ export const TukarCashOngkirTab: React.FC<TukarCashOngkirTabProps> = ({
   const [page, setPage] = useState<number>(1);
   const [perPage, setPerPage] = useState<number>(25);
   const [deletingId, setDeletingId] = useState<number | null>(null);
-  const [isCouriersExpanded, setIsCouriersExpanded] = useState<boolean>(true);
+  const [isCouriersExpanded, setIsCouriersExpanded] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true
+  );
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
+  const activeExtraFilterCount =
+    (statusFilter ? 1 : 0) + (filterType !== "all" ? 1 : 0);
 
   useEffect(() => {
     setSelectedMonth(currentMonth);
@@ -724,40 +730,68 @@ export const TukarCashOngkirTab: React.FC<TukarCashOngkirTabProps> = ({
 
               <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                 <div className="flex-1 min-w-0">
-                  <InputGroup className="h-9 bg-[var(--ledger-surface)]">
-                    <InputGroupAddon align="inline-start" className="pl-2.5 pr-1">
-                      <Search className="size-3.5 text-[var(--ledger-muted)]" />
-                    </InputGroupAddon>
-                    <InputGroupInput
-                      type="text"
-                      placeholder="Cari nama karyawan, driver, no. resi, bank transfer, invoice..."
-                      value={search}
-                      onChange={(e) => {
-                        setSearch(e.target.value);
-                        setPage(1);
-                      }}
-                      aria-label="Cari transaksi kurir dan tukar cash"
-                      className="h-9 text-xs"
-                    />
-                    {search.length > 0 && (
-                      <InputGroupAddon align="inline-end" className="pr-1.5">
-                        <InputGroupButton
-                          size="icon-xs"
-                          aria-label="Bersihkan kata kunci"
-                          onClick={() => {
-                            setSearch("");
-                            setPage(1);
-                          }}
-                        >
-                          <X className="size-3" />
-                        </InputGroupButton>
+                  <div className="flex items-center gap-2">
+                    <InputGroup className="h-9 flex-1 min-w-0 bg-[var(--ledger-surface)]">
+                      <InputGroupAddon align="inline-start" className="pl-2.5 pr-1">
+                        <Search className="size-3.5 text-[var(--ledger-muted)]" />
                       </InputGroupAddon>
-                    )}
-                  </InputGroup>
+                      <InputGroupInput
+                        type="text"
+                        placeholder="Cari karyawan, driver, resi, bank, invoice..."
+                        value={search}
+                        onChange={(e) => {
+                          setSearch(e.target.value);
+                          setPage(1);
+                        }}
+                        aria-label="Cari transaksi kurir dan tukar cash"
+                        className="h-9 text-xs"
+                      />
+                      {search.length > 0 && (
+                        <InputGroupAddon align="inline-end" className="pr-1.5">
+                          <InputGroupButton
+                            size="icon-xs"
+                            aria-label="Bersihkan kata kunci"
+                            onClick={() => {
+                              setSearch("");
+                              setPage(1);
+                            }}
+                          >
+                            <X className="size-3" />
+                          </InputGroupButton>
+                        </InputGroupAddon>
+                      )}
+                    </InputGroup>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setMobileFiltersOpen((prev) => !prev)}
+                      aria-expanded={mobileFiltersOpen}
+                      className={cn(
+                        "sm:hidden h-9 px-2.5 rounded-lg text-xs font-semibold gap-1.5 shrink-0 border-[color:var(--ledger-hairline)]",
+                        mobileFiltersOpen || activeExtraFilterCount > 0
+                          ? "bg-[var(--brand-soft)] text-[var(--brand-soft-ink)] border-[color:var(--brand-soft-border)]"
+                          : "bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+                      )}
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span>Filter</span>
+                      {activeExtraFilterCount > 0 && (
+                        <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--brand-accent)] text-white text-[10px] font-bold tabular-nums">
+                          {activeExtraFilterCount}
+                        </span>
+                      )}
+                    </Button>
+                  </div>
                   <SearchMinCharHint query={search} />
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div
+                  className={cn(
+                    "flex items-center gap-2 shrink-0 flex-wrap",
+                    !mobileFiltersOpen && "hidden sm:flex"
+                  )}
+                >
                   <Filters
                     variant="advanced"
                     advancedMode="popover"

@@ -1,14 +1,22 @@
 import React from "react";
 import { cn } from "@/lib/utils";
+import { isTabAllowedForRole } from "@/lib/roleAccess";
 import {
-  PackageCheck,
   BookOpen,
-  Store,
   Boxes,
+  PackageCheck,
   Sparkles,
+  Store,
+  type LucideIcon,
 } from "lucide-react";
 
-export type CatalogSubTab = "master" | "steward" | "menus" | "suppliers" | "supplier-detail" | "inventaris";
+export type CatalogSubTab =
+  | "master"
+  | "steward"
+  | "menus"
+  | "suppliers"
+  | "supplier-detail"
+  | "inventaris";
 
 export interface CatalogHubViewProps {
   activeSubTab: CatalogSubTab;
@@ -23,120 +31,102 @@ export const CatalogHubView: React.FC<CatalogHubViewProps> = ({
   userRole,
   children,
 }) => {
-  const isStaff = userRole === "staff";
-  const isManager = userRole === "manager";
-  const isPurchasing = userRole === "purchasing";
-  const isWarehouse = userRole === "warehouse";
-  const isAccountant = userRole === "accountant";
-  const isOwner = !userRole || userRole === "admin";
-  const isAdminInput = userRole === "admin_input";
+  const role = userRole || "admin";
+  const isSupplierActive =
+    activeSubTab === "suppliers" || activeSubTab === "supplier-detail";
 
-  const isSupplierActive = activeSubTab === "suppliers" || activeSubTab === "supplier-detail";
+  const tabs: Array<{
+    id: Exclude<CatalogSubTab, "supplier-detail">;
+    label: string;
+    mobileLabel: string;
+    icon: LucideIcon;
+    iconCls: string;
+    activeCls: string;
+    isActive: boolean;
+  }> = [
+    {
+      id: "master" as const,
+      label: "Item & Satuan",
+      mobileLabel: "Item",
+      icon: PackageCheck,
+      iconCls: "text-[var(--brand-accent-ink)]",
+      activeCls: "border-[var(--brand-accent-ink)] text-[var(--ledger-ink)]",
+      isActive: activeSubTab === "master",
+    },
+    {
+      id: "menus" as const,
+      label: "Menu & Resep HPP",
+      mobileLabel: "Menu HPP",
+      icon: BookOpen,
+      iconCls: "text-[var(--signal-cleared)]",
+      activeCls: "border-[var(--signal-cleared)] text-[var(--ledger-ink)]",
+      isActive: activeSubTab === "menus",
+    },
+    {
+      id: "suppliers" as const,
+      label: "Supplier & Toko",
+      mobileLabel: "Supplier",
+      icon: Store,
+      iconCls: "text-[var(--signal-dp)]",
+      activeCls: "border-[var(--signal-dp)] text-[var(--ledger-ink)]",
+      isActive: isSupplierActive,
+    },
+    {
+      id: "inventaris" as const,
+      label: "Inventaris Aset",
+      mobileLabel: "Aset",
+      icon: Boxes,
+      iconCls: "text-[var(--signal-talangan)]",
+      activeCls: "border-[var(--signal-talangan)] text-[var(--ledger-ink)]",
+      isActive: activeSubTab === "inventaris",
+    },
+    {
+      id: "steward" as const,
+      label: "AI Steward",
+      mobileLabel: "Steward",
+      icon: Sparkles,
+      iconCls: "text-[var(--brand-accent-ink)]",
+      activeCls: "border-[var(--brand-accent-ink)] text-[var(--ledger-ink)]",
+      isActive: activeSubTab === "steward",
+    },
+  ].filter((t) => isTabAllowedForRole(role, t.id));
 
   return (
-    <div className="space-y-3.5">
+    <div className="space-y-2.5 sm:space-y-3.5">
       {/* Editorial Hairline Sub-Navigation */}
-      <div className="border-b border-[color:var(--ledger-hairline)]">
-        <nav
-          aria-label="Sub-navigasi katalog dan margin"
-          className="flex items-center gap-1 overflow-x-auto no-scrollbar -mb-px"
-        >
-          {/* Tab 1: Master Item Bahan */}
-          {(isOwner || isManager || isPurchasing || isWarehouse || isStaff) && (
-            <button
-              type="button"
-              onClick={() => onSubTabChange("master")}
-              aria-current={activeSubTab === "master" ? "page" : undefined}
-              className={cn(
-                "inline-flex items-center gap-1.5 px-2.5 min-h-[44px] sm:min-h-[38px] text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset rounded-t-md",
-                activeSubTab === "master"
-                  ? "border-[var(--brand-accent-ink)] text-[var(--ledger-ink)]"
-                  : "border-transparent text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
-              )}
-            >
-              <PackageCheck className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
-              <span>Item &amp; Satuan</span>
-            </button>
-          )}
-
-          {/* Tab 1b: AI Steward */}
-          {(isOwner || isPurchasing) && (
-            <button
-              type="button"
-              onClick={() => onSubTabChange("steward")}
-              aria-current={activeSubTab === "steward" ? "page" : undefined}
-              className={cn(
-                "inline-flex items-center gap-1.5 px-2.5 min-h-[44px] sm:min-h-[38px] text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset rounded-t-md",
-                activeSubTab === "steward"
-                  ? "border-[var(--brand-accent-ink)] text-[var(--ledger-ink)]"
-                  : "border-transparent text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
-              )}
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
-              <span>AI Steward</span>
-            </button>
-          )}
-
-          {/* Tab 2: Menu & Resep HPP */}
-          {(isOwner || isManager || isPurchasing || isAdminInput || isStaff) && (
-            <button
-              type="button"
-              onClick={() => onSubTabChange("menus")}
-              aria-current={activeSubTab === "menus" ? "page" : undefined}
-              className={cn(
-                "inline-flex items-center gap-1.5 px-2.5 min-h-[44px] sm:min-h-[38px] text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset rounded-t-md",
-                activeSubTab === "menus"
-                  ? "border-[var(--signal-cleared)] text-[var(--ledger-ink)]"
-                  : "border-transparent text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
-              )}
-            >
-              <BookOpen className="w-3.5 h-3.5 text-[var(--signal-cleared)]" />
-              <span>Menu &amp; Resep HPP</span>
-            </button>
-          )}
-
-          {/* Tab 3: Master Supplier */}
-          {(isOwner || isPurchasing || isAccountant) && (
-            <button
-              type="button"
-              onClick={() => onSubTabChange("suppliers")}
-              aria-current={isSupplierActive ? "page" : undefined}
-              className={cn(
-                "inline-flex items-center gap-1.5 px-2.5 min-h-[44px] sm:min-h-[38px] text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset rounded-t-md",
-                isSupplierActive
-                  ? "border-[var(--signal-dp)] text-[var(--ledger-ink)]"
-                  : "border-transparent text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
-              )}
-            >
-              <Store className="w-3.5 h-3.5 text-[var(--signal-dp)]" />
-              <span>Supplier &amp; Toko</span>
-            </button>
-          )}
-
-          {/* Tab 4: Inventaris Aset */}
-          {(isOwner || isManager || isWarehouse || isAdminInput || isAccountant || isStaff) && (
-            <button
-              type="button"
-              onClick={() => onSubTabChange("inventaris")}
-              aria-current={activeSubTab === "inventaris" ? "page" : undefined}
-              className={cn(
-                "inline-flex items-center gap-1.5 px-2.5 min-h-[44px] sm:min-h-[38px] text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset rounded-t-md",
-                activeSubTab === "inventaris"
-                  ? "border-[var(--signal-talangan)] text-[var(--ledger-ink)]"
-                  : "border-transparent text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
-              )}
-            >
-              <Boxes className="w-3.5 h-3.5 text-[var(--signal-talangan)]" />
-              <span>Inventaris Aset</span>
-            </button>
-          )}
-        </nav>
-      </div>
+      {tabs.length > 1 && (
+        <div className="border-b border-[color:var(--ledger-hairline)]">
+          <nav
+            aria-label="Sub-navigasi katalog dan margin"
+            className="flex items-center gap-0.5 sm:gap-1 overflow-x-auto no-scrollbar -mb-px"
+          >
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => onSubTabChange(tab.id)}
+                  aria-current={tab.isActive ? "page" : undefined}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 px-2.5 min-h-[42px] sm:min-h-[38px] text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset rounded-t-md",
+                    tab.isActive
+                      ? tab.activeCls
+                      : "border-transparent text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
+                  )}
+                >
+                  <Icon className={cn("w-3.5 h-3.5 shrink-0", tab.iconCls)} />
+                  <span className="sm:hidden">{tab.mobileLabel}</span>
+                  <span className="hidden sm:inline">{tab.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      )}
 
       {/* Main Content Area */}
-      <div className="min-h-0">
-        {children}
-      </div>
+      <div className="min-h-0">{children}</div>
     </div>
   );
 };

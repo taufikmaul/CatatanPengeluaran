@@ -363,11 +363,16 @@
   background-color: var(--ledger-recessed);
   background-color: color-mix(in srgb, var(--ledger-recessed) 48%, transparent);
 }
-.ledger-hover-recessed:hover {
-  background-color: color-mix(in srgb, var(--ledger-recessed) 65%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .ledger-hover-recessed:hover {
+    background-color: color-mix(in srgb, var(--ledger-recessed) 65%, transparent);
+  }
+  .ledger-hover-surface:hover {
+    background-color: color-mix(in srgb, var(--ledger-surface) 78%, transparent);
+  }
 }
-.ledger-hover-surface:hover {
-  background-color: color-mix(in srgb, var(--ledger-surface) 78%, transparent);
+.ledger-hover-recessed:active {
+  background-color: color-mix(in srgb, var(--ledger-recessed) 72%, transparent);
 }
 .signal-surface-unpaid {
   background-color: var(--signal-unpaid-soft);
@@ -429,8 +434,10 @@
   background: color-mix(in srgb, var(--ledger-muted) 35%, transparent);
   border-radius: 9999px;
 }
-::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--ledger-muted) 60%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--ledger-muted) 60%, transparent);
+  }
 }
 
 /* Hide scrollbar for horizontal chip rows without losing scroll functionality */

@@ -29,6 +29,7 @@ import { type DataGridFeatures } from "@/components/reui/data-grid/data-grid";
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header";
 import { ColumnDef } from "@tanstack/react-table";
 import { Table2, FileSpreadsheet } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { FixedAsset, AssetReanalyzeResult } from "@/types";
 import { formatDateId, formatRupiah, toIsoDate } from "@/lib/formatters";
 import { Card, CardContent } from "@/components/ui/card";
@@ -66,6 +67,8 @@ import {
   AlertCircle,
   Loader2,
   ChevronDown,
+  MoreHorizontal,
+  SlidersHorizontal,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AssetDetailModal } from "./AssetDetailModal";
@@ -88,6 +91,7 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
   const [statusFilter, setStatusFilter] = useState("all");
   const [capFilter, setCapFilter] = useState("all");
   const [groupFilter, setGroupFilter] = useState("all");
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [detailAssetId, setDetailAssetId] = useState<number | null>(null);
@@ -586,21 +590,95 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
   const totalNbv = summary?.total_net_book_value ?? 0;
 
   return (
-    <div className="space-y-3 pb-6">
+    <div className="space-y-2.5 sm:space-y-3 pb-6">
       {/* 1. Editorial Header Strip */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5">
+      <div className="flex items-center sm:items-end justify-between gap-2 flex-wrap">
         <div className="space-y-0.5 min-w-0">
-          <h2 className="text-lg font-bold tracking-tight text-[var(--ledger-ink)]">
-            Buku Inventaris &amp; Penyusutan Aset
+          <h2 className="text-base sm:text-lg font-bold tracking-tight text-[var(--ledger-ink)]">
+            Inventaris &amp; Penyusutan Aset
           </h2>
-          <p className="text-xs text-[var(--ledger-muted)] tabular-nums">
+          <p className="hidden sm:block text-xs text-[var(--ledger-muted)] tabular-nums">
             {summary?.active_assets ?? assets.length} unit aktif •{" "}
             {summary?.capitalized_count ?? 0} dikapitalisasi •{" "}
             {summary?.low_value_count ?? 0} nilai rendah
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-center">
+        <div className="flex flex-wrap items-center gap-1.5 ml-auto sm:ml-0">
+          {/* Mobile (< sm): Single Consolidated Alat & QR Dropdown */}
+          <div className="sm:hidden">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 px-2.5 rounded-lg text-xs font-semibold gap-1 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+                >
+                  <MoreHorizontal className="w-3.5 h-3.5" />
+                  <span>Alat &amp; QR</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="w-56 rounded-xl p-1.5 shadow-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+              >
+                <DropdownMenuLabel className="text-[11px] font-semibold text-[var(--ledger-muted)] px-2 py-1">
+                  Label QR &amp; Impor Aset
+                </DropdownMenuLabel>
+                <DropdownMenuItem
+                  onClick={handleOpenBatchPrint}
+                  disabled={assets.length === 0}
+                  className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  <span>
+                    Cetak Label QR {selectedIds.length > 0 ? `(${selectedIds.length})` : ""}
+                  </span>
+                </DropdownMenuItem>
+                {canCreate && (
+                  <>
+                    <DropdownMenuItem
+                      onClick={() => setIsBulkFormOpen(true)}
+                      className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                    >
+                      <Table2 className="w-3.5 h-3.5 text-blue-500" />
+                      <span>Tambah Aset Masal</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => setIsCsvImportOpen(true)}
+                      className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>Import CSV Aset</span>
+                    </DropdownMenuItem>
+                  </>
+                )}
+                {isOwner && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onClick={openReanalyzeDialog}
+                      className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                    >
+                      <Calculator className="w-3.5 h-3.5 text-blue-500" />
+                      <span>Analisa Ulang Penyusutan</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={syncMutation.isPending}
+                      onClick={() => syncMutation.mutate()}
+                      className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5 text-indigo-500" />
+                      <span>Sinkron Belanja Kategori Asset</span>
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+
+          <div className="hidden sm:contents">
           {/* Dropdown: Alat & Analisa (Khusus Owner) */}
           {isOwner && (
             <DropdownMenu>
@@ -673,7 +751,6 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
 
           {/* Dropdown: Import / Masal */}
           {canCreate && (
-            <>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
@@ -718,18 +795,20 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+          )}
+          </div>
 
-              {/* Tambah Aset (Primary) */}
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => setIsAddOpen(true)}
-                className="h-8 rounded-lg text-xs font-semibold gap-1.5 bg-slate-900 hover:bg-slate-800 text-white dark:bg-slate-100 dark:hover:bg-slate-200 dark:text-slate-900 ledger-press"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Tambah Aset</span>
-              </Button>
-            </>
+          {/* Tambah Aset (Primary) */}
+          {canCreate && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setIsAddOpen(true)}
+              className="h-8 rounded-lg text-xs font-semibold gap-1.5 bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white ledger-press"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Tambah Aset</span>
+            </Button>
           )}
         </div>
       </div>
@@ -787,21 +866,43 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
 
       {/* 3. Unified Ledger Filter & DataTable Surface */}
       <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden">
-        <div className="p-3 sm:px-3.5 sm:py-2.5 border-b border-[color:var(--ledger-hairline)] flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5">
-          <div className="flex-1 max-w-md min-w-0">
-            <div className="relative">
+        <div className="p-2.5 sm:px-3.5 sm:py-2.5 border-b border-[color:var(--ledger-hairline)] space-y-2 lg:space-y-0 lg:flex items-stretch lg:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-1.5 flex-1 lg:max-w-md min-w-0">
+            <div className="relative flex-1 min-w-0">
               <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ledger-muted)]" />
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari kode aset, nama, seri, vendor, lokasi..."
-                className="pl-8 h-9 text-xs rounded-lg bg-[var(--ledger-surface)] border-[color:var(--ledger-hairline)]"
+                placeholder="Cari kode aset, nama, seri, lokasi..."
+                className="pl-8 h-10 sm:h-9 text-xs rounded-lg bg-[var(--ledger-canvas)] sm:bg-[var(--ledger-surface)] border-[color:var(--ledger-hairline)]"
               />
             </div>
-            <SearchMinCharHint query={search} />
+            <button
+              type="button"
+              onClick={() => setMobileFiltersOpen((v) => !v)}
+              aria-expanded={mobileFiltersOpen}
+              className={cn(
+                "sm:hidden ledger-press min-h-[40px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0",
+                mobileFiltersOpen ||
+                  capFilter !== "all" ||
+                  statusFilter !== "all" ||
+                  groupFilter !== "all"
+                  ? "border-[var(--brand-soft-border)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)]"
+                  : "border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+              )}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Filter</span>
+            </button>
           </div>
+          <SearchMinCharHint query={search} />
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div
+            className={cn(
+              "flex-wrap items-center gap-2",
+              mobileFiltersOpen ? "flex" : "hidden sm:flex"
+            )}
+          >
             <select
               value={capFilter}
               onChange={(e) => setCapFilter(e.target.value)}

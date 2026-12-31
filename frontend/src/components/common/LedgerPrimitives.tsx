@@ -13,7 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronDown, Loader2 } from "lucide-react";
 
 export interface LedgerCompositionSegment {
   key: string;
@@ -78,6 +78,7 @@ export const LedgerMetricStrip: React.FC<LedgerMetricStripProps> = ({
   supporting,
   isLoading = false,
 }) => {
+  const [mobileDetailOpen, setMobileDetailOpen] = React.useState(false);
   const segments = (primary.segments || []).filter((s) => s.value > 0);
   const totalSegmentValue = segments.reduce((sum, s) => sum + s.value, 0);
   const primaryTone = primary.accentTone || "unpaid";
@@ -91,106 +92,131 @@ export const LedgerMetricStrip: React.FC<LedgerMetricStripProps> = ({
     >
       <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[color:var(--ledger-hairline)]">
         {/* Focal Cell */}
-        <PrimaryTag
-          {...(primary.onClick
-            ? {
-                type: "button" as const,
-                onClick: primary.onClick,
-                "aria-pressed": Boolean(primary.active),
-              }
-            : {})}
-          className={cn(
-            "lg:col-span-5 relative px-3.5 py-2.5 sm:px-4 sm:py-3 text-left flex flex-col justify-between gap-2 transition-colors",
-            primary.onClick &&
-              "cursor-pointer ledger-hover-recessed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            primary.active && ACTIVE_TINT_CLASS[primaryTone]
-          )}
-        >
-          {primary.active && (
-            <span
-              aria-hidden="true"
-              className={cn(
-                "absolute inset-x-0 top-0 h-[2.5px]",
-                ACTIVE_BAR_CLASS[primaryTone]
-              )}
-            />
-          )}
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[var(--ledger-muted)]">
-                {primary.label}
-              </span>
-              {primary.active && (
-                <span
-                  className={cn(
-                    "text-[10px] font-semibold px-2 py-0.5 rounded-md",
-                    primaryTone === "talangan"
-                      ? "bg-[var(--signal-talangan-soft)] text-[var(--signal-talangan)]"
-                      : "bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)]"
-                  )}
-                >
-                  Filter Aktif
-                </span>
-              )}
-            </div>
-
-            {isLoading ? (
-              <Skeleton className="h-9 w-48 rounded-md" />
-            ) : (
-              <div
+        <div className="lg:col-span-5 relative flex flex-col">
+          <PrimaryTag
+            {...(primary.onClick
+              ? {
+                  type: "button" as const,
+                  onClick: primary.onClick,
+                  "aria-pressed": Boolean(primary.active),
+                }
+              : {})}
+            className={cn(
+              "w-full relative px-3 py-2 sm:px-4 sm:py-3 text-left flex flex-col justify-between gap-1.5 sm:gap-2 transition-colors flex-1",
+              primary.onClick &&
+                "cursor-pointer ledger-hover-recessed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              primary.active && ACTIVE_TINT_CLASS[primaryTone]
+            )}
+          >
+            {primary.active && (
+              <span
+                aria-hidden="true"
                 className={cn(
-                  "text-[clamp(1.55rem,2.4vw,2.2rem)] font-bold tracking-tight tabular-nums leading-none",
-                  primary.valueClassName || "text-[var(--ledger-ink)]"
+                  "absolute inset-x-0 top-0 h-[2.5px]",
+                  ACTIVE_BAR_CLASS[primaryTone]
                 )}
-              >
-                {primary.value}
-              </div>
+              />
             )}
 
-            <div className="text-xs text-[var(--ledger-muted)] tabular-nums">
-              {primary.subtext}
-            </div>
-          </div>
-
-          {!isLoading && totalSegmentValue > 0 && (
-            <div className="space-y-1 pt-0.5">
-              <div
-                aria-hidden="true"
-                className="h-1.5 w-full rounded-full bg-[var(--ledger-recessed)] overflow-hidden flex"
-              >
-                {segments.map((seg) => (
-                  <div
-                    key={seg.key}
-                    className={cn("h-full transition-all duration-300", seg.colorClass)}
-                    style={{ width: `${(seg.value / totalSegmentValue) * 100}%` }}
-                  />
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[var(--ledger-muted)] tabular-nums">
-                {segments.map((seg) => (
-                  <span key={seg.key} className="inline-flex items-center gap-1.5">
-                    <span
-                      aria-hidden="true"
-                      className={cn("w-2 h-2 rounded-full shrink-0", seg.colorClass)}
-                    />
-                    <span>{seg.label}:</span>
-                    <strong className="font-semibold text-[var(--ledger-ink)]">
-                      {seg.displayValue}
-                    </strong>
+            <div className="space-y-1 sm:space-y-1.5 pr-16 sm:pr-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] sm:text-xs font-semibold text-[var(--ledger-muted)]">
+                  {primary.label}
+                </span>
+                {primary.active && (
+                  <span
+                    className={cn(
+                      "hidden sm:inline-block text-[10px] font-semibold px-2 py-0.5 rounded-md",
+                      primaryTone === "talangan"
+                        ? "bg-[var(--signal-talangan-soft)] text-[var(--signal-talangan)]"
+                        : "bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)]"
+                    )}
+                  >
+                    Filter Aktif
                   </span>
-                ))}
+                )}
+              </div>
+
+              {isLoading ? (
+                <Skeleton className="h-7 sm:h-9 w-40 sm:w-48 rounded-md" />
+              ) : (
+                <div
+                  className={cn(
+                    "text-xl sm:text-[clamp(1.55rem,2.4vw,2.2rem)] font-bold tracking-tight tabular-nums leading-none",
+                    primary.valueClassName || "text-[var(--ledger-ink)]"
+                  )}
+                >
+                  {primary.value}
+                </div>
+              )}
+
+              <div
+                className={cn(
+                  "text-[11px] sm:text-xs text-[var(--ledger-muted)] tabular-nums",
+                  !mobileDetailOpen && "hidden sm:block"
+                )}
+              >
+                {primary.subtext}
               </div>
             </div>
-          )}
-        </PrimaryTag>
 
-        {/* Supporting Metrics Strip */}
+            {!isLoading && totalSegmentValue > 0 && (
+              <div className={cn("space-y-1 pt-0.5", !mobileDetailOpen && "hidden sm:block")}>
+                <div
+                  aria-hidden="true"
+                  className="h-1.5 w-full rounded-full bg-[var(--ledger-recessed)] overflow-hidden flex"
+                >
+                  {segments.map((seg) => (
+                    <div
+                      key={seg.key}
+                      className={cn("h-full transition-all duration-300", seg.colorClass)}
+                      style={{ width: `${(seg.value / totalSegmentValue) * 100}%` }}
+                    />
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[var(--ledger-muted)] tabular-nums">
+                  {segments.map((seg) => (
+                    <span key={seg.key} className="inline-flex items-center gap-1.5">
+                      <span
+                        aria-hidden="true"
+                        className={cn("w-2 h-2 rounded-full shrink-0", seg.colorClass)}
+                      />
+                      <span>{seg.label}:</span>
+                      <strong className="font-semibold text-[var(--ledger-ink)]">
+                        {seg.displayValue}
+                      </strong>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </PrimaryTag>
+
+          {/* Mobile compact toggle to reveal/hide verbose subtexts & progress bar */}
+          <button
+            type="button"
+            onClick={() => setMobileDetailOpen((v) => !v)}
+            aria-expanded={mobileDetailOpen}
+            className="sm:hidden absolute right-2.5 top-2 min-h-[34px] px-2 rounded-lg border border-[color:var(--ledger-hairline)] bg-[var(--ledger-canvas)]/80 text-[10.5px] font-semibold text-[var(--ledger-muted)] inline-flex items-center gap-1"
+          >
+            <span>{mobileDetailOpen ? "Ringkas" : "Rincian"}</span>
+            <ChevronDown
+              className={cn(
+                "w-3 h-3 transition-transform duration-150",
+                mobileDetailOpen && "rotate-180"
+              )}
+            />
+          </button>
+        </div>
+
+        {/* Supporting Metrics Strip: compact 3-col hairline row on mobile (< sm) so it never eats 220px height */}
         <div
           className={cn(
-            "lg:col-span-7 grid divide-y sm:divide-y-0 sm:divide-x divide-[color:var(--ledger-hairline)]",
-            supporting.length >= 2
-              ? "grid-cols-2 sm:grid-cols-3 [&>*:nth-child(even)]:border-l [&>*:nth-child(even)]:border-[color:var(--ledger-hairline)] sm:[&>*:nth-child(even)]:border-l-0"
+            "lg:col-span-7 grid divide-x divide-[color:var(--ledger-hairline)]",
+            supporting.length >= 3
+              ? "grid-cols-3"
+              : supporting.length === 2
+              ? "grid-cols-2"
               : "grid-cols-1"
           )}
         >
@@ -209,7 +235,7 @@ export const LedgerMetricStrip: React.FC<LedgerMetricStripProps> = ({
                     }
                   : {})}
                 className={cn(
-                  "relative px-3.5 py-2.5 sm:px-4 sm:py-3 text-left flex flex-col justify-between gap-1.5 transition-colors min-w-0",
+                  "relative px-2.5 py-2 sm:px-4 sm:py-3 text-left flex flex-col justify-between gap-1 sm:gap-1.5 transition-colors min-w-0",
                   item.onClick &&
                     "cursor-pointer ledger-hover-recessed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                   item.active && ACTIVE_TINT_CLASS[tone]
@@ -225,14 +251,14 @@ export const LedgerMetricStrip: React.FC<LedgerMetricStripProps> = ({
                   />
                 )}
 
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-xs font-semibold text-[var(--ledger-muted)] leading-snug">
+                <div className="flex items-start justify-between gap-1 sm:gap-2">
+                  <span className="text-[10.5px] sm:text-xs font-semibold text-[var(--ledger-muted)] leading-tight truncate sm:whitespace-normal">
                     {item.label}
                   </span>
                   {item.badge && (
                     <span
                       className={cn(
-                        "text-[10px] font-semibold px-1.5 py-0.5 rounded-md shrink-0",
+                        "hidden sm:inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded-md shrink-0",
                         item.badge.className
                       )}
                     >
@@ -241,20 +267,26 @@ export const LedgerMetricStrip: React.FC<LedgerMetricStripProps> = ({
                   )}
                 </div>
 
-                <div className="space-y-1 min-w-0">
+                <div className="space-y-0.5 sm:space-y-1 min-w-0">
                   {isLoading ? (
-                    <Skeleton className="h-7 w-28 rounded-md" />
+                    <Skeleton className="h-5 sm:h-7 w-20 sm:w-28 rounded-md" />
                   ) : (
                     <div
                       className={cn(
-                        "text-lg sm:text-xl font-bold tracking-tight tabular-nums truncate",
+                        "text-xs sm:text-xl font-bold tracking-tight tabular-nums truncate",
                         item.valueClassName || "text-[var(--ledger-ink)]"
                       )}
+                      title={item.value}
                     >
                       {item.value}
                     </div>
                   )}
-                  <div className="text-[11px] text-[var(--ledger-muted)] leading-snug">
+                  <div
+                    className={cn(
+                      "text-[11px] text-[var(--ledger-muted)] leading-snug",
+                      !mobileDetailOpen && "hidden sm:block"
+                    )}
+                  >
                     {item.subtext}
                   </div>
                 </div>
@@ -411,7 +443,7 @@ export const LedgerBatchDock: React.FC<LedgerBatchDockProps> = ({
     <div
       role="region"
       aria-label="Aksi pilihan massal"
-      className="sticky bottom-2.5 z-30 animate-in fade-in slide-in-from-bottom-2 duration-150 motion-reduce:animate-none rounded-xl border border-[color:var(--ledger-hairline)] ledger-surface-dock backdrop-blur-md shadow-lg px-3.5 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5"
+      className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:bottom-2.5 z-30 animate-in fade-in slide-in-from-bottom-2 duration-150 motion-reduce:animate-none rounded-xl border border-[color:var(--ledger-hairline)] ledger-surface-dock backdrop-blur-md shadow-lg px-3.5 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5"
     >
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <span className="text-xs font-bold text-[var(--ledger-ink)] tabular-nums">

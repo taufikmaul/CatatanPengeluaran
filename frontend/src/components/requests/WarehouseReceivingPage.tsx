@@ -258,8 +258,55 @@ export const WarehouseReceivingPage: React.FC<WarehouseReceivingPageProps> = ({
         </Button>
       </div>
 
-      {/* Ringkasan Penerimaan */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      {/* Ringkasan Penerimaan: Compact 1-Row Strip di Mobile, 4 Kartu di Desktop */}
+      <div className="grid grid-cols-4 md:hidden rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] divide-x divide-[color:var(--ledger-hairline)] overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setWarehouseStatusFilter("PENDING")}
+          className={`px-2 py-2 text-left ${
+            warehouseStatusFilter === "PENDING" ? "bg-[var(--signal-transfer-soft)]" : ""
+          }`}
+        >
+          <span className="block text-[10px] font-semibold text-[var(--ledger-muted)] truncate">
+            Tunggu Cek
+          </span>
+          <span className="block text-sm font-bold text-[var(--signal-transfer)] tabular-nums mt-0.5">
+            {summary.pending}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setWarehouseStatusFilter("RECEIVED")}
+          className={`px-2 py-2 text-left ${
+            warehouseStatusFilter === "RECEIVED" ? "signal-surface-cleared" : ""
+          }`}
+        >
+          <span className="block text-[10px] font-semibold text-[var(--ledger-muted)] truncate">
+            Diperiksa
+          </span>
+          <span className="block text-sm font-bold text-[var(--signal-cleared)] tabular-nums mt-0.5">
+            {summary.received}
+          </span>
+        </button>
+        <div className="px-2 py-2">
+          <span className="block text-[10px] font-semibold text-[var(--ledger-muted)] truncate">
+            Selisih Qty
+          </span>
+          <span className="block text-sm font-bold text-[var(--signal-dp)] tabular-nums mt-0.5">
+            {summary.variance}
+          </span>
+        </div>
+        <div className="px-2 py-2">
+          <span className="block text-[10px] font-semibold text-[var(--ledger-muted)] truncate">
+            Tanpa Exp
+          </span>
+          <span className="block text-sm font-bold text-[var(--ledger-ink)] tabular-nums mt-0.5">
+            {summary.missingExp}
+          </span>
+        </div>
+      </div>
+
+      <div className="hidden md:grid md:grid-cols-4 gap-3">
         <Card
           onClick={() => setWarehouseStatusFilter("PENDING")}
           className={`p-4 rounded-xl border cursor-pointer transition-all ${
@@ -338,8 +385,8 @@ export const WarehouseReceivingPage: React.FC<WarehouseReceivingPageProps> = ({
       </div>
 
       {/* Filter & Pencarian */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white dark:bg-zinc-900 p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800">
-        <div className="flex items-center gap-1.5 overflow-x-auto">
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 bg-[var(--ledger-surface)] p-2.5 sm:p-3.5 rounded-xl border border-[color:var(--ledger-hairline)]">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           {[
             { id: "PENDING", label: "Menunggu Pemeriksaan" },
             { id: "RECEIVED", label: "Sudah Diperiksa" },

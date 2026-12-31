@@ -286,7 +286,7 @@ export function AiChatFullPage({
   );
 
   return (
-    <div className="relative flex h-[calc(100vh-8.5rem)] min-h-[540px] w-full overflow-hidden rounded-3xl border border-border bg-card shadow-sm">
+    <div className="relative flex h-[calc(100dvh-10.5rem)] md:h-[calc(100dvh-8.5rem)] min-h-[420px] md:min-h-[540px] w-full overflow-hidden rounded-2xl md:rounded-3xl border border-border bg-card shadow-sm">
       {/* Sidebar desktop */}
       <aside className="hidden w-72 shrink-0 border-r border-border md:block">
         {renderSidebarContent()}

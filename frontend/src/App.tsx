@@ -103,11 +103,13 @@ import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
 import { DashboardSidebar } from "@/components/dashboard-01/dashboard-sidebar";
 import { DashboardHeader } from "@/components/dashboard-01/dashboard-header";
 import { MobileBottomNav } from "@/components/dashboard-01/MobileBottomNav";
+import { MobileSubMenuSheet } from "@/components/dashboard-01/MobileSubMenuSheet";
+import { LedgerStateBlock } from "@/components/common/LedgerPrimitives";
 import { RoleQuickActionStrip } from "@/components/dashboard/RoleQuickActionStrip";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast, Toaster } from "sonner";
-import { formatRupiah, formatDateId } from "@/lib/formatters";
+import { formatRupiah, formatRupiahCompact, formatDateId } from "@/lib/formatters";
 import { isPaidStatus, isDpStatus, getTempoQuickDate } from "@/lib/paymentStatus";
 import { PenTool, Plus } from "lucide-react";
 
@@ -440,6 +442,7 @@ function MainDashboardApp() {
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const [isPasskeyManagerOpen, setIsPasskeyManagerOpen] = useState(false);
   const [isTelegramConnectOpen, setIsTelegramConnectOpen] = useState(false);
+  const [isMobileSubMenuOpen, setIsMobileSubMenuOpen] = useState(false);
 
   // Bersihkan highlight ID secara otomatis setelah beberapa detik
   useEffect(() => {
@@ -511,6 +514,13 @@ function MainDashboardApp() {
     } else {
       document.documentElement.classList.remove("dark");
     }
+    // Sync browser / PWA status bar theme-color when class-based theme toggles
+    const targetColor = isDarkMode ? "#181D21" : "#FFFDF9";
+    document
+      .querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')
+      .forEach((meta) => {
+        meta.setAttribute("content", targetColor);
+      });
   }, [isDarkMode]);
 
   // Tukar SSO token dari HCTeams Hub menjadi cookie sesi HttpOnly
@@ -536,7 +546,12 @@ function MainDashboardApp() {
   }, [queryClient]);
 
   // 1. Auth Status Query
-  const { data: authData, isLoading: isAuthLoading, refetch: refetchAuth } = useQuery({
+  const {
+    data: authData,
+    isLoading: isAuthLoading,
+    isError: isAuthError,
+    refetch: refetchAuth,
+  } = useQuery({
     queryKey: ["auth-status"],
     queryFn: async () => {
       const res = await api.get("/auth/status");
@@ -1159,7 +1174,7 @@ function MainDashboardApp() {
 
   return (
     <SidebarProvider defaultOpen={true}>
-      <div className="flex min-h-screen w-full bg-[var(--ledger-canvas)] text-[var(--ledger-ink)]">
+      <div className="flex min-h-[100dvh] w-full bg-[var(--ledger-canvas)] text-[var(--ledger-ink)]">
         {/* Toast provider */}
         <Toaster position="top-right" richColors />
 
@@ -1224,8 +1239,8 @@ function MainDashboardApp() {
             username={authData?.staff_name || authData?.user || authData?.username}
             staffId={authData?.staff_id}
             telegramConnected={Boolean(authData?.telegram_connected)}
-            onOpenTelegramConnect={() => setIsTelegramConnectOpen(true)}
-            onOpenPasskeyManager={() => setIsPasskeyManagerOpen(true)}
+            onOpenTelegramConnect={authData?.authenticated ? () => setIsTelegramConnectOpen(true) : undefined}
+            onOpenPasskeyManager={authData?.authenticated ? () => setIsPasskeyManagerOpen(true) : undefined}
             unpaidCount={reportData?.list_hutang?.length || 0}
             unpaidTotal={totalUnpaidNominal}
             reimburseCount={reportData?.reimburse_pending_count || 0}
@@ -1237,33 +1252,71 @@ function MainDashboardApp() {
             }}
             isDarkMode={isDarkMode}
             onToggleDarkMode={handleToggleDarkMode}
-            onLogout={handleLogout}
+            onOpenMobileSubMenu={authData?.authenticated ? () => setIsMobileSubMenuOpen(true) : undefined}
+            onLogout={authData?.authenticated ? handleLogout : undefined}
           />
 
           {/* Main Content Area */}
-          <main className="w-full min-w-0 max-w-[1920px] mx-auto px-2.5 sm:px-5 md:px-6 py-2.5 sm:py-4 max-md:pb-[calc(5.25rem+env(safe-area-inset-bottom))] space-y-3 sm:space-y-4">
-            {isAuthLoading || !authData?.authenticated || !isRouteAllowedForCurrentRole ? (
+          <main className="w-full min-w-0 max-w-[1920px] mx-auto px-2.5 sm:px-5 md:px-6 py-2.5 sm:py-4 max-md:pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] space-y-2.5 sm:space-y-4">
+            {isAuthLoading || (authData?.authenticated && !isRouteAllowedForCurrentRole) ? (
               <TabLoadingFallback />
+            ) : isAuthError ? (
+              <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)]">
+                <LedgerStateBlock
+                  variant="error"
+                  title="Gagal memeriksa sesi akun"
+                  description="Tidak dapat terhubung ke layanan autentikasi server. Periksa koneksi jaringan lalu muat ulang."
+                  actions={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => refetchAuth()}
+                      className="min-h-[44px] sm:min-h-[36px]"
+                    >
+                      Coba Lagi
+                    </Button>
+                  }
+                />
+              </div>
+            ) : !authData?.authenticated ? (
+              <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)]">
+                <LedgerStateBlock
+                  variant="empty"
+                  title="Sesi login diperlukan"
+                  description="Masuk menggunakan PIN Telegram atau Passkey staf untuk mengakses modul operasional."
+                  actions={
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => setIsLoginOpen(true)}
+                      className="min-h-[44px] sm:min-h-[36px] bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white"
+                    >
+                      Masuk Akun
+                    </Button>
+                  }
+                />
+              </div>
             ) : (
             <>
             {needsTelegramConnect && (
-              <div className="p-3.5 rounded-xl border border-[var(--signal-dp-border)] bg-[var(--signal-dp-soft)] text-[var(--signal-dp)] space-y-2.5">
-                <div className="space-y-0.5">
-                  <strong className="text-xs font-bold block">Bot Telegram Wajib Terhubung</strong>
-                  <span className="text-[11px] leading-snug block">
-                    Tautkan akun untuk mengirim notifikasi tiap input Anda.
+              <div className="px-3 py-2.5 rounded-xl border border-[var(--signal-dp-border)] bg-[var(--signal-dp-soft)] text-[var(--signal-dp)] flex items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <strong className="text-xs font-bold block leading-tight">
+                    Bot Telegram Belum Terhubung
+                  </strong>
+                  <span className="text-[11px] leading-snug block truncate sm:whitespace-normal">
+                    Tautkan akun untuk notifikasi setiap input Anda.
                   </span>
                 </div>
-                <div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => setIsTelegramConnectOpen(true)}
-                    className="w-full sm:w-auto min-h-[40px] rounded-xl bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white font-semibold"
-                  >
-                    Hubungkan Telegram
-                  </Button>
-                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setIsTelegramConnectOpen(true)}
+                  className="shrink-0 min-h-[38px] px-3 rounded-lg bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white text-xs font-semibold ledger-press"
+                >
+                  Hubungkan
+                </Button>
               </div>
             )}
             <RoleQuickActionStrip
@@ -1530,9 +1583,9 @@ function MainDashboardApp() {
                   )
                 ) : (
                   /* Tampilan Ringkas & Cepat Khusus Admin Input */
-                  <div className="space-y-4">
-                    {/* Action Toolbar Admin Input */}
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-0.5">
+                  <div className="space-y-2.5 sm:space-y-3.5">
+                    {/* Action Toolbar Admin Input (Desktop only; mobile menggunakan tombol + Catat di bottom nav) */}
+                    <div className="hidden md:flex items-center justify-between gap-2.5 pb-0.5">
                       <div className="flex items-center gap-2">
                         <Badge variant="outline" className="text-xs font-semibold px-2.5 py-1 rounded-lg text-[var(--signal-dp)] border-[var(--signal-dp-border)] bg-[var(--signal-dp-soft)] gap-1.5">
                           <PenTool className="w-3 h-3" />
@@ -1546,7 +1599,7 @@ function MainDashboardApp() {
                           setIsFormOpen(true);
                         }}
                         size="sm"
-                        className="bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white rounded-xl shadow-xs gap-1.5 text-xs font-semibold h-9 px-3.5 shrink-0 self-start sm:self-center ledger-press"
+                        className="bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white rounded-xl shadow-xs gap-1.5 text-xs font-semibold h-9 px-3.5 shrink-0 ledger-press"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Catat Pengeluaran Baru</span>
@@ -1555,24 +1608,28 @@ function MainDashboardApp() {
 
                     {/* Ringkasan Angka Utama (Editorial Hairline Strip) */}
                     <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-3 divide-x divide-[color:var(--ledger-hairline)]">
-                      <div className="px-3 py-2.5 sm:px-4 sm:py-3">
-                        <div className="text-[10px] sm:text-xs font-semibold text-[var(--ledger-muted)] truncate">
-                          Total Transaksi
+                      <div className="px-2.5 py-2 sm:px-4 sm:py-3">
+                        <div className="text-[10.5px] sm:text-xs font-semibold text-[var(--ledger-muted)] truncate">
+                          Transaksi
                         </div>
                         <div className="text-sm sm:text-xl font-bold text-[var(--ledger-ink)] mt-0.5 tabular-nums">
                           {reportData?.expense_count || 0}
                           <span className="hidden sm:inline text-xs font-normal text-[var(--ledger-muted)] ml-1.5">item</span>
                         </div>
                       </div>
-                      <div className="px-3 py-2.5 sm:px-4 sm:py-3">
-                        <div className="text-[10px] sm:text-xs font-semibold text-[var(--ledger-muted)] truncate">Total Belanja</div>
-                        <div className="text-xs sm:text-xl font-bold text-[var(--ledger-ink)] mt-0.5 tabular-nums truncate">
-                          {formatRupiah(reportData?.total_pengeluaran || 0)}
+                      <div className="px-2.5 py-2 sm:px-4 sm:py-3">
+                        <div className="text-[10.5px] sm:text-xs font-semibold text-[var(--ledger-muted)] truncate">Total Belanja</div>
+                        <div
+                          className="text-sm sm:text-xl font-bold text-[var(--ledger-ink)] mt-0.5 tabular-nums truncate"
+                          title={formatRupiah(reportData?.total_pengeluaran || 0)}
+                        >
+                          <span className="sm:hidden">{formatRupiahCompact(reportData?.total_pengeluaran || 0)}</span>
+                          <span className="hidden sm:inline">{formatRupiah(reportData?.total_pengeluaran || 0)}</span>
                         </div>
                       </div>
-                      <div className="px-3 py-2.5 sm:px-4 sm:py-3">
-                        <div className="text-[10px] sm:text-xs font-semibold text-[var(--ledger-muted)] truncate">Belum Lunas</div>
-                        <div className="text-xs sm:text-xl font-bold text-[var(--signal-unpaid)] mt-0.5 tabular-nums truncate">
+                      <div className="px-2.5 py-2 sm:px-4 sm:py-3">
+                        <div className="text-[10.5px] sm:text-xs font-semibold text-[var(--ledger-muted)] truncate">Belum Lunas</div>
+                        <div className="text-sm sm:text-xl font-bold text-[var(--signal-unpaid)] mt-0.5 tabular-nums truncate">
                           {reportData?.list_hutang?.length || 0}
                           <span className="hidden sm:inline text-xs font-normal text-[var(--ledger-muted)] ml-1.5">
                             ({formatRupiah(totalUnpaidNominal)})
@@ -1648,11 +1705,11 @@ function MainDashboardApp() {
 
                     {/* Admin Input Expense Table */}
                     {(draftWarningCount > 0 || reviewStatusFilter === "DRAFT_WARNING") && (
-                      <div className="rounded-lg border border-amber-300 bg-amber-50/90 dark:border-amber-700 dark:bg-amber-950/40 px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap text-xs">
-                        <span className="text-amber-900 dark:text-amber-200 font-medium">
+                      <div className="rounded-xl border border-[var(--signal-dp-border)] bg-[var(--signal-dp-soft)] px-3 py-2 flex items-center justify-between gap-2.5 text-xs">
+                        <span className="text-[var(--signal-dp)] font-medium leading-snug">
                           {draftWarningCount > 0
-                            ? `${draftWarningCount} transaksi AI/struk berstatus Draft menunggu konfirmasi varian kemasan.`
-                            : "Menampilkan filter Draft Konfirmasi Kemasan."}
+                            ? `${draftWarningCount} Draft AI/struk perlu konfirmasi kemasan.`
+                            : "Filter aktif: Draft Konfirmasi Kemasan."}
                         </span>
                         <button
                           type="button"
@@ -1662,11 +1719,11 @@ function MainDashboardApp() {
                             );
                             setPage(1);
                           }}
-                          className="px-2.5 py-1 rounded-md border border-amber-400 bg-white dark:bg-amber-900/50 text-amber-950 dark:text-amber-100 font-semibold hover:bg-amber-100 transition-colors"
+                          className="shrink-0 min-h-[34px] px-2.5 py-1 rounded-lg border border-[var(--signal-dp-border)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)] font-semibold"
                         >
                           {reviewStatusFilter === "DRAFT_WARNING"
-                            ? "Tampilkan Semua Transaksi"
-                            : `Filter ${draftWarningCount} Draft`}
+                            ? "Semua"
+                            : `Filter (${draftWarningCount})`}
                         </button>
                       </div>
                     )}
@@ -1974,9 +2031,9 @@ function MainDashboardApp() {
                   )
                 ) : (
                   /* Admin Input View pada Halaman Transaksi */
-                  <div className="space-y-3">
-                    {/* Editorial Admin Input Header */}
-                    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5">
+                  <div className="space-y-2.5 sm:space-y-3">
+                    {/* Editorial Admin Input Header (Desktop md+; mobile sudah memiliki header & + Catat di bottom nav) */}
+                    <div className="hidden md:flex items-end justify-between gap-2.5">
                       <div className="space-y-0.5 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <h2 className="text-lg font-bold tracking-tight text-[var(--ledger-ink)]">
@@ -1997,7 +2054,7 @@ function MainDashboardApp() {
                           setIsFormOpen(true);
                         }}
                         size="sm"
-                        className="bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white rounded-lg gap-1.5 text-xs font-semibold h-9 px-3.5 shrink-0 w-full sm:w-auto ledger-press"
+                        className="bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white rounded-lg gap-1.5 text-xs font-semibold h-9 px-3.5 shrink-0 ledger-press"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Catat Pengeluaran Baru</span>
@@ -2006,24 +2063,28 @@ function MainDashboardApp() {
 
                     {/* Unified Hairline Summary Strip */}
                     <div className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-3 divide-x divide-[color:var(--ledger-hairline)]">
-                      <div className="px-3 py-2.5 sm:px-4 sm:py-3">
-                        <div className="text-[10px] sm:text-xs font-semibold text-[var(--ledger-muted)] truncate">
-                          Total Transaksi
+                      <div className="px-2.5 py-2 sm:px-4 sm:py-3">
+                        <div className="text-[10.5px] sm:text-xs font-semibold text-[var(--ledger-muted)] truncate">
+                          Transaksi
                         </div>
                         <div className="text-sm sm:text-xl font-bold text-[var(--ledger-ink)] mt-0.5 tabular-nums">
                           {reportData?.expense_count || 0}
                           <span className="hidden sm:inline text-xs font-normal text-[var(--ledger-muted)] ml-1.5">item</span>
                         </div>
                       </div>
-                      <div className="px-3 py-2.5 sm:px-4 sm:py-3">
-                        <div className="text-[10px] sm:text-xs font-semibold text-[var(--ledger-muted)] truncate">Total Belanja</div>
-                        <div className="text-xs sm:text-xl font-bold text-[var(--ledger-ink)] mt-0.5 tabular-nums truncate">
-                          {formatRupiah(reportData?.total_pengeluaran || 0)}
+                      <div className="px-2.5 py-2 sm:px-4 sm:py-3">
+                        <div className="text-[10.5px] sm:text-xs font-semibold text-[var(--ledger-muted)] truncate">Total Belanja</div>
+                        <div
+                          className="text-sm sm:text-xl font-bold text-[var(--ledger-ink)] mt-0.5 tabular-nums truncate"
+                          title={formatRupiah(reportData?.total_pengeluaran || 0)}
+                        >
+                          <span className="sm:hidden">{formatRupiahCompact(reportData?.total_pengeluaran || 0)}</span>
+                          <span className="hidden sm:inline">{formatRupiah(reportData?.total_pengeluaran || 0)}</span>
                         </div>
                       </div>
-                      <div className="px-3 py-2.5 sm:px-4 sm:py-3">
-                        <div className="text-[10px] sm:text-xs font-semibold text-[var(--ledger-muted)] truncate">Belum Lunas</div>
-                        <div className="text-xs sm:text-xl font-bold text-[var(--signal-unpaid)] mt-0.5 tabular-nums truncate">
+                      <div className="px-2.5 py-2 sm:px-4 sm:py-3">
+                        <div className="text-[10.5px] sm:text-xs font-semibold text-[var(--ledger-muted)] truncate">Belum Lunas</div>
+                        <div className="text-sm sm:text-xl font-bold text-[var(--signal-unpaid)] mt-0.5 tabular-nums truncate">
                           {reportData?.list_hutang?.length || 0}
                           <span className="hidden sm:inline text-xs font-normal text-[var(--ledger-muted)] ml-1.5">
                             ({formatRupiah(totalUnpaidNominal)})
@@ -2099,11 +2160,11 @@ function MainDashboardApp() {
 
                     {/* Admin Input Expense Table */}
                     {(draftWarningCount > 0 || reviewStatusFilter === "DRAFT_WARNING") && (
-                      <div className="rounded-lg border border-amber-300 bg-amber-50/90 dark:border-amber-700 dark:bg-amber-950/40 px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap text-xs">
-                        <span className="text-amber-900 dark:text-amber-200 font-medium">
+                      <div className="rounded-xl border border-[var(--signal-dp-border)] bg-[var(--signal-dp-soft)] px-3 py-2 flex items-center justify-between gap-2.5 text-xs">
+                        <span className="text-[var(--signal-dp)] font-medium leading-snug">
                           {draftWarningCount > 0
-                            ? `${draftWarningCount} transaksi AI/struk berstatus Draft menunggu konfirmasi varian kemasan.`
-                            : "Menampilkan filter Draft Konfirmasi Kemasan."}
+                            ? `${draftWarningCount} Draft AI/struk perlu konfirmasi kemasan.`
+                            : "Filter aktif: Draft Konfirmasi Kemasan."}
                         </span>
                         <button
                           type="button"
@@ -2113,11 +2174,11 @@ function MainDashboardApp() {
                             );
                             setPage(1);
                           }}
-                          className="px-2.5 py-1 rounded-md border border-amber-400 bg-white dark:bg-amber-900/50 text-amber-950 dark:text-amber-100 font-semibold hover:bg-amber-100 transition-colors"
+                          className="shrink-0 min-h-[34px] px-2.5 py-1 rounded-lg border border-[var(--signal-dp-border)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)] font-semibold"
                         >
                           {reviewStatusFilter === "DRAFT_WARNING"
-                            ? "Tampilkan Semua Transaksi"
-                            : `Filter ${draftWarningCount} Draft`}
+                            ? "Semua"
+                            : `Filter (${draftWarningCount})`}
                         </button>
                       </div>
                     )}
@@ -2609,23 +2670,57 @@ function MainDashboardApp() {
           </React.Suspense>
         )}
 
-        {/* Mobile Sticky Bottom Navigation (Semua Tipe User) */}
+        {/* Mobile Sticky Bottom Navigation + Categorized Sub-Menu Bottom Sheet */}
         {authData?.authenticated && (
-          <MobileBottomNav
-            activeTab={activeTab}
-            userRole={userRole}
-            pendingApprovalCount={requestStatsData?.pending || 0}
-            purchasingReadyCount={requestStatsData?.approved || 0}
-            unpaidCount={reportData?.list_hutang?.length || 0}
-            reimbursePendingCount={reportData?.reimburse_pending_count || 0}
-            onTabChange={handleTabChange}
-            onOpenQrScanner={() => setIsQrScannerOpen(true)}
-            onOpenAddExpense={() => {
-              setEditingExpense(null);
-              setRepeatingExpense(null);
-              setIsFormOpen(true);
-            }}
-          />
+          <>
+            <MobileBottomNav
+              activeTab={activeTab}
+              userRole={userRole}
+              pendingApprovalCount={requestStatsData?.pending || 0}
+              purchasingReadyCount={requestStatsData?.approved || 0}
+              unpaidCount={reportData?.list_hutang?.length || 0}
+              reimbursePendingCount={reportData?.reimburse_pending_count || 0}
+              isMoreOpen={isMobileSubMenuOpen}
+              onOpenMoreMenu={() => setIsMobileSubMenuOpen(true)}
+              onTabChange={handleTabChange}
+              onOpenQrScanner={() => setIsQrScannerOpen(true)}
+              onOpenAddExpense={() => {
+                setEditingExpense(null);
+                setRepeatingExpense(null);
+                setIsFormOpen(true);
+              }}
+            />
+            <MobileSubMenuSheet
+              open={isMobileSubMenuOpen}
+              onOpenChange={setIsMobileSubMenuOpen}
+              activeTab={activeTab}
+              userRole={userRole}
+              canManageConfig={canManageConfig}
+              username={authData?.staff_name || authData?.user || authData?.username}
+              staffId={authData?.staff_id}
+              telegramConnected={Boolean(authData?.telegram_connected)}
+              telegramUsername={authData?.telegram_username}
+              unpaidCount={reportData?.list_hutang?.length || 0}
+              reimbursePendingCount={reportData?.reimburse_pending_count || 0}
+              pendingApprovalCount={requestStatsData?.pending || 0}
+              purchasingReadyCount={requestStatsData?.approved || 0}
+              isDarkMode={isDarkMode}
+              onToggleDarkMode={handleToggleDarkMode}
+              onTabChange={handleTabChange}
+              onOpenAddExpense={() => {
+                setEditingExpense(null);
+                setRepeatingExpense(null);
+                setIsFormOpen(true);
+              }}
+              onOpenQrScanner={() => setIsQrScannerOpen(true)}
+              onOpenImport={() => setIsImportOpen(true)}
+              onOpenDataHygiene={() => setIsDataHygieneModalOpen(true)}
+              onOpenAuditDuplicates={() => setIsAuditModalOpen(true)}
+              onOpenTelegramConnect={() => setIsTelegramConnectOpen(true)}
+              onOpenPasskeyManager={() => setIsPasskeyManagerOpen(true)}
+              onLogout={handleLogout}
+            />
+          </>
         )}
 
         {/* Monthly Budget Setup Modal (Persentase per Kategori & Preview Rupiah) */}

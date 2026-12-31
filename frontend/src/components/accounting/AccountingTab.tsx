@@ -1008,10 +1008,10 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
           {/* 2. Unified 5-Column Financial KPI Hairline Strip (Zero Nested Cards) */}
           <section
             aria-label="Ringkasan utama laporan akuntansi"
-            className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 divide-y sm:divide-y-0 lg:divide-x divide-[color:var(--ledger-hairline)]"
+            className="rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] overflow-hidden grid grid-cols-2 lg:grid-cols-5 [&>*]:border-[color:var(--ledger-hairline)]"
           >
             {/* 1. Total Beban Usaha */}
-            <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between gap-1.5 min-w-0">
+            <div className="col-span-2 lg:col-span-1 px-3 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between gap-1.5 min-w-0 border-b lg:border-b-0 lg:border-r">
               <div className="flex items-center justify-between gap-1.5 text-xs text-[var(--ledger-muted)] font-semibold">
                 <span className="truncate">Total Beban Usaha</span>
                 <span className="text-[10px] font-mono-ledger px-1.5 py-0.5 rounded bg-[var(--ledger-recessed)] text-[var(--ledger-ink)] shrink-0 whitespace-nowrap">
@@ -1049,7 +1049,7 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
             </div>
 
             {/* 2. Harga Pokok Penjualan (HPP) */}
-            <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between gap-1.5 min-w-0">
+            <div className="px-3 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between gap-1.5 min-w-0 border-r border-b lg:border-b-0">
               <div className="flex items-center justify-between gap-1.5 text-xs font-semibold">
                 <span className="text-[var(--signal-dp)] truncate">Beban Pokok (HPP)</span>
                 <span className="text-[10px] font-mono-ledger px-1.5 py-0.5 rounded bg-[var(--signal-dp-soft)] text-[var(--signal-dp)] shrink-0 whitespace-nowrap">
@@ -1079,7 +1079,7 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
             </div>
 
             {/* 3. Beban Operasional (OPEX) */}
-            <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between gap-1.5 min-w-0">
+            <div className="px-3 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between gap-1.5 min-w-0 border-b lg:border-b-0 lg:border-r">
               <div className="flex items-center justify-between gap-1.5 text-xs font-semibold">
                 <span className="text-blue-700 dark:text-blue-400 truncate">Operasional (OPEX)</span>
                 <span className="text-[10px] font-mono-ledger px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 shrink-0 whitespace-nowrap">
@@ -1109,7 +1109,7 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
             </div>
 
             {/* 4. Belanja Modal / Aset Tetap */}
-            <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between gap-1.5 min-w-0">
+            <div className="px-3 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between gap-1.5 min-w-0 border-r">
               <div className="flex items-center justify-between gap-1.5 text-xs font-semibold">
                 <span className="text-[var(--signal-talangan)] truncate">Aset Tetap (Capex)</span>
                 <span className="text-[10px] font-mono-ledger px-1.5 py-0.5 rounded bg-[var(--signal-talangan-soft)] text-[var(--signal-talangan)] shrink-0 whitespace-nowrap">
@@ -1125,7 +1125,7 @@ export const AccountingTab: React.FC<AccountingTabProps> = ({
             </div>
 
             {/* 5. Hutang Belanja (Kewajiban) */}
-            <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between gap-1.5 min-w-0">
+            <div className="px-3 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between gap-1.5 min-w-0">
               <div className="flex items-center justify-between gap-1.5 text-xs font-semibold">
                 <span className="text-[var(--signal-unpaid)] truncate">Hutang Belanja</span>
                 <span className="text-[10px] font-mono-ledger px-1.5 py-0.5 rounded bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)] shrink-0 whitespace-nowrap">

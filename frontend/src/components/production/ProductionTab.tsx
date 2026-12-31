@@ -49,10 +49,10 @@ export const ProductionTab: React.FC<ProductionTabProps> = ({
   const deficitCount = baseStockSummary?.summary?.deficit_count ?? 0;
 
   return (
-    <div className="space-y-4">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
+    <div className="space-y-3 sm:space-y-4">
+      {/* Header (Hidden redundant title on mobile since DashboardHeader displays Produksi) */}
+      <div className="flex items-center justify-between gap-2.5">
+        <div className="hidden sm:block">
           <h2 className="text-base sm:text-lg font-bold tracking-tight text-[var(--ledger-ink)]">
             Catatan Produksi Dapur
           </h2>
@@ -62,24 +62,25 @@ export const ProductionTab: React.FC<ProductionTabProps> = ({
         </div>
 
         {canManageCatalog && (
-          <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 ml-auto">
             <Button
               type="button"
               variant="outline"
               onClick={() => setImportOpen(true)}
-              className="ledger-press h-11 sm:h-10 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-xs font-semibold gap-2 text-[var(--ledger-ink)]"
+              className="ledger-press h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-xs font-semibold gap-1.5 text-[var(--ledger-ink)]"
             >
-              <FileSpreadsheet className="w-4 h-4 text-[var(--brand-accent-ink)]" />
+              <FileSpreadsheet className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--brand-accent-ink)]" />
               <span>Impor Sheet</span>
             </Button>
             <Button
               type="button"
               variant="outline"
               onClick={() => setMappingDialogOpen(true)}
-              className="ledger-press h-11 sm:h-10 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-xs font-semibold gap-2 text-[var(--ledger-ink)]"
+              className="ledger-press h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-xs font-semibold gap-1.5 text-[var(--ledger-ink)]"
             >
-              <CakeSlice className="w-4 h-4 text-[var(--brand-accent-ink)]" />
-              <span>Mapping &amp; Sync Katalog</span>
+              <CakeSlice className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--brand-accent-ink)]" />
+              <span className="sm:hidden">Mapping</span>
+              <span className="hidden sm:inline">Mapping &amp; Sync Katalog</span>
             </Button>
           </div>
         )}

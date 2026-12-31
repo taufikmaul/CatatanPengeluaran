@@ -163,8 +163,43 @@ export const ApprovalBelanjaPage: React.FC<ApprovalBelanjaPageProps> = ({
 
   return (
     <div className="space-y-3 max-w-6xl mx-auto pb-8">
-      {/* Ringkasan Keputusan */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+      {/* Ringkasan Keputusan: Compact 1-Row Strip di Mobile, 4 Kartu di Desktop */}
+      <div className="grid grid-cols-4 md:hidden rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] divide-x divide-[color:var(--ledger-hairline)] overflow-hidden">
+        <div className="px-2 py-2">
+          <span className="block text-[10px] font-semibold text-[var(--ledger-muted)] truncate">
+            Antrean
+          </span>
+          <span className="block text-sm font-bold text-[var(--signal-dp)] tabular-nums mt-0.5">
+            {stats.pending}
+          </span>
+        </div>
+        <div className="px-2 py-2">
+          <span className="block text-[10px] font-semibold text-[var(--ledger-muted)] truncate">
+            Est. Pending
+          </span>
+          <span className="block text-xs font-bold text-[var(--signal-cleared)] tabular-nums truncate mt-0.5">
+            {pendingEstimatedTotal > 0 ? formatRupiah(pendingEstimatedTotal) : "Rp 0"}
+          </span>
+        </div>
+        <div className="px-2 py-2">
+          <span className="block text-[10px] font-semibold text-[var(--ledger-muted)] truncate">
+            Disetujui
+          </span>
+          <span className="block text-sm font-bold text-[var(--signal-cleared)] tabular-nums mt-0.5">
+            {stats.approved}
+          </span>
+        </div>
+        <div className="px-2 py-2">
+          <span className="block text-[10px] font-semibold text-[var(--ledger-muted)] truncate">
+            Ditolak
+          </span>
+          <span className="block text-sm font-bold text-[var(--signal-unpaid)] tabular-nums mt-0.5">
+            {stats.rejected}
+          </span>
+        </div>
+      </div>
+
+      <div className="hidden md:grid md:grid-cols-4 gap-2.5">
         <Card className="p-3.5 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/15">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">

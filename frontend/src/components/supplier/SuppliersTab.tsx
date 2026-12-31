@@ -22,6 +22,7 @@ import {
 import { CsvTemplateImportDialog } from "@/components/common/CsvTemplateImportDialog";
 import { Table2, FileSpreadsheet } from "lucide-react";
 import { Supplier, SupplierFormData } from "@/types";
+import { cn } from "@/lib/utils";
 import { formatRupiah, formatDateId } from "@/lib/formatters";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -89,6 +90,8 @@ import {
   Truck,
   ChevronDown,
   Wrench,
+  MoreHorizontal,
+  SlidersHorizontal,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AuditSupplierDuplicatesModal } from "./AuditSupplierDuplicatesModal";
@@ -113,6 +116,7 @@ export const SuppliersTab: React.FC<SuppliersTabProps> = ({
   const [sortOrder, setSortOrder] = useState<string>("desc");
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   // Modal Dialogs
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -795,20 +799,83 @@ export const SuppliersTab: React.FC<SuppliersTabProps> = ({
   });
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5 sm:space-y-3">
       {/* 1. Editorial Header Strip */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5">
+      <div className="flex items-center sm:items-end justify-between gap-2 flex-wrap">
         <div className="space-y-0.5 min-w-0">
-          <h2 className="text-lg font-bold tracking-tight text-[var(--ledger-ink)]">
-            Direktori Supplier &amp; Mitra Toko
+          <h2 className="text-base sm:text-lg font-bold tracking-tight text-[var(--ledger-ink)]">
+            Supplier &amp; Mitra Toko
           </h2>
-          <p className="text-xs text-[var(--ledger-muted)] tabular-nums">
+          <p className="hidden sm:block text-xs text-[var(--ledger-muted)] tabular-nums">
             {summary.total_suppliers} toko &amp; kurir terdaftar •{" "}
             {summary.unpaid_suppliers_count} mitra memiliki sisa tagihan aktif
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-center">
+        <div className="flex flex-wrap items-center gap-1.5 ml-auto sm:ml-0">
+          {/* Mobile (< sm): Single Consolidated Alat & Impor Dropdown */}
+          <div className="sm:hidden">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 px-2.5 rounded-lg text-xs font-semibold gap-1 border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+                >
+                  <MoreHorizontal className="w-3.5 h-3.5" />
+                  <span>Alat</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="w-56 rounded-xl p-1.5 shadow-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+              >
+                <DropdownMenuLabel className="text-[11px] font-semibold text-[var(--ledger-muted)] px-2 py-1">
+                  Impor &amp; Pemeliharaan
+                </DropdownMenuLabel>
+                <DropdownMenuItem
+                  onClick={() => setIsBulkFormOpen(true)}
+                  className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                >
+                  <Table2 className="w-3.5 h-3.5 text-blue-500" />
+                  <span>Tambah Masal</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => setIsCsvImportOpen(true)}
+                  className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>Import CSV</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => setIsAuditModalOpen(true)}
+                  className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                >
+                  <GitMerge className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Audit Toko Ganda</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={syncMutation.isPending}
+                  onClick={() => syncMutation.mutate()}
+                  className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-blue-500" />
+                  <span>Sync Data Lama</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={migrateOngkirMutation.isPending}
+                  onClick={() => migrateOngkirMutation.mutate()}
+                  className="min-h-[38px] text-xs gap-2 rounded-lg cursor-pointer"
+                >
+                  <Truck className="w-3.5 h-3.5 text-indigo-500" />
+                  <span>Migrasi Ongkir</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+
+          <div className="hidden sm:contents">
           {/* Dropdown: Alat & Sync */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -932,12 +999,13 @@ export const SuppliersTab: React.FC<SuppliersTabProps> = ({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          </div>
 
           {/* Tombol Tambah Supplier / Kurir (Primary) */}
           <Button
             size="sm"
             onClick={openAddModal}
-            className="h-8 rounded-lg text-xs font-semibold gap-1.5 bg-slate-900 hover:bg-slate-800 text-white dark:bg-slate-100 dark:hover:bg-slate-200 dark:text-slate-900 ledger-press"
+            className="h-8 rounded-lg text-xs font-semibold gap-1.5 bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white ledger-press"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{supplierTypeFilter === "kurir" ? "Tambah Kurir" : "Tambah Toko"}</span>
@@ -1038,10 +1106,10 @@ export const SuppliersTab: React.FC<SuppliersTabProps> = ({
             />
           }
           header={
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-              {/* Search */}
-              <div className="w-full lg:w-80 min-w-0">
-                <div className="relative">
+            <div className="space-y-2 lg:space-y-0 lg:flex lg:items-center lg:justify-between lg:gap-2.5">
+              {/* Search + Mobile Filter Toggle */}
+              <div className="flex items-center gap-1.5 w-full lg:w-80 min-w-0">
+                <div className="relative flex-1 min-w-0">
                   <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ledger-muted)]" />
                   <Input
                     value={search}
@@ -1049,15 +1117,34 @@ export const SuppliersTab: React.FC<SuppliersTabProps> = ({
                       setSearch(e.target.value);
                       setPage(1);
                     }}
-                    placeholder="Cari nama toko, alias, telp, alamat..."
-                    className="pl-8 h-9 text-xs rounded-lg bg-[var(--ledger-surface)] border-[color:var(--ledger-hairline)]"
+                    placeholder="Cari nama toko, alias, telp..."
+                    className="pl-8 h-10 sm:h-9 text-xs rounded-lg bg-[var(--ledger-canvas)] sm:bg-[var(--ledger-surface)] border-[color:var(--ledger-hairline)]"
                   />
                 </div>
-                <SearchMinCharHint query={search} />
+                <button
+                  type="button"
+                  onClick={() => setMobileFiltersOpen((v) => !v)}
+                  aria-expanded={mobileFiltersOpen}
+                  className={cn(
+                    "sm:hidden ledger-press min-h-[40px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0",
+                    mobileFiltersOpen || statusFilter !== "all" || unpaidFilter !== "all"
+                      ? "border-[var(--brand-soft-border)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)]"
+                      : "border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+                  )}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Filter</span>
+                </button>
               </div>
+              <SearchMinCharHint query={search} />
 
               {/* Filter & Sort Controls */}
-              <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:justify-end">
+              <div
+                className={cn(
+                  "flex-wrap items-center gap-2 w-full lg:w-auto lg:justify-end",
+                  mobileFiltersOpen ? "flex" : "hidden sm:flex"
+                )}
+              >
                 <Filters
                   variant="advanced"
                   advancedMode="popover"
@@ -1131,6 +1218,103 @@ export const SuppliersTab: React.FC<SuppliersTabProps> = ({
               </div>
             </div>
           }
+          renderMobileRow={(s) => {
+            const hasUnpaid = (s.unpaid_bills_count || 0) > 0;
+            return (
+              <div
+                onClick={() => onSelectSupplier(s.id)}
+                className="p-3 space-y-2 ledger-hover-recessed cursor-pointer"
+              >
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-bold text-sm text-[var(--ledger-ink)]">
+                        {s.name}
+                      </span>
+                      {s.supplier_type === "kurir" && (
+                        <Badge variant="outline" className="text-[10px]">
+                          Kurir
+                        </Badge>
+                      )}
+                      {!s.is_active && (
+                        <Badge variant="secondary" className="text-[10px]">
+                          Nonaktif
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-[var(--ledger-muted)] flex items-center gap-1.5 flex-wrap">
+                      <span>{s.transaction_count || 0} transaksi</span>
+                      {s.phone && s.phone !== "-" && (
+                        <>
+                          <span>·</span>
+                          <span>{s.phone}</span>
+                        </>
+                      )}
+                      {s.last_expense_date && (
+                        <>
+                          <span>·</span>
+                          <span>Akhir: {formatDateId(s.last_expense_date)}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="text-right shrink-0 space-y-0.5">
+                    <div className="text-sm font-bold text-[var(--ledger-ink)] tabular-nums">
+                      {formatRupiah(s.total_spent || 0)}
+                    </div>
+                    {hasUnpaid ? (
+                      <div className="text-[10.5px] font-bold text-[var(--signal-unpaid)] tabular-nums">
+                        Tempo {formatRupiah(s.unpaid_bills_total)} ({s.unpaid_bills_count})
+                      </div>
+                    ) : (
+                      <div className="text-[10.5px] font-medium text-[var(--signal-cleared)]">
+                        Lunas
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  className="flex items-center justify-end gap-1.5 pt-0.5"
+                  onClick={(ev) => ev.stopPropagation()}
+                >
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={(ev) => openEditModal(s, ev)}
+                    className="h-8 px-2.5 text-xs rounded-lg gap-1 border-[color:var(--ledger-hairline)]"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Edit</span>
+                  </Button>
+                  {canDelete && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      aria-label={`Hapus ${s.name}`}
+                      onClick={(ev) => handleDelete(s, ev)}
+                      className="h-8 w-8 rounded-lg border-[color:var(--ledger-hairline)] text-[var(--signal-unpaid)]"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onSelectSupplier(s.id)}
+                    className="h-8 px-2.5 text-xs font-semibold rounded-lg gap-1 border-[color:var(--ledger-hairline)] text-[var(--brand-accent-ink)]"
+                  >
+                    <span>Detail</span>
+                    <ArrowDetail className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
+              </div>
+            );
+          }}
         />
       </section>
 

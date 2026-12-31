@@ -22,7 +22,9 @@ import {
   Scale,
   Fingerprint,
   Send,
+  LayoutGrid,
 } from "lucide-react";
+import { BrandMark } from "@/components/common/BrandLogo";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -71,7 +73,8 @@ export interface DashboardHeaderProps {
   onFilterReimburse?: () => void;
   isDarkMode: boolean;
   onToggleDarkMode: () => void;
-  onLogout: () => void;
+  onOpenMobileSubMenu?: () => void;
+  onLogout?: () => void;
 }
 
 const MONTH_NAMES = [
@@ -111,6 +114,7 @@ export function DashboardHeader({
   onFilterReimburse,
   isDarkMode,
   onToggleDarkMode,
+  onOpenMobileSubMenu,
   onLogout,
 }: DashboardHeaderProps) {
   const [isAlertsOpen, setIsAlertsOpen] = useState(false);
@@ -259,8 +263,11 @@ export function DashboardHeader({
   const isTgActive = isOwnerRole || telegramConnected;
 
   return (
-    <header className="sticky top-0 z-20 flex h-14 md:h-16 shrink-0 items-center justify-between border-b border-[var(--ledger-hairline)] bg-[var(--ledger-surface)]/95 px-2.5 sm:px-5 backdrop-blur-md transition-colors duration-150 md:px-6">
-      {/* Left: Sidebar Trigger (Desktop only, PWA mobile nav stays in footer) & Title */}
+    <header
+      className="sticky top-0 z-20 flex min-h-14 md:h-16 shrink-0 items-center justify-between border-b border-[var(--ledger-hairline)] bg-[var(--ledger-surface)]/95 px-2.5 sm:px-5 backdrop-blur-md transition-colors duration-150 md:px-6"
+      style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
+    >
+      {/* Left: Sidebar Trigger (Desktop) & Contextual Mobile Sub-Menu Switcher */}
       <div className="flex items-center gap-2 sm:gap-3 min-w-0">
         <Tooltip>
           <TooltipTrigger asChild>
@@ -287,15 +294,39 @@ export function DashboardHeader({
           </TooltipContent>
         </Tooltip>
         <Separator orientation="vertical" className="hidden md:block h-5 shrink-0 bg-[var(--ledger-hairline)]" />
-        {/* Mobile PWA Topbar: Judul & Identitas User (tanpa menu header) */}
-        <div className="sm:hidden min-w-0">
-          <h1 className="text-xs font-bold text-[var(--ledger-ink)] leading-tight truncate">
-            {currentBreadcrumb.mobileSub || currentBreadcrumb.sub}
-          </h1>
-          <p className="text-[11px] font-medium text-[var(--ledger-muted)] leading-tight truncate">
-            {username || roleMeta.fallbackName} · {roleMeta.badge}
-          </p>
-        </div>
+        {/* Mobile PWA Topbar: Tappable Judul Sub-Menu saat terautentikasi, teks statis saat belum */}
+        {onOpenMobileSubMenu ? (
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onClick={onOpenMobileSubMenu}
+            aria-label={`Buka sub-menu ${currentBreadcrumb.mobileSub || currentBreadcrumb.sub}`}
+            className="sm:hidden ledger-press min-h-[44px] pr-1.5 -ml-0.5 rounded-xl flex items-center gap-2 min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <BrandMark size={27} className="shrink-0" />
+            <div className="min-w-0">
+              <span className="flex items-center gap-1 text-[13px] font-bold text-[var(--ledger-ink)] leading-tight">
+                <span className="truncate">{currentBreadcrumb.mobileSub || currentBreadcrumb.sub}</span>
+                <ChevronDown className="w-3.5 h-3.5 text-[var(--brand-accent-ink)] shrink-0" />
+              </span>
+              <span className="block text-[10.5px] font-medium text-[var(--ledger-muted)] leading-tight truncate">
+                {username || roleMeta.fallbackName} · {roleMeta.badge}
+              </span>
+            </div>
+          </button>
+        ) : (
+          <div className="sm:hidden min-h-[44px] pr-1.5 -ml-0.5 flex items-center gap-2 min-w-0">
+            <BrandMark size={27} className="shrink-0" />
+            <div className="min-w-0">
+              <span className="block text-[13px] font-bold text-[var(--ledger-ink)] leading-tight truncate">
+                {currentBreadcrumb.mobileSub || currentBreadcrumb.sub}
+              </span>
+              <span className="block text-[10.5px] font-medium text-[var(--ledger-muted)] leading-tight truncate">
+                Catatan Kerja · Operasional
+              </span>
+            </div>
+          </div>
+        )}
         {/* Desktop Breadcrumb */}
         <div className="hidden sm:flex items-center gap-1.5 min-w-0">
           <span className="text-xs font-semibold text-[var(--ledger-muted)] hidden lg:inline shrink-0">
@@ -317,12 +348,12 @@ export function DashboardHeader({
 
       {/* Right Controls */}
       <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-        {/* Status Pill Telegram (Sesuai Role UI Showcase) */}
+        {/* Status Pill Telegram: di mobile hanya tampil saat belum aktif agar header tidak sesak */}
         {staffId && onOpenTelegramConnect ? (
           <button
             type="button"
             onClick={onOpenTelegramConnect}
-            className={`inline-flex items-center h-7 px-2 rounded-full border text-[11px] font-semibold shrink-0 transition-colors ${
+            className={`${isTgActive ? "hidden sm:inline-flex" : "inline-flex"} items-center h-8 sm:h-7 px-2 rounded-full border text-[11px] font-semibold shrink-0 transition-colors ${
               isTgActive
                 ? "border-[var(--signal-cleared-border)] bg-[var(--signal-cleared-soft)] text-[var(--signal-cleared)]"
                 : "border-[var(--signal-unpaid-border)] bg-[var(--signal-unpaid-soft)] text-[var(--signal-unpaid)]"
@@ -342,7 +373,7 @@ export function DashboardHeader({
             <Button
               variant="outline"
               size="sm"
-              className={`${showMobilePeriod ? "inline-flex" : "hidden sm:inline-flex"} h-9 px-2 sm:px-3 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-xs font-semibold text-[var(--ledger-ink)] gap-1 sm:gap-1.5 hover:bg-[var(--ledger-recessed)]`}
+              className={`${showMobilePeriod ? "inline-flex" : "hidden sm:inline-flex"} h-11 sm:h-9 px-2.5 sm:px-3 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-xs font-semibold text-[var(--ledger-ink)] gap-1 sm:gap-1.5 hover:bg-[var(--ledger-recessed)]`}
             >
               <Calendar className="w-3.5 h-3.5 text-[var(--brand-accent-ink)] shrink-0" />
               {month === effectiveMonthEnd ? (
@@ -350,7 +381,7 @@ export function DashboardHeader({
                   <span className="hidden sm:inline">
                     {MONTH_NAMES[month - 1]} {year}
                   </span>
-                  <span className="sm:hidden text-[11px]">
+                  <span className="sm:hidden text-[11.5px]">
                     {MONTH_NAMES[month - 1].slice(0, 3)} '{String(year).slice(-2)}
                   </span>
                 </>
@@ -359,7 +390,7 @@ export function DashboardHeader({
                   <span className="hidden sm:inline">
                     {MONTH_NAMES[month - 1].slice(0, 3)} - {MONTH_NAMES[effectiveMonthEnd - 1].slice(0, 3)} {year}
                   </span>
-                  <span className="sm:hidden text-[11px]">
+                  <span className="sm:hidden text-[11.5px]">
                     {MONTH_NAMES[month - 1].slice(0, 3)}-{MONTH_NAMES[effectiveMonthEnd - 1].slice(0, 3)} '{String(year).slice(-2)}
                   </span>
                   <Badge
@@ -375,7 +406,7 @@ export function DashboardHeader({
           </PopoverTrigger>
           <PopoverContent
             align="end"
-            className="w-[330px] sm:w-[380px] rounded-2xl border border-[color:var(--ledger-hairline)] p-3 sm:p-4 shadow-xl bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
+            className="w-[min(340px,calc(100vw-1.25rem))] sm:w-[380px] rounded-2xl border border-[color:var(--ledger-hairline)] p-3 sm:p-4 shadow-xl bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
           >
             <div className="flex items-center justify-between pb-2 border-b border-[color:var(--ledger-hairline)] mb-2.5">
               <div>
@@ -627,7 +658,7 @@ export function DashboardHeader({
               <Button
                 variant="outline"
                 size="sm"
-                className="relative h-9 w-9 p-0 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)] hover:bg-[var(--ledger-recessed)]"
+                className="relative h-11 w-11 sm:h-9 sm:w-9 p-0 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)] hover:bg-[var(--ledger-recessed)]"
                 title="Notifikasi & Perhatian"
                 aria-label="Notifikasi dan perhatian operasional"
               >
@@ -641,7 +672,7 @@ export function DashboardHeader({
             </PopoverTrigger>
             <PopoverContent
               align="end"
-              className="w-80 rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)] p-3 shadow-xl space-y-3"
+              className="w-[min(320px,calc(100vw-1.25rem))] rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)] p-3 shadow-xl space-y-3"
             >
               <div className="flex items-center justify-between border-b border-[color:var(--ledger-hairline)] pb-2">
                 <h2 className="text-xs font-bold text-[var(--ledger-ink)]">
@@ -743,53 +774,63 @@ export function DashboardHeader({
           )}
         </Button>
 
-        {/* Mobile Account Avatar Popover (tanpa navigasi menu; menu PWA tetap di footer) */}
+        {/* Mobile Account Avatar Popover */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               type="button"
               variant="outline"
               size="sm"
-              aria-label="Akun & Keluar"
-              className="md:hidden h-9 w-9 p-0 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)] font-bold text-xs shrink-0"
+              aria-label="Akun & Tema"
+              className="md:hidden h-11 w-11 p-0 rounded-xl border-[color:var(--ledger-hairline)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)] font-bold text-xs shrink-0"
             >
-              {(username || currentRoleBadge.label || "CK").slice(0, 2).toUpperCase()}
+              {(username || (onOpenMobileSubMenu ? currentRoleBadge.label : "CK") || "CK").slice(0, 2).toUpperCase()}
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
+          <DropdownMenuContent align="end" className="w-56 rounded-xl">
             <DropdownMenuLabel className="space-y-0.5">
               <div className="text-xs font-bold text-[var(--ledger-ink)] truncate">
-                {username || currentRoleBadge.label}
+                {username || (onOpenMobileSubMenu ? currentRoleBadge.label : "Catatan Kerja")}
               </div>
               <div className="text-[11px] font-medium text-[var(--ledger-muted)]">
-                {currentRoleBadge.label} · {roleMeta.badge}
+                {onOpenMobileSubMenu ? `${currentRoleBadge.label} · ${roleMeta.badge}` : "Pengaturan Tampilan"}
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
+            {onOpenMobileSubMenu && (
+              <DropdownMenuItem onClick={onOpenMobileSubMenu} className="gap-2 cursor-pointer min-h-[38px]">
+                <LayoutGrid className="w-3.5 h-3.5 text-[var(--brand-accent-ink)]" />
+                <span>Semua Sub-Menu &amp; Fitur</span>
+              </DropdownMenuItem>
+            )}
             {staffId && onOpenTelegramConnect && (
-              <DropdownMenuItem onClick={onOpenTelegramConnect} className="gap-2 cursor-pointer">
+              <DropdownMenuItem onClick={onOpenTelegramConnect} className="gap-2 cursor-pointer min-h-[38px]">
                 <Send className="w-3.5 h-3.5" />
                 <span>{telegramConnected ? "Telegram Terhubung" : "Hubungkan Telegram"}</span>
               </DropdownMenuItem>
             )}
             {onOpenPasskeyManager && (
-              <DropdownMenuItem onClick={onOpenPasskeyManager} className="gap-2 cursor-pointer">
+              <DropdownMenuItem onClick={onOpenPasskeyManager} className="gap-2 cursor-pointer min-h-[38px]">
                 <Fingerprint className="w-3.5 h-3.5" />
                 <span>Sidik Jari / Passkey</span>
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onClick={onToggleDarkMode} className="gap-2 cursor-pointer">
+            <DropdownMenuItem onClick={onToggleDarkMode} className="gap-2 cursor-pointer min-h-[38px]">
               {isDarkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
               <span>{isDarkMode ? "Mode Terang" : "Mode Gelap"}</span>
             </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onClick={onLogout}
-              className="gap-2 text-[var(--signal-unpaid)] focus:text-[var(--signal-unpaid)] cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Keluar Akun</span>
-            </DropdownMenuItem>
+            {onLogout && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={onLogout}
+                  className="gap-2 text-[var(--signal-unpaid)] focus:text-[var(--signal-unpaid)] cursor-pointer min-h-[38px]"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Keluar Akun</span>
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
 

@@ -81,6 +81,7 @@ import {
   Receipt,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Trash2,
   Wallet,
   X,
@@ -278,7 +279,10 @@ export const UnpaidTab: React.FC<UnpaidTabProps> = ({
   // Batch selection & confirmation states
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [settleBankAccountId, setSettleBankAccountId] = useState<string>("");
-  const [isSuppliersExpanded, setIsSuppliersExpanded] = useState<boolean>(true);
+  const [isSuppliersExpanded, setIsSuppliersExpanded] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true
+  );
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [confirmSupplierGroup, setConfirmSupplierGroup] =
@@ -2139,39 +2143,93 @@ export const UnpaidTab: React.FC<UnpaidTabProps> = ({
               </div>
 
               {/* Row B: Integrated Search & Adaptive Filters */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-2 items-center">
-                <div className="xl:col-span-3 min-w-0">
-                  <InputGroup className="h-9 bg-[var(--ledger-surface)]">
-                    <InputGroupAddon align="inline-start" className="pl-2.5 pr-1">
-                      <Search className="size-3.5 text-[var(--ledger-muted)]" />
-                    </InputGroupAddon>
-                    <InputGroupInput
-                      value={search}
-                      onChange={(e) => {
-                        setSearch(e.target.value);
-                        setPage(1);
-                      }}
-                      placeholder="Cari barang, toko, no nota, atau catatan..."
-                      aria-label="Cari tagihan"
-                      className="h-9 text-xs"
-                    />
-                    {search.length > 0 && (
-                      <InputGroupAddon align="inline-end" className="pr-1.5">
-                        <InputGroupButton
-                          size="icon-xs"
-                          aria-label="Bersihkan kata kunci"
-                          onClick={() => {
-                            setSearch("");
-                            setPage(1);
-                          }}
-                        >
-                          <X className="size-3" />
-                        </InputGroupButton>
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 sm:hidden">
+                  <div className="flex-1 min-w-0">
+                    <InputGroup className="h-10 bg-[var(--ledger-canvas)]">
+                      <InputGroupAddon align="inline-start" className="pl-2.5 pr-1">
+                        <Search className="size-3.5 text-[var(--ledger-muted)]" />
                       </InputGroupAddon>
+                      <InputGroupInput
+                        value={search}
+                        onChange={(e) => {
+                          setSearch(e.target.value);
+                          setPage(1);
+                        }}
+                        placeholder="Cari barang, toko, no nota..."
+                        aria-label="Cari tagihan"
+                        className="h-10 text-xs"
+                      />
+                      {search.length > 0 && (
+                        <InputGroupAddon align="inline-end" className="pr-1.5">
+                          <InputGroupButton
+                            size="icon-xs"
+                            aria-label="Bersihkan kata kunci"
+                            onClick={() => {
+                              setSearch("");
+                              setPage(1);
+                            }}
+                          >
+                            <X className="size-3" />
+                          </InputGroupButton>
+                        </InputGroupAddon>
+                      )}
+                    </InputGroup>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMobileFiltersOpen((v) => !v)}
+                    aria-expanded={mobileFiltersOpen}
+                    className={cn(
+                      "ledger-press min-h-[40px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0",
+                      mobileFiltersOpen || selectedSupplierId !== null || periodMode !== "all"
+                        ? "border-[var(--brand-soft-border)] bg-[var(--brand-soft)] text-[var(--brand-soft-ink)]"
+                        : "border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] text-[var(--ledger-ink)]"
                     )}
-                  </InputGroup>
-                  <SearchMinCharHint query={search} />
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Filter</span>
+                  </button>
                 </div>
+
+                <div
+                  className={cn(
+                    "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-2 items-center",
+                    !mobileFiltersOpen && "hidden sm:grid"
+                  )}
+                >
+                  <div className="hidden sm:block xl:col-span-3 min-w-0">
+                    <InputGroup className="h-9 bg-[var(--ledger-surface)]">
+                      <InputGroupAddon align="inline-start" className="pl-2.5 pr-1">
+                        <Search className="size-3.5 text-[var(--ledger-muted)]" />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        value={search}
+                        onChange={(e) => {
+                          setSearch(e.target.value);
+                          setPage(1);
+                        }}
+                        placeholder="Cari barang, toko, no nota, atau catatan..."
+                        aria-label="Cari tagihan"
+                        className="h-9 text-xs"
+                      />
+                      {search.length > 0 && (
+                        <InputGroupAddon align="inline-end" className="pr-1.5">
+                          <InputGroupButton
+                            size="icon-xs"
+                            aria-label="Bersihkan kata kunci"
+                            onClick={() => {
+                              setSearch("");
+                              setPage(1);
+                            }}
+                          >
+                            <X className="size-3" />
+                          </InputGroupButton>
+                        </InputGroupAddon>
+                      )}
+                    </InputGroup>
+                    <SearchMinCharHint query={search} />
+                  </div>
 
                 <div className="xl:col-span-3">
                   <AdaptiveSelect
@@ -2288,19 +2346,20 @@ export const UnpaidTab: React.FC<UnpaidTabProps> = ({
                     )}
                   </Button>
 
-                  {hasActiveFilters && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={handleResetFilters}
-                      className="h-9 w-9 p-0 shrink-0 text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
-                      aria-label="Reset semua filter"
-                      title="Reset Filter"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                    </Button>
-                  )}
+                    {hasActiveFilters && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleResetFilters}
+                        className="h-9 w-9 p-0 shrink-0 text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
+                        aria-label="Reset semua filter"
+                        title="Reset Filter"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      </Button>
+                    )}
+                  </div>
                 </div>
               </div>
 

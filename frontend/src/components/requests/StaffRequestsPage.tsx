@@ -125,8 +125,67 @@ export const StaffRequestsPage: React.FC<StaffRequestsPageProps> = ({
         </Button>
       </div>
 
-      {/* Ringkasan Status Pengajuan */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      {/* Ringkasan Status Pengajuan: Compact 1-Row Strip di Mobile, 4 Kartu di Desktop */}
+      <div className="grid grid-cols-4 md:hidden rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] divide-x divide-[color:var(--ledger-hairline)] overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setActiveStatusTab(activeStatusTab === "PENDING" ? "ALL" : "PENDING")}
+          className={`px-2 py-2 text-left transition-colors ${
+            activeStatusTab === "PENDING" ? "signal-surface-dp" : ""
+          }`}
+        >
+          <span className="block text-[10px] font-semibold text-[var(--ledger-muted)] truncate">
+            Menunggu
+          </span>
+          <span className="block text-sm font-bold text-[var(--signal-dp)] tabular-nums mt-0.5">
+            {stats.pending}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveStatusTab(activeStatusTab === "APPROVED" ? "ALL" : "APPROVED")}
+          className={`px-2 py-2 text-left transition-colors ${
+            activeStatusTab === "APPROVED" ? "signal-surface-cleared" : ""
+          }`}
+        >
+          <span className="block text-[10px] font-semibold text-[var(--ledger-muted)] truncate">
+            Disetujui
+          </span>
+          <span className="block text-sm font-bold text-[var(--signal-cleared)] tabular-nums mt-0.5">
+            {stats.approved}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveStatusTab(activeStatusTab === "ORDERED" ? "ALL" : "ORDERED")}
+          className={`px-2 py-2 text-left transition-colors ${
+            activeStatusTab === "ORDERED" ? "bg-[var(--signal-transfer-soft)]" : ""
+          }`}
+        >
+          <span className="block text-[10px] font-semibold text-[var(--ledger-muted)] truncate">
+            Dipesan
+          </span>
+          <span className="block text-sm font-bold text-[var(--signal-transfer)] tabular-nums mt-0.5">
+            {stats.ordered}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveStatusTab(activeStatusTab === "RECEIVED" ? "ALL" : "RECEIVED")}
+          className={`px-2 py-2 text-left transition-colors ${
+            activeStatusTab === "RECEIVED" ? "signal-surface-talangan" : ""
+          }`}
+        >
+          <span className="block text-[10px] font-semibold text-[var(--ledger-muted)] truncate">
+            Diterima
+          </span>
+          <span className="block text-sm font-bold text-[var(--ledger-ink)] tabular-nums mt-0.5">
+            {stats.received + stats.fulfilled}
+          </span>
+        </button>
+      </div>
+
+      <div className="hidden md:grid md:grid-cols-4 gap-3">
         <Card
           onClick={() => setActiveStatusTab("PENDING")}
           className={`p-4 rounded-xl border cursor-pointer transition-all ${
@@ -227,8 +286,8 @@ export const StaffRequestsPage: React.FC<StaffRequestsPageProps> = ({
       </div>
 
       {/* Filter & Pencarian */}
-      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-white dark:bg-zinc-900 p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
+      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5 bg-[var(--ledger-surface)] p-2.5 sm:p-3.5 rounded-xl border border-[color:var(--ledger-hairline)]">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           {[
             { id: "ALL", label: "Semua" },
             { id: "DRAFT", label: stats.draft > 0 ? `Draft (${stats.draft})` : "Draft" },
@@ -244,8 +303,8 @@ export const StaffRequestsPage: React.FC<StaffRequestsPageProps> = ({
               onClick={() => setActiveStatusTab(tab.id)}
               className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 ${
                 activeStatusTab === tab.id
-                  ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
-                  : "text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                  ? "bg-[var(--ledger-ink)] text-[var(--ledger-surface)]"
+                  : "text-[var(--ledger-muted)] hover:bg-[var(--ledger-recessed)] hover:text-[var(--ledger-ink)]"
               }`}
             >
               {tab.label}
@@ -325,17 +384,24 @@ export const StaffRequestsPage: React.FC<StaffRequestsPageProps> = ({
             </Button>
           </div>
         ) : (
-          requests.map((req) => (
-            <RequestCard
-              key={req.id}
-              request={req}
-              isExpanded={expandedRequests[req.id] ?? true}
-              onToggleExpand={() =>
-                setExpandedRequests((prev) => ({
-                  ...prev,
-                  [req.id]: !(prev[req.id] ?? true),
-                }))
-              }
+          requests.map((req) => {
+            const defaultExpanded =
+              req.status === "DRAFT" || req.status === "PENDING"
+                ? typeof window !== "undefined"
+                  ? window.innerWidth >= 768
+                  : false
+                : false;
+            return (
+              <RequestCard
+                key={req.id}
+                request={req}
+                isExpanded={expandedRequests[req.id] ?? defaultExpanded}
+                onToggleExpand={() =>
+                  setExpandedRequests((prev) => ({
+                    ...prev,
+                    [req.id]: !(prev[req.id] ?? defaultExpanded),
+                  }))
+                }
               isSubmittingDraft={submitDraftMutation.isPending}
               onSubmitDraft={(r) => submitDraftMutation.mutate(r.id)}
               onViewDetail={(r) => setSelectedDetailId(r.id)}
@@ -348,9 +414,10 @@ export const StaffRequestsPage: React.FC<StaffRequestsPageProps> = ({
                   deleteMutation.mutate(r.id);
                 }
               }}
-              onDuplicate={handleDuplicateRequest}
-            />
-          ))
+                onDuplicate={handleDuplicateRequest}
+              />
+            );
+          })
         )}
         </div>
       </SearchHighlightProvider>

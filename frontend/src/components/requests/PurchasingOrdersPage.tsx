@@ -535,7 +535,59 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
       </div>
 
       {/* Ringkasan Antrean Purchasing */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      {/* Ringkasan Purchasing: Compact 1-Row Strip di Mobile, 4 Kartu di Desktop */}
+      <div className="grid grid-cols-4 md:hidden rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-surface)] divide-x divide-[color:var(--ledger-hairline)] overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setGroupFilter(groupFilter === "UNASSIGNED" ? "ALL" : "UNASSIGNED")}
+          className={`px-2 py-2 text-left ${groupFilter === "UNASSIGNED" ? "signal-surface-dp" : ""}`}
+        >
+          <span className="block text-[10px] font-semibold text-[var(--ledger-muted)] truncate">
+            Tanpa Toko
+          </span>
+          <span className="block text-sm font-bold text-[var(--signal-dp)] tabular-nums mt-0.5">
+            {summary.unassignedCount}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setGroupFilter(groupFilter === "PENDING" ? "ALL" : "PENDING")}
+          className={`px-2 py-2 text-left ${groupFilter === "PENDING" ? "signal-surface-cleared" : ""}`}
+        >
+          <span className="block text-[10px] font-semibold text-[var(--ledger-muted)] truncate">
+            Siap WA
+          </span>
+          <span className="block text-sm font-bold text-[var(--signal-cleared)] tabular-nums mt-0.5">
+            {summary.readyPendingCount}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            setGroupFilter(groupFilter === "WAITING_INVOICE" ? "ALL" : "WAITING_INVOICE")
+          }
+          className={`px-2 py-2 text-left ${
+            groupFilter === "WAITING_INVOICE" ? "signal-surface-dp" : ""
+          }`}
+        >
+          <span className="block text-[10px] font-semibold text-[var(--ledger-muted)] truncate">
+            Tunggu Inv
+          </span>
+          <span className="block text-sm font-bold text-[var(--signal-dp)] tabular-nums mt-0.5">
+            {summary.waitingInvoiceCount}
+          </span>
+        </button>
+        <div className="px-2 py-2">
+          <span className="block text-[10px] font-semibold text-[var(--ledger-muted)] truncate">
+            Estimasi
+          </span>
+          <span className="block text-xs font-bold text-[var(--ledger-ink)] tabular-nums truncate mt-0.5">
+            {summary.totalEstimated > 0 ? formatRupiahCompact(summary.totalEstimated) : "Rp 0"}
+          </span>
+        </div>
+      </div>
+
+      <div className="hidden md:grid md:grid-cols-4 gap-3">
         <Card
           onClick={() => setGroupFilter("UNASSIGNED")}
           className={`p-4 rounded-xl border cursor-pointer transition-all ${
@@ -618,7 +670,7 @@ export const PurchasingOrdersPage: React.FC<PurchasingOrdersPageProps> = ({
       </div>
 
       {/* Filter Bar */}
-      <div className="flex items-center gap-1.5 overflow-x-auto bg-white dark:bg-zinc-900 p-3 rounded-xl border border-zinc-200 dark:border-zinc-800">
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar bg-[var(--ledger-surface)] p-2.5 rounded-xl border border-[color:var(--ledger-hairline)]">
         {[
           { id: "ALL", label: "Semua Kelompok" },
           { id: "UNASSIGNED", label: "Belum Ada Supplier" },
