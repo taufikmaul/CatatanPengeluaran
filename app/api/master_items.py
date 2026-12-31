@@ -453,6 +453,7 @@ async def update_master_item(
 
     # Sinkronisasi order/transaksi yang terhubung ke produk ini
     from app.models.expense import Expense
+    from app.services.asset_service import sync_expense_to_fixed_assets
     from sqlalchemy import or_
 
     exp_query = select(Expense).where(
@@ -464,7 +465,9 @@ async def update_master_item(
     exp_res = await db.execute(exp_query)
     linked_expenses = exp_res.scalars().all()
 
+    asset_sync_targets: list[Expense] = []
     for exp in linked_expenses:
+        old_cat_lower = (exp.category or "").strip().lower()
         exp.master_item_id = item.id
         if name_changed and new_name:
             exp.item_name = new_name
@@ -472,6 +475,14 @@ async def update_master_item(
         if category_changed and exp.category != "Tukar Cash":
             exp.category = item.category
             exp.sheets_synced = False
+            new_cat_lower = (exp.category or "").strip().lower()
+            if old_cat_lower == "asset" or new_cat_lower == "asset":
+                asset_sync_targets.append(exp)
+
+    if asset_sync_targets:
+        await db.flush()
+        for exp in asset_sync_targets:
+            await sync_expense_to_fixed_assets(db, exp, actor="dashboard:master_item_update")
 
     await db.commit()
     await db.refresh(item, ["packagings"])

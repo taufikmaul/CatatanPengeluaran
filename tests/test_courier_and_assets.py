@@ -365,3 +365,82 @@ async def test_manual_asset_qty_and_sequential_split(db, client, auth_cookies):
     summary = lst.json()["summary"]
     assert summary["total_assets"] == 4
     assert summary["total_qty"] == 9.0
+
+
+@pytest.mark.asyncio
+async def test_master_item_category_change_and_sync_removes_stale_asset(db, client, auth_cookies):
+    client.cookies.update(auth_cookies)
+
+    # 1. Buat master item berkategori Asset dan transaksi Asset tertaut
+    mi_res = await client.post("/api/v1/master-items", json={
+        "item_name": "Biskuit Hatari Test",
+        "category": "Asset",
+        "satuan_beli": "Pcs",
+        "tipe_satuan": "tunggal",
+    })
+    assert mi_res.status_code in (200, 201), mi_res.text
+    mi_id = mi_res.json()["id"]
+
+    exp_res = await client.post("/api/v1/expenses", json={
+        "expense_date": "2026-12-22",
+        "supplier": "Toko Bahan",
+        "item_name": "Biskuit Hatari Test",
+        "qty": 1,
+        "unit": "Pcs",
+        "category": "Asset",
+        "unit_price": 50000,
+        "total_price": 50000,
+        "pay_method": "Tunai",
+        "pay_status": "Lunas",
+        "master_item_id": mi_id,
+    })
+    assert exp_res.status_code == 201, exp_res.text
+    exp_id = exp_res.json()["id"]
+
+    # Pastikan masuk ke fixed_assets
+    before = (await db.execute(select(FixedAsset).where(FixedAsset.expense_id == exp_id))).scalar_one_or_none()
+    assert before is not None
+
+    # 2. Ubah kategori master item dari Asset -> Bahan Kue
+    upd_mi = await client.put(f"/api/v1/master-items/{mi_id}", json={
+        "category": "Bahan Kue",
+    })
+    assert upd_mi.status_code == 200, upd_mi.text
+
+    # Transaksi & fixed_assets harus ikut tersinkron (aset terhapus otomatis)
+    after = (await db.execute(select(FixedAsset).where(FixedAsset.expense_id == exp_id))).scalar_one_or_none()
+    assert after is None
+
+    # 3. Pastikan sync_existing_asset_expenses juga membersihkan stale row historis
+    stale_exp = Expense(
+        expense_date=date(2026, 12, 20),
+        supplier="Toko Bahan",
+        item_name="Tepung Terigu Stale",
+        qty=Decimal("1"),
+        unit="Pcs",
+        category="Bahan Kue",
+        unit_price=Decimal("25000"),
+        total_price=Decimal("25000"),
+        pay_method="Tunai",
+        pay_status="Lunas",
+    )
+    db.add(stale_exp)
+    await db.flush()
+    stale_asset = FixedAsset(
+        asset_code="AST-2026-0099",
+        qr_token="stale_tok_99",
+        name="Tepung Terigu Stale",
+        expense_id=stale_exp.id,
+        purchase_date=date(2026, 12, 20),
+        depreciation_start_date=date(2026, 12, 20),
+        acquisition_cost=Decimal("25000"),
+        capitalization_status="expensed_low_value",
+        depreciation_method="immediate_expense",
+    )
+    db.add(stale_asset)
+    await db.flush()
+
+    sync_res = await sync_existing_asset_expenses(db, actor="test")
+    assert sync_res["removed_stale_assets"] == 1
+    still_there = (await db.execute(select(FixedAsset).where(FixedAsset.id == stale_asset.id))).scalar_one_or_none()
+    assert still_there is None

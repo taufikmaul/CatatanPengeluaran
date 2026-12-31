@@ -2140,6 +2140,7 @@ async def sync_existing_expenses_to_master(db: AsyncSession) -> dict:
     all_expenses = result.scalars().all()
 
     updated_items = []
+    asset_sync_targets: list[Expense] = []
     for exp in all_expenses:
         raw_name = (exp.item_name or "").strip()
         if not raw_name:
@@ -2175,9 +2176,12 @@ async def sync_existing_expenses_to_master(db: AsyncSession) -> dict:
             changed = True
 
         if exp.category != "Tukar Cash" and matched.category and exp.category != matched.category:
+            old_cat_lower = (exp.category or "").strip().lower()
             exp.category = matched.category
             exp.sheets_synced = False
             changed = True
+            if old_cat_lower == "asset" or (exp.category or "").strip().lower() == "asset":
+                asset_sync_targets.append(exp)
 
         # Normalisasi satuan transaksi ke data master secara in-memory
         if exp.unit:
@@ -2222,6 +2226,11 @@ async def sync_existing_expenses_to_master(db: AsyncSession) -> dict:
                 await db.flush()
 
     await db.flush()
+    if asset_sync_targets:
+        from app.services.asset_service import sync_expense_to_fixed_assets
+        for exp in asset_sync_targets:
+            await sync_expense_to_fixed_assets(db, exp, actor="system:master_item_sync")
+        await db.flush()
     return {
         "matched_count": len(updated_items),
         "updated_items": updated_items[:50],
@@ -3304,16 +3313,28 @@ async def merge_master_items(
     )
 
     reassigned_count = 0
+    asset_sync_targets: list[Expense] = []
     for exp in expenses:
         orig_name = exp.item_name
+        old_cat_lower = (exp.category or "").strip().lower()
         exp.master_item_id = target.id
         if update_expenses:
             exp.notes = append_original_name_to_notes(orig_name, final_name, exp.notes)
             exp.item_name = final_name
             if target_category and exp.category != "Tukar Cash":
                 exp.category = target_category
+                if old_cat_lower != (exp.category or "").strip().lower() and (
+                    old_cat_lower == "asset" or (exp.category or "").strip().lower() == "asset"
+                ):
+                    asset_sync_targets.append(exp)
         exp.sheets_synced = False
         reassigned_count += 1
+
+    if asset_sync_targets:
+        from app.services.asset_service import sync_expense_to_fixed_assets
+        await db.flush()
+        for exp in asset_sync_targets:
+            await sync_expense_to_fixed_assets(db, exp, actor="system:master_item_merge")
 
     # 6. PENTING: Untuk menghindari pelanggaran unique constraint `ix_master_items_item_name` di Postgres
     # ketika `final_name` sama persis dengan salah satu nama item sumber:

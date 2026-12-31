@@ -5707,8 +5707,12 @@ async def sync_changed_expenses_delta(
                     exp.master_item_id = matched.id
                     changed = True
                     if matched.category and exp.category in (None, "", "Operasional"):
+                        old_cat_lower = (exp.category or "").strip().lower()
                         exp.category = matched.category
                         changed = True
+                        if old_cat_lower == "asset" or (exp.category or "").strip().lower() == "asset":
+                            from app.services.asset_service import sync_expense_to_fixed_assets
+                            await sync_expense_to_fixed_assets(db, exp, actor="system:auto_sync")
                     # Turunan isi
                     deriv = extract_derivative(exp.item_name) or extract_derivative(exp.notes or "")
                     if deriv:

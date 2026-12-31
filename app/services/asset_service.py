@@ -520,7 +520,44 @@ async def sync_existing_asset_expenses(
     db: AsyncSession,
     actor: str = "system",
 ) -> dict[str, Any]:
-    """Backfill transaksi kategori 'Asset' yang belum masuk ke inventaris fixed_assets."""
+    """Backfill transaksi kategori 'Asset' yang belum masuk ke inventaris fixed_assets sekaligus bersihkan aset stale yang kategorinya sudah berubah."""
+    from app.models.storage_rack import StorageRack
+
+    # 1. Bersihkan aset yang expense-nya sudah bukan kategori 'Asset' (aman: lewati yang punya maintenance / tertaut rak)
+    stale_res = await db.execute(
+        select(FixedAsset, Expense.category)
+        .options(selectinload(FixedAsset.maintenances))
+        .join(Expense, FixedAsset.expense_id == Expense.id)
+        .where(func.lower(Expense.category) != "asset")
+    )
+    rack_linked_ids_res = await db.execute(
+        select(StorageRack.fixed_asset_id).where(StorageRack.fixed_asset_id.is_not(None))
+    )
+    rack_linked_ids = {row[0] for row in rack_linked_ids_res.fetchall()}
+
+    removed_stale_assets = 0
+    skipped_linked_assets = 0
+    for ast, new_cat in stale_res.all():
+        if ast.maintenances or ast.id in rack_linked_ids:
+            skipped_linked_assets += 1
+            continue
+        await record_asset_log(
+            db,
+            action="DELETE_BY_CATEGORY_CHANGE",
+            asset_id=None,
+            actor=actor,
+            details={
+                "asset_code": ast.asset_code,
+                "expense_id": ast.expense_id,
+                "new_category": new_cat,
+            },
+        )
+        await db.delete(ast)
+        removed_stale_assets += 1
+    if removed_stale_assets:
+        await db.flush()
+
+    # 2. Backfill transaksi kategori 'Asset' yang belum tercatat
     existing_exp_ids_res = await db.execute(
         select(FixedAsset.expense_id).where(FixedAsset.expense_id.is_not(None))
     )
@@ -543,11 +580,20 @@ async def sync_existing_asset_expenses(
             synced_expenses += 1
             created_assets += len(created)
 
+    msg = f"Berhasil menyinkronkan {synced_expenses} transaksi Asset menjadi {created_assets} unit inventaris"
+    if removed_stale_assets:
+        msg += f" dan menghapus {removed_stale_assets} aset yang kategorinya sudah berubah"
+    if skipped_linked_assets:
+        msg += f" ({skipped_linked_assets} dilewati karena tertaut rak/maintenance)"
+    msg += "."
+
     return {
         "ok": True,
         "synced_expenses": synced_expenses,
         "created_assets": created_assets,
-        "message": f"Berhasil menyinkronkan {synced_expenses} transaksi Asset menjadi {created_assets} unit inventaris.",
+        "removed_stale_assets": removed_stale_assets,
+        "skipped_linked_assets": skipped_linked_assets,
+        "message": msg,
     }
 
 
