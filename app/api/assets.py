@@ -164,10 +164,18 @@ async def create_asset_endpoint(
 ):
     """Tambah data inventaris aset secara manual."""
     actor = f"dashboard:{get_current_role(request)}"
-    ast = await asset_service.create_manual_asset(db, payload.model_dump(), actor=actor)
+    created_assets = await asset_service.create_manual_asset_units(db, payload.model_dump(), actor=actor)
     await db.commit()
-    detail = await asset_service.get_asset_detail(db, asset_id=ast.id, include_financial=True)
-    return {"ok": True, "asset": detail}
+    details = [
+        await asset_service.get_asset_detail(db, asset_id=a.id, include_financial=True)
+        for a in created_assets
+    ]
+    return {
+        "ok": True,
+        "asset": details[0],
+        "assets": details,
+        "created_count": len(details),
+    }
 
 
 @router.get("/{asset_id}", dependencies=[Depends(require_roles("admin", "manager", "accountant", "admin_input", "warehouse", "purchasing", "staff"))])

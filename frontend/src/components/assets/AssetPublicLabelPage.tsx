@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getAssetByQrToken, addAssetMaintenance } from "@/lib/api";
-import { formatDateId, formatRupiah, toIsoDate } from "@/lib/formatters";
+import { formatDateId, formatQty, formatRupiah, toIsoDate } from "@/lib/formatters";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -141,6 +141,11 @@ export const AssetPublicLabelPage: React.FC<AssetPublicLabelPageProps> = ({
               <Badge variant="outline" className="text-xs border-slate-300 text-slate-700">
                 {asset.asset_group}
               </Badge>
+              {Number(asset.qty_in_lot ?? 1) > 1 && (
+                <Badge variant="outline" className="text-xs border-slate-300 text-slate-800 tabular-nums">
+                  Qty: {formatQty(asset.qty_in_lot)}
+                </Badge>
+              )}
               <Badge
                 variant="outline"
                 className={`text-xs ${

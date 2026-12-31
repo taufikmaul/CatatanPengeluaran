@@ -95,9 +95,19 @@ async def _generate_next_asset_code(db: AsyncSession, year: int) -> str:
     max_seq = 0
     for (code,) in res.fetchall():
         tail = str(code)[len(prefix):]
-        if tail.isdigit():
-            max_seq = max(max_seq, int(tail))
+        # Dukung kode tunggal (AST-2026-0001) maupun kode lot berurut (AST-2026-0001-01)
+        m = re.match(r"^(\d+)(?:-\d+)?$", tail)
+        if m:
+            max_seq = max(max_seq, int(m.group(1)))
     return f"{prefix}{max_seq + 1:04d}"
+
+
+def _format_lot_unit_code(base_code: str, unit_index: int, total_units: int) -> str:
+    """Bentuk kode aset berurut untuk aset yang memiliki lebih dari 1 unit (mis. AST-2026-0001-01)."""
+    if total_units <= 1:
+        return base_code
+    width = max(2, len(str(total_units)))
+    return f"{base_code}-{unit_index:0{width}d}"
 
 
 async def _generate_unique_qr_token(db: AsyncSession) -> str:
@@ -401,6 +411,7 @@ async def sync_expense_to_fixed_assets(
     units_count = qty_int if should_split else 1
     created_assets: list[FixedAsset] = []
     now = datetime.now(timezone.utc).replace(tzinfo=None)
+    base_asset_code = await _generate_next_asset_code(db, p_date.year)
 
     for u_idx in range(1, units_count + 1):
         if should_split:
@@ -417,7 +428,7 @@ async def sync_expense_to_fixed_assets(
         dep_method = "straight_line" if is_cap else "immediate_expense"
         dep_life = resolved_life
 
-        asset_code = await _generate_next_asset_code(db, p_date.year)
+        asset_code = _format_lot_unit_code(base_asset_code, u_idx, units_count)
         qr_token = await _generate_unique_qr_token(db)
 
         ast = FixedAsset(
@@ -839,11 +850,13 @@ async def list_assets(
     warranty_expiring_count = 0
     upcoming_service_count = 0
     active_count = 0
+    total_qty = 0.0
 
     for a in all_assets:
         dep = calculate_asset_depreciation(a, y, m)
         if a.status not in ("Dihapuskan", "Dijual"):
             active_count += 1
+            total_qty += float(a.qty_in_lot or 1)
         if a.capitalization_status == "capitalized":
             capitalized_count += 1
             total_acquisition += dep["gross_balance_sheet_cost"]
@@ -876,6 +889,7 @@ async def list_assets(
         "summary": {
             "total_assets": len(all_assets),
             "active_assets": active_count,
+            "total_qty": round(total_qty, 2),
             "capitalized_count": capitalized_count,
             "low_value_count": low_value_count,
             "total_acquisition_cost": round(total_acquisition, 2),
@@ -932,16 +946,25 @@ async def get_asset_detail(
     return data
 
 
-async def create_manual_asset(
+async def create_manual_asset_units(
     db: AsyncSession,
     payload: dict[str, Any],
     actor: str = "admin",
-) -> FixedAsset:
+) -> list[FixedAsset]:
+    """Buat 1 baris aset manual atau pecah jadi N baris berurut (AST-YYYY-XXXX-01..0N) bila split_units=True."""
     threshold, default_life = _get_threshold_and_life()
     p_date = payload.get("purchase_date") or date.today()
-    acq_cost = Decimal(str(payload.get("acquisition_cost") or 0))
-    if acq_cost < 0:
+    acq_cost_total = Decimal(str(payload.get("acquisition_cost") or 0))
+    if acq_cost_total < 0:
         raise HTTPException(status_code=400, detail="Nilai perolehan aset tidak boleh negatif.")
+
+    qty_raw = Decimal(str(payload.get("qty_in_lot") or 1))
+    if qty_raw <= 0:
+        raise HTTPException(status_code=400, detail="Qty aset harus lebih dari 0.")
+
+    split_units = bool(payload.get("split_units", False))
+    qty_int = int(qty_raw)
+    should_split = split_units and qty_raw == Decimal(qty_int) and 1 < qty_int <= 50
 
     name = str(payload.get("name") or "").strip()
     if not name:
@@ -953,62 +976,112 @@ async def create_manual_asset(
         _add_months(p_date, warranty_months) if warranty_months > 0 else None
     )
 
-    cap_override = payload.get("capitalization_status")
-    is_overridden = bool(payload.get("is_capitalization_overridden", False))
-    if cap_override in ("capitalized", "expensed_low_value"):
-        cap_status = cap_override
-        is_overridden = True
-    else:
-        cap_status = "capitalized" if acq_cost >= threshold else "expensed_low_value"
-
-    dep_method = payload.get("depreciation_method") or (
-        "straight_line" if cap_status == "capitalized" else "immediate_expense"
-    )
-    life_months = int(payload.get("useful_life_months") or (
-        ASSET_GROUP_DEFAULT_LIFE.get(asset_group, default_life) if cap_status == "capitalized" else 0
-    ))
-
+    salvage_total = Decimal(str(payload.get("salvage_value") or 0))
+    units_count = qty_int if should_split else 1
+    unit_cost_est = (acq_cost_total / Decimal(units_count)).quantize(Decimal("0.01"))
+    unit_salvage_est = (salvage_total / Decimal(units_count)).quantize(Decimal("0.01"))
+    base_code = await _generate_next_asset_code(db, p_date.year)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    ast = FixedAsset(
-        asset_code=await _generate_next_asset_code(db, p_date.year),
-        qr_token=await _generate_unique_qr_token(db),
-        name=name,
-        asset_group=asset_group,
-        brand_model=str(payload.get("brand_model") or "").strip(),
-        serial_number=str(payload.get("serial_number") or "").strip(),
-        expense_id=payload.get("expense_id"),
-        supplier_id=payload.get("supplier_id"),
-        vendor_name=str(payload.get("vendor_name") or "-").strip() or "-",
-        location=str(payload.get("location") or "Dapur Produksi").strip() or "Dapur Produksi",
-        pic_name=str(payload.get("pic_name") or "-").strip() or "-",
-        condition=str(payload.get("condition") or "Baik").strip() or "Baik",
-        status=str(payload.get("status") or "Aktif").strip() or "Aktif",
-        purchase_date=p_date,
-        warranty_months=warranty_months,
-        warranty_expiry_date=warranty_exp,
-        warranty_notes=str(payload.get("warranty_notes") or "").strip(),
-        acquisition_cost=acq_cost,
-        salvage_value=Decimal(str(payload.get("salvage_value") or 0)),
-        useful_life_months=life_months if cap_status == "capitalized" else 0,
-        depreciation_method=dep_method,
-        capitalization_status=cap_status,
-        is_capitalization_overridden=is_overridden,
-        depreciation_start_date=payload.get("depreciation_start_date") or p_date,
-        notes=str(payload.get("notes") or "").strip(),
-        created_at=now,
-        updated_at=now,
-    )
-    db.add(ast)
+    created: list[FixedAsset] = []
+
+    for u_idx in range(1, units_count + 1):
+        if should_split:
+            unit_cost = (
+                unit_cost_est
+                if u_idx < units_count
+                else (acq_cost_total - unit_cost_est * (units_count - 1))
+            )
+            unit_salvage = (
+                unit_salvage_est
+                if u_idx < units_count
+                else (salvage_total - unit_salvage_est * (units_count - 1))
+            )
+            unit_qty = Decimal("1")
+            unit_name = f"{name} (#{u_idx})"
+        else:
+            unit_cost = acq_cost_total
+            unit_salvage = salvage_total
+            unit_qty = qty_raw
+            unit_name = name
+
+        cap_override = payload.get("capitalization_status")
+        is_overridden = bool(payload.get("is_capitalization_overridden", False))
+        if cap_override in ("capitalized", "expensed_low_value"):
+            cap_status = cap_override
+            is_overridden = True
+        else:
+            cap_status = "capitalized" if unit_cost >= threshold else "expensed_low_value"
+
+        dep_method = payload.get("depreciation_method") or (
+            "straight_line" if cap_status == "capitalized" else "immediate_expense"
+        )
+        life_months = int(
+            payload.get("useful_life_months")
+            or (
+                ASSET_GROUP_DEFAULT_LIFE.get(asset_group, default_life)
+                if cap_status == "capitalized"
+                else 0
+            )
+        )
+
+        ast = FixedAsset(
+            asset_code=_format_lot_unit_code(base_code, u_idx, units_count),
+            qr_token=await _generate_unique_qr_token(db),
+            name=unit_name,
+            asset_group=asset_group,
+            brand_model=str(payload.get("brand_model") or "").strip(),
+            serial_number=str(payload.get("serial_number") or "").strip(),
+            expense_id=payload.get("expense_id"),
+            unit_index=u_idx,
+            qty_in_lot=unit_qty,
+            supplier_id=payload.get("supplier_id"),
+            vendor_name=str(payload.get("vendor_name") or "-").strip() or "-",
+            location=str(payload.get("location") or "Dapur Produksi").strip() or "Dapur Produksi",
+            pic_name=str(payload.get("pic_name") or "-").strip() or "-",
+            condition=str(payload.get("condition") or "Baik").strip() or "Baik",
+            status=str(payload.get("status") or "Aktif").strip() or "Aktif",
+            purchase_date=p_date,
+            warranty_months=warranty_months,
+            warranty_expiry_date=warranty_exp,
+            warranty_notes=str(payload.get("warranty_notes") or "").strip(),
+            acquisition_cost=unit_cost,
+            salvage_value=unit_salvage,
+            useful_life_months=life_months if cap_status == "capitalized" else 0,
+            depreciation_method=dep_method,
+            capitalization_status=cap_status,
+            is_capitalization_overridden=is_overridden,
+            depreciation_start_date=payload.get("depreciation_start_date") or p_date,
+            notes=str(payload.get("notes") or "").strip(),
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(ast)
+        await db.flush()
+        await record_asset_log(
+            db,
+            action="CREATE_MANUAL",
+            asset_id=ast.id,
+            actor=actor,
+            details={
+                "asset_code": ast.asset_code,
+                "acquisition_cost": float(unit_cost),
+                "qty_in_lot": float(unit_qty),
+                "split_units": should_split,
+            },
+        )
+        created.append(ast)
+
     await db.flush()
-    await record_asset_log(
-        db,
-        action="CREATE_MANUAL",
-        asset_id=ast.id,
-        actor=actor,
-        details={"asset_code": ast.asset_code, "acquisition_cost": float(acq_cost)},
-    )
-    await db.flush()
-    return ast
+    return created
+
+
+async def create_manual_asset(
+    db: AsyncSession,
+    payload: dict[str, Any],
+    actor: str = "admin",
+) -> FixedAsset:
+    created = await create_manual_asset_units(db, payload, actor=actor)
+    return created[0]
 
 
 async def update_asset(
@@ -1032,8 +1105,10 @@ async def update_asset(
         if val is None or not hasattr(ast, field):
             continue
         old_val = getattr(ast, field)
-        if field in ("acquisition_cost", "salvage_value"):
+        if field in ("acquisition_cost", "salvage_value", "qty_in_lot"):
             val = Decimal(str(val))
+            if field == "qty_in_lot" and val <= 0:
+                raise HTTPException(status_code=400, detail="Qty aset harus lebih dari 0.")
         if str(old_val) != str(val):
             changes[field] = {
                 "old": float(old_val) if isinstance(old_val, Decimal) else str(old_val),
@@ -1207,8 +1282,9 @@ async def bulk_create_assets(
             skipped += 1
             continue
         try:
-            ast = await create_manual_asset(db, item, actor=actor)
-            created.append(serialize_asset(ast, include_financial=True))
+            created_units = await create_manual_asset_units(db, item, actor=actor)
+            for ast in created_units:
+                created.append(serialize_asset(ast, include_financial=True))
         except HTTPException as exc:
             skipped += 1
             errors.append(f"Baris {idx} ({name}): {exc.detail}")
@@ -1230,6 +1306,7 @@ def generate_asset_csv_template() -> str:
     return build_csv_template([
         "Nama Aset",
         "Kelompok Aset",
+        "Qty",
         "Merk / Model",
         "Nomor Seri",
         "Tanggal Perolehan",
@@ -1267,6 +1344,7 @@ async def import_assets_from_csv(
 
     idx_name = col_lookup(headers, "nama aset", "asset_name", "nama barang", "name", "nama")
     idx_group = col_lookup(headers, "kelompok aset", "kelompok", "asset_group", "group")
+    idx_qty = col_lookup(headers, "qty", "jumlah", "qty_in_lot", "kuantitas")
     idx_brand = col_lookup(headers, "merk / model", "merk", "brand", "model", "brand_model")
     idx_sn = col_lookup(headers, "nomor seri", "no seri", "serial_number", "sn", "serial")
     idx_date = col_lookup(headers, "tanggal perolehan", "tgl perolehan", "tanggal beli", "purchase_date", "tanggal")
@@ -1293,6 +1371,9 @@ async def import_assets_from_csv(
             continue
 
         p_date = parse_date_cell(get_cell(row, idx_date), default=date.today()) or date.today()
+        qty_val = parse_number_cell(get_cell(row, idx_qty), default=1.0)
+        if qty_val <= 0:
+            qty_val = 1.0
         acq_cost = max(0.0, parse_number_cell(get_cell(row, idx_cost), default=0.0))
         salvage = max(0.0, parse_number_cell(get_cell(row, idx_salvage), default=0.0))
         life_raw = int(parse_number_cell(get_cell(row, idx_life), default=0.0))
@@ -1301,6 +1382,7 @@ async def import_assets_from_csv(
         items_payload.append({
             "name": name,
             "asset_group": get_cell(row, idx_group) or None,
+            "qty_in_lot": qty_val,
             "brand_model": get_cell(row, idx_brand),
             "serial_number": get_cell(row, idx_sn),
             "purchase_date": p_date,

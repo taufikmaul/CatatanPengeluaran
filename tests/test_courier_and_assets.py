@@ -171,12 +171,20 @@ async def test_asset_auto_sync_reanalyze_qr_and_accounting(db, client, auth_cook
     assert assets_data["summary"]["capitalized_count"] == 2
     assert assets_data["summary"]["low_value_count"] == 1
 
-    chiller_assets = [a for a in assets_data["items"] if a["expense_id"] == big_exp_id]
+    chiller_assets = sorted(
+        [a for a in assets_data["items"] if a["expense_id"] == big_exp_id],
+        key=lambda x: x["asset_code"],
+    )
     assert len(chiller_assets) == 2
+    assert [a["asset_code"] for a in chiller_assets] == ["AST-2026-0001-01", "AST-2026-0001-02"]
     first_chiller = chiller_assets[0]
-    assert first_chiller["asset_code"].startswith("AST-2026-")
+    assert first_chiller["qty_in_lot"] == 1.0
     assert first_chiller["acquisition_cost"] == 2400000.0
     assert first_chiller["monthly_depreciation"] == 100000.0  # 2.400.000 / 24 bln
+
+    small_asset = next(a for a in assets_data["items"] if a["expense_id"] != big_exp_id)
+    assert small_asset["asset_code"] == "AST-2026-0002"
+    assert assets_data["summary"]["total_qty"] == 3.0
 
     # 3. Verifikasi Laporan Akuntansi SAK EMKM (Oktober & November 2026)
     rep_oct = await get_accounting_report(db, 2026, 10)
@@ -308,3 +316,52 @@ async def test_sync_existing_asset_expenses_backfill(db):
 
     dep = calculate_asset_depreciation(ast, 2026, 10)
     assert dep["accumulated_depreciation"] > 0
+
+
+@pytest.mark.asyncio
+async def test_manual_asset_qty_and_sequential_split(db, client, auth_cookies):
+    client.cookies.update(auth_cookies)
+
+    # 1. Tambah manual 3 unit dipecah dengan kode dasar sama + suffix urut -01..-03
+    res_split = await client.post("/api/v1/assets", json={
+        "name": "Mixer Planetary 10L",
+        "asset_group": "Mesin & Peralatan Dapur",
+        "qty_in_lot": 3,
+        "split_units": True,
+        "acquisition_cost": 10000000,
+        "purchase_date": "2026-12-01",
+        "location": "Dapur Produksi",
+    })
+    assert res_split.status_code == 201, res_split.text
+    split_data = res_split.json()
+    assert split_data["created_count"] == 3
+    codes = [a["asset_code"] for a in split_data["assets"]]
+    assert codes == ["AST-2026-0001-01", "AST-2026-0001-02", "AST-2026-0001-03"]
+    assert all(a["qty_in_lot"] == 1.0 for a in split_data["assets"])
+    assert round(sum(a["acquisition_cost"] for a in split_data["assets"]), 2) == 10000000.0
+
+    # 2. Tambah manual 5 unit dalam 1 baris (tidak dipecah) -> base code lanjut ke 0002
+    res_lot = await client.post("/api/v1/assets", json={
+        "name": "Loyang Kotak 20x20",
+        "asset_group": "Perlengkapan Kecil",
+        "qty_in_lot": 5,
+        "split_units": False,
+        "acquisition_cost": 250000,
+        "purchase_date": "2026-12-02",
+        "location": "Dapur Produksi",
+    })
+    assert res_lot.status_code == 201, res_lot.text
+    lot_asset = res_lot.json()["asset"]
+    assert lot_asset["asset_code"] == "AST-2026-0002"
+    assert lot_asset["qty_in_lot"] == 5.0
+
+    # 3. Update qty_in_lot pada baris lot & cek summary.total_qty
+    upd = await client.put(f"/api/v1/assets/{lot_asset['id']}", json={"qty_in_lot": 6})
+    assert upd.status_code == 200, upd.text
+    assert upd.json()["asset"]["qty_in_lot"] == 6.0
+
+    lst = await client.get("/api/v1/assets")
+    assert lst.status_code == 200
+    summary = lst.json()["summary"]
+    assert summary["total_assets"] == 4
+    assert summary["total_qty"] == 9.0

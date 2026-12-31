@@ -21,10 +21,12 @@ interface RackLabelPrintModalProps {
   racks: StorageRackSummary[];
 }
 
+type RackLabelLayoutMode = "a4" | "a3" | "thermal";
+
 interface RackLabelCardProps {
   rack: StorageRackSummary;
   labelUrl: string;
-  layoutMode: "a4" | "thermal";
+  layoutMode: RackLabelLayoutMode;
   isCopied?: boolean;
   onCopyUrl?: (rack: StorageRackSummary) => void;
   showActions?: boolean;
@@ -167,7 +169,7 @@ export const RackLabelPrintModal: React.FC<RackLabelPrintModalProps> = ({
   onClose,
   racks,
 }) => {
-  const [layoutMode, setLayoutMode] = useState<"a4" | "thermal">("a4");
+  const [layoutMode, setLayoutMode] = useState<RackLabelLayoutMode>("a3");
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
   useEffect(() => {
@@ -178,13 +180,21 @@ export const RackLabelPrintModal: React.FC<RackLabelPrintModalProps> = ({
     };
   }, [isOpen]);
 
+  const gridCols = layoutMode === "a3" ? 3 : 2;
   const rackRows = useMemo(() => {
     const rows: StorageRackSummary[][] = [];
-    for (let i = 0; i < racks.length; i += 2) {
-      rows.push(racks.slice(i, i + 2));
+    for (let i = 0; i < racks.length; i += gridCols) {
+      rows.push(racks.slice(i, i + gridCols));
     }
     return rows;
-  }, [racks]);
+  }, [racks, gridCols]);
+
+  const pageSizeCss =
+    layoutMode === "a3"
+      ? "@media print { @page { size: A3 portrait; margin: 8mm; } }"
+      : layoutMode === "a4"
+        ? "@media print { @page { size: A4 portrait; margin: 8mm; } }"
+        : "";
 
   const getLabelUrl = (qrToken: string) => {
     if (typeof window === "undefined") return `/app/stok-bahan/rak/${qrToken}`;
@@ -203,14 +213,15 @@ export const RackLabelPrintModal: React.FC<RackLabelPrintModalProps> = ({
     isOpen && racks.length > 0 && typeof document !== "undefined"
       ? createPortal(
           <div className="asset-label-print-root hidden print:block bg-white text-slate-900">
-            {layoutMode === "a4" ? (
+            {pageSizeCss && <style>{pageSizeCss}</style>}
+            {layoutMode === "a4" || layoutMode === "a3" ? (
               <div>
                 {rackRows.map((row, rowIdx) => (
                   <div
                     key={row.map((r) => r.id).join("-")}
-                    className={`grid grid-cols-2 gap-3 items-stretch break-inside-avoid ${
-                      rowIdx < rackRows.length - 1 ? "mb-3" : ""
-                    }`}
+                    className={`grid items-stretch break-inside-avoid ${
+                      layoutMode === "a3" ? "grid-cols-3 gap-3" : "grid-cols-2 gap-3"
+                    } ${rowIdx < rackRows.length - 1 ? "mb-3" : ""}`}
                     style={{ breakInside: "avoid", pageBreakInside: "avoid" }}
                   >
                     {row.map((rack) => (
@@ -218,7 +229,7 @@ export const RackLabelPrintModal: React.FC<RackLabelPrintModalProps> = ({
                         key={rack.id}
                         rack={rack}
                         labelUrl={getLabelUrl(rack.qr_token)}
-                        layoutMode="a4"
+                        layoutMode={layoutMode}
                       />
                     ))}
                   </div>
@@ -249,7 +260,11 @@ export const RackLabelPrintModal: React.FC<RackLabelPrintModalProps> = ({
   return (
     <>
       <Dialog open={isOpen} onOpenChange={onClose}>
-        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto print:hidden">
+        <DialogContent
+          className={`max-h-[90vh] overflow-y-auto print:hidden ${
+            layoutMode === "a3" ? "max-w-5xl" : "max-w-4xl"
+          }`}
+        >
           <DialogHeader className="print:hidden">
             <DialogTitle className="flex items-center gap-2 text-base font-bold">
               <QrCode className="w-5 h-5 text-[var(--brand-accent-ink)]" />
@@ -260,41 +275,59 @@ export const RackLabelPrintModal: React.FC<RackLabelPrintModalProps> = ({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[color:var(--ledger-hairline)] print:hidden">
-            <div className="inline-flex rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-recessed)] p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setLayoutMode("a4")}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-colors ${
-                  layoutMode === "a4"
-                    ? "bg-[var(--ledger-surface)] text-[var(--ledger-ink)] shadow-xs"
-                    : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
-                }`}
-              >
-                Grid Stiker A4 (2 Kolom)
-              </button>
-              <button
-                type="button"
-                onClick={() => setLayoutMode("thermal")}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-colors ${
-                  layoutMode === "thermal"
-                    ? "bg-[var(--ledger-surface)] text-[var(--ledger-ink)] shadow-xs"
-                    : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
-                }`}
-              >
-                Thermal Kasir 58mm
-              </button>
-            </div>
+          <div className="space-y-2 pb-3 border-b border-[color:var(--ledger-hairline)] print:hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex flex-wrap rounded-xl border border-[color:var(--ledger-hairline)] bg-[var(--ledger-recessed)] p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setLayoutMode("a3")}
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition-colors ${
+                    layoutMode === "a3"
+                      ? "bg-[var(--ledger-surface)] text-[var(--ledger-ink)] shadow-xs"
+                      : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
+                  }`}
+                >
+                  Stiker A3 (3 Kolom)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLayoutMode("a4")}
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition-colors ${
+                    layoutMode === "a4"
+                      ? "bg-[var(--ledger-surface)] text-[var(--ledger-ink)] shadow-xs"
+                      : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
+                  }`}
+                >
+                  Stiker A4 (2 Kolom)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLayoutMode("thermal")}
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition-colors ${
+                    layoutMode === "thermal"
+                      ? "bg-[var(--ledger-surface)] text-[var(--ledger-ink)] shadow-xs"
+                      : "text-[var(--ledger-muted)] hover:text-[var(--ledger-ink)]"
+                  }`}
+                >
+                  Thermal 58mm
+                </button>
+              </div>
 
-            <Button
-              type="button"
-              onClick={() => window.print()}
-              disabled={racks.length === 0}
-              className="h-9 rounded-xl bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white text-xs font-semibold gap-1.5"
-            >
-              <Printer className="w-4 h-4" />
-              Cetak Sekarang
-            </Button>
+              <Button
+                type="button"
+                onClick={() => window.print()}
+                disabled={racks.length === 0}
+                className="h-9 rounded-xl bg-[var(--brand-accent)] hover:bg-[var(--brand-accent-hover)] text-white text-xs font-semibold gap-1.5"
+              >
+                <Printer className="w-4 h-4" />
+                Cetak Sekarang
+              </Button>
+            </div>
+            {layoutMode === "a3" && (
+              <p className="text-[11px] text-[var(--ledger-muted)]">
+                Format A3 portrait (297 x 420 mm), cocok untuk cetak stiker Vinyl/Chromo A3 di percetakan. Pastikan ukuran kertas <strong>A3</strong> dan skala <strong>100%</strong> saat print atau Save as PDF.
+              </p>
+            )}
           </div>
 
           {racks.length === 0 ? (
@@ -304,9 +337,11 @@ export const RackLabelPrintModal: React.FC<RackLabelPrintModalProps> = ({
           ) : (
             <div
               className={
-                layoutMode === "a4"
-                  ? "grid grid-cols-1 sm:grid-cols-2 gap-4"
-                  : "flex flex-col items-center gap-3"
+                layoutMode === "a3"
+                  ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5"
+                  : layoutMode === "a4"
+                    ? "grid grid-cols-1 sm:grid-cols-2 gap-4"
+                    : "flex flex-col items-center gap-3"
               }
             >
               {racks.map((rack) => (

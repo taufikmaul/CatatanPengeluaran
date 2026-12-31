@@ -31,7 +31,7 @@ import { ColumnDef } from "@tanstack/react-table";
 import { Table2, FileSpreadsheet } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { FixedAsset, AssetReanalyzeResult } from "@/types";
-import { formatDateId, formatRupiah, toIsoDate } from "@/lib/formatters";
+import { formatDateId, formatQty, formatRupiah, toIsoDate } from "@/lib/formatters";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -102,6 +102,7 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
   type BulkAssetRow = {
     name: string;
     asset_group: string;
+    qty_in_lot: number;
     brand_model: string;
     serial_number: string;
     purchase_date: string;
@@ -133,6 +134,7 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
         { value: "Peralatan Lainnya", label: "Peralatan Lainnya" },
       ],
     },
+    { key: "qty_in_lot", label: "Qty", type: "number", min: 0.01, widthClass: "min-w-[75px]" },
     { key: "brand_model", label: "Merk / Model", type: "text", placeholder: "Getra RFL-24", widthClass: "min-w-[130px]" },
     { key: "serial_number", label: "No. Seri", type: "text", placeholder: "SN-...", widthClass: "min-w-[120px]" },
     { key: "purchase_date", label: "Tgl Perolehan", type: "date", widthClass: "min-w-[135px]" },
@@ -172,6 +174,7 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
   const createEmptyAssetRow = (): BulkAssetRow => ({
     name: "",
     asset_group: "Mesin & Peralatan Dapur",
+    qty_in_lot: 1,
     brand_model: "",
     serial_number: "",
     purchase_date: new Date().toISOString().split("T")[0],
@@ -193,6 +196,7 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
         rows.map((r) => ({
           name: r.name.trim(),
           asset_group: r.asset_group || undefined,
+          qty_in_lot: Number(r.qty_in_lot) > 0 ? Number(r.qty_in_lot) : 1,
           brand_model: r.brand_model.trim() || undefined,
           serial_number: r.serial_number.trim() || undefined,
           purchase_date: r.purchase_date || new Date().toISOString().split("T")[0],
@@ -249,6 +253,8 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newGroup, setNewGroup] = useState("Mesin & Peralatan Dapur");
+  const [newQty, setNewQty] = useState("1");
+  const [newSplitUnits, setNewSplitUnits] = useState(true);
   const [newCost, setNewCost] = useState("");
   const [newDate, setNewDate] = useState(new Date().toISOString().split("T")[0]);
   const [newLocation, setNewLocation] = useState("Dapur Produksi");
@@ -259,6 +265,8 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
   const currentAddSnapshot = JSON.stringify({
     newName,
     newGroup,
+    newQty,
+    newSplitUnits,
     newCost,
     newDate,
     newLocation,
@@ -334,21 +342,37 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
     },
   });
 
+  const parsedNewQty = Number(newQty || 1);
+  const canSplitNewQty =
+    Number.isFinite(parsedNewQty) &&
+    Number.isInteger(parsedNewQty) &&
+    parsedNewQty > 1 &&
+    parsedNewQty <= 50;
+
   const createMutation = useMutation({
     mutationFn: () =>
       createAsset({
         name: newName.trim(),
         asset_group: newGroup,
+        qty_in_lot: parsedNewQty > 0 ? parsedNewQty : 1,
+        split_units: canSplitNewQty && newSplitUnits,
         acquisition_cost: Number(newCost || 0),
         purchase_date: newDate,
         location: newLocation.trim() || "Dapur Produksi",
         vendor_name: newVendor.trim() || "-",
         warranty_months: Number(newWarranty || 0),
       }),
-    onSuccess: () => {
-      toast.success("Aset inventaris berhasil ditambahkan.");
+    onSuccess: (res) => {
+      const count = res?.created_count ?? 1;
+      toast.success(
+        count > 1
+          ? `${count} unit aset berhasil ditambahkan dengan kode berurut.`
+          : "Aset inventaris berhasil ditambahkan."
+      );
       setIsAddOpen(false);
       setNewName("");
+      setNewQty("1");
+      setNewSplitUnits(true);
       setNewCost("");
       refetch();
       queryClient.invalidateQueries({ queryKey: ["accounting-report"] });
@@ -451,6 +475,26 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
           );
         },
         size: 240,
+      },
+      {
+        accessorKey: "qty_in_lot",
+        id: "qty_in_lot",
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Qty"
+            column={column}
+            className="justify-center text-center"
+          />
+        ),
+        cell: ({ row }) => {
+          const qty = Number(row.original.qty_in_lot ?? 1);
+          return (
+            <div className="text-center tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+              {formatQty(qty)}
+            </div>
+          );
+        },
+        size: 68,
       },
       {
         accessorKey: "location",
@@ -845,8 +889,8 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
           {
             key: "units",
             label: "Total Unit Inventaris",
-            value: `${summary?.active_assets ?? 0} Unit`,
-            subtext: `${summary?.capitalized_count ?? 0} dikapitalisasi • ${summary?.low_value_count ?? 0} beban`,
+            value: `${formatQty(summary?.total_qty ?? summary?.active_assets ?? 0)} Unit`,
+            subtext: `${summary?.active_assets ?? 0} baris • ${summary?.capitalized_count ?? 0} kapitalisasi • ${summary?.low_value_count ?? 0} beban`,
           },
           {
             key: "acq",
@@ -993,8 +1037,15 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <span className="font-mono text-[11px] font-bold text-blue-600 dark:text-blue-400">{ast.asset_code}</span>
-                      <p className="text-sm font-bold text-[var(--ledger-ink)] truncate">{ast.name}</p>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono text-[11px] font-bold text-blue-600 dark:text-blue-400">
+                          {ast.asset_code}
+                        </span>
+                        <span className="text-[11px] font-semibold tabular-nums text-[var(--ledger-ink)] px-1.5 py-0.5 rounded bg-[var(--ledger-recessed)] border border-[color:var(--ledger-hairline)]">
+                          Qty {formatQty(ast.qty_in_lot)}
+                        </span>
+                      </div>
+                      <p className="text-sm font-bold text-[var(--ledger-ink)] truncate mt-0.5">{ast.name}</p>
                       <p className="text-[11px] text-[var(--ledger-muted)]">{ast.location} • {ast.status}</p>
                     </div>
                     <Button
@@ -1005,7 +1056,8 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
                         e.stopPropagation();
                         setPrintAssets([ast]);
                       }}
-                      className="h-9 px-2.5 shrink-0"
+                      aria-label={`Cetak label QR ${ast.asset_code}`}
+                      className="min-h-[44px] min-w-[44px] p-0 shrink-0"
                     >
                       <QrCode className="w-4 h-4" />
                     </Button>
@@ -1114,6 +1166,10 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
                 toast.error("Nama aset wajib diisi.");
                 return;
               }
+              if (!Number.isFinite(parsedNewQty) || parsedNewQty <= 0) {
+                toast.error("Qty harus lebih dari 0.");
+                return;
+              }
               if (Number(newCost) < 0 || Number.isNaN(Number(newCost))) {
                 toast.error("Harga perolehan harus bernilai 0 atau lebih.");
                 return;
@@ -1141,8 +1197,12 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
                 <DatePicker value={newDate} onChange={(d) => setNewDate(toIsoDate(d))} className="w-full h-9 text-xs" />
               </div>
               <div>
-                <label className="font-semibold text-slate-700 block mb-1">Harga Perolehan (Rp) *</label>
-                <Input type="number" min={0} step="any" value={newCost} onChange={(e) => setNewCost(e.target.value)} required className="h-9 text-xs" />
+                <label className="font-semibold text-slate-700 block mb-1">Qty / Jumlah *</label>
+                <Input type="number" min={0.01} step="any" value={newQty} onChange={(e) => setNewQty(e.target.value)} required className="h-9 text-xs tabular-nums" />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Harga Perolehan Total (Rp) *</label>
+                <Input type="number" min={0} step="any" value={newCost} onChange={(e) => setNewCost(e.target.value)} required className="h-9 text-xs tabular-nums" />
               </div>
               <div>
                 <label className="font-semibold text-slate-700 block mb-1">Garansi (Bulan)</label>
@@ -1152,11 +1212,31 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
                 <label className="font-semibold text-slate-700 block mb-1">Lokasi</label>
                 <Input value={newLocation} onChange={(e) => setNewLocation(e.target.value)} className="h-9 text-xs" />
               </div>
-              <div>
+              <div className="col-span-2">
                 <label className="font-semibold text-slate-700 block mb-1">Vendor / Toko</label>
                 <Input value={newVendor} onChange={(e) => setNewVendor(e.target.value)} className="h-9 text-xs" />
               </div>
             </div>
+            {canSplitNewQty && (
+              <label className="flex items-start gap-2 p-2.5 rounded-lg border border-slate-200 bg-slate-50 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newSplitUnits}
+                  onChange={(e) => setNewSplitUnits(e.target.checked)}
+                  className="w-4 h-4 mt-0.5 rounded shrink-0"
+                />
+                <span className="space-y-0.5">
+                  <span className="font-semibold text-slate-900 block">
+                    Pisahkan per unit dengan kode urut (-01 s/d -{String(parsedNewQty).padStart(2, "0")})
+                  </span>
+                  <span className="text-[11px] text-slate-600 block">
+                    {newSplitUnits
+                      ? `Dibuat ${parsedNewQty} baris aset dengan kode dasar sama (${formatRupiah(Number(newCost || 0) / parsedNewQty)} / unit).`
+                      : `Disimpan 1 baris dengan Qty ${parsedNewQty}. Saat cetak stiker QR tetap bisa dipecah dengan akhiran urut.`}
+                  </span>
+                </span>
+              </label>
+            )}
             <DialogFooter>
               <Button type="button" variant="outline" size="sm" onClick={addAssetCloseGuard.requestClose} className="min-h-[44px] sm:min-h-[36px]">Batal</Button>
               <Button type="submit" size="sm" disabled={createMutation.isPending} className="min-h-[44px] sm:min-h-[36px] bg-blue-600 hover:bg-blue-700 text-white">
@@ -1214,6 +1294,7 @@ export const AssetsTab: React.FC<AssetsTabProps> = ({
         templateColumns={[
           "Nama Aset",
           "Kelompok Aset",
+          "Qty",
           "Merk / Model",
           "Nomor Seri",
           "Tanggal Perolehan",

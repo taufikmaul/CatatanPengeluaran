@@ -1452,6 +1452,8 @@ class FixedAssetCreate(BaseModel):
     asset_group: str = "Mesin & Peralatan Dapur"
     brand_model: str = ""
     serial_number: str = ""
+    qty_in_lot: float = Field(1.0, gt=0)
+    split_units: bool = False
     vendor_name: str = "-"
     supplier_id: int | None = None
     expense_id: int | None = None
@@ -1478,6 +1480,7 @@ class FixedAssetUpdate(BaseModel):
     asset_group: str | None = None
     brand_model: str | None = None
     serial_number: str | None = None
+    qty_in_lot: float | None = Field(None, gt=0)
     vendor_name: str | None = None
     location: str | None = None
     pic_name: str | None = None

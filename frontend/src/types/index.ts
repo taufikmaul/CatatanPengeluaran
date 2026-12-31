@@ -2693,6 +2693,7 @@ export interface FixedAsset {
 export interface AssetListSummary {
   total_assets: number;
   active_assets: number;
+  total_qty?: number;
   capitalized_count: number;
   low_value_count: number;
   total_acquisition_cost: number;

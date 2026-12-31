@@ -1542,8 +1542,13 @@ export async function getAssetByQrToken(
 }
 
 export async function createAsset(
-  payload: Partial<import("@/types").FixedAsset>
-): Promise<{ ok: boolean; asset: import("@/types").FixedAsset }> {
+  payload: Partial<import("@/types").FixedAsset> & { split_units?: boolean }
+): Promise<{
+  ok: boolean;
+  asset: import("@/types").FixedAsset;
+  assets?: import("@/types").FixedAsset[];
+  created_count?: number;
+}> {
   const res = await api.post("/assets", payload);
   return res.data;
 }

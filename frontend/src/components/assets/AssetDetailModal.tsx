@@ -8,7 +8,7 @@ import {
   addAssetMaintenance,
 } from "@/lib/api";
 import { FixedAsset } from "@/types";
-import { formatDateId, formatRupiah, toIsoDate } from "@/lib/formatters";
+import { formatDateId, formatQty, formatRupiah, toIsoDate } from "@/lib/formatters";
 import { DataTable } from "@/components/common/DataTable";
 import { type DataGridFeatures } from "@/components/reui/data-grid/data-grid";
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header";
@@ -72,6 +72,7 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
   const [assetGroup, setAssetGroup] = useState("Mesin & Peralatan Dapur");
   const [brandModel, setBrandModel] = useState("");
   const [serialNumber, setSerialNumber] = useState("");
+  const [qtyInLot, setQtyInLot] = useState(1);
   const [location, setLocation] = useState("");
   const [picName, setPicName] = useState("");
   const [condition, setCondition] = useState("Baik");
@@ -106,6 +107,7 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
       setAssetGroup(asset.asset_group);
       setBrandModel(asset.brand_model || "");
       setSerialNumber(asset.serial_number || "");
+      setQtyInLot(Number(asset.qty_in_lot ?? 1));
       setLocation(asset.location || "Dapur Produksi");
       setPicName(asset.pic_name || "-");
       setCondition(asset.condition || "Baik");
@@ -130,6 +132,7 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
         asset_group: assetGroup,
         brand_model: brandModel,
         serial_number: serialNumber,
+        qty_in_lot: Number(qtyInLot) > 0 ? Number(qtyInLot) : 1,
         location,
         pic_name: picName,
         condition,
@@ -337,6 +340,17 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
                   <Input value={serialNumber} onChange={(e) => setSerialNumber(e.target.value)} disabled={!canEdit} placeholder="SN-..." className="h-9 text-xs font-mono" />
                 </div>
                 <div>
+                  <label className="font-semibold text-slate-700 block mb-1">
+                    Qty / Jumlah Unit
+                    {Number(qtyInLot) > 1 && (
+                      <span className="font-normal text-slate-500 ml-1">
+                        (label QR bisa urut -01 s/d -{String(Math.floor(Number(qtyInLot))).padStart(2, "0")})
+                      </span>
+                    )}
+                  </label>
+                  <Input type="number" min={0.01} step="any" value={qtyInLot} onChange={(e) => setQtyInLot(Number(e.target.value || 1))} disabled={!canEdit} className="h-9 text-xs tabular-nums" />
+                </div>
+                <div>
                   <label className="font-semibold text-slate-700 block mb-1">Lokasi Penempatan</label>
                   <Input value={location} onChange={(e) => setLocation(e.target.value)} disabled={!canEdit} className="h-9 text-xs" />
                 </div>
@@ -363,9 +377,9 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="font-semibold text-slate-700 block mb-1">
-                    Garansi (Bulan) — <span className="font-normal text-slate-500">{asset.warranty_status}</span>
-                  </label>
+                    <label className="font-semibold text-slate-700 block mb-1">
+                      Garansi (Bulan): <span className="font-normal text-slate-500">{asset.warranty_status}</span>
+                    </label>
                   <Input type="number" min={0} value={warrantyMonths} onChange={(e) => setWarrantyMonths(Number(e.target.value || 0))} disabled={!canEdit} className="h-9 text-xs" />
                 </div>
                 <div>
@@ -608,7 +622,7 @@ export const AssetDetailModal: React.FC<AssetDetailModalProps> = ({
                   </div>
                   <p className="font-bold text-sm text-slate-900">{asset.name}</p>
                   <p className="text-slate-600">
-                    Tempelkan stiker QR ini pada unit fisik di <strong>{asset.location}</strong> untuk melihat spesifikasi, garansi, dan riwayat servis saat di-scan.
+                    Tempelkan stiker QR ini pada unit fisik di <strong>{asset.location}</strong> (Qty: {formatQty(asset.qty_in_lot)}) untuk melihat spesifikasi, garansi, dan riwayat servis saat di-scan.
                   </p>
                   <div className="flex flex-wrap justify-center sm:justify-start gap-2 pt-1">
                     <Button type="button" size="sm" onClick={() => onOpenPrintLabel([asset])} className="gap-1.5 bg-blue-600 hover:bg-blue-700 text-white">

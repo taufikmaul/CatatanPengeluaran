@@ -245,6 +245,17 @@ export function toIsoDate(d: Date): string {
 }
 
 /**
+ * Format kuantitas tanpa nol desimal berlebih (mis. 1.00 -> "1", 2.5 -> "2,5")
+ */
+export function formatQty(value: number | string | null | undefined): string {
+  const num = Number(value ?? 1);
+  if (!Number.isFinite(num)) return "1";
+  return new Intl.NumberFormat("id-ID", {
+    maximumFractionDigits: 2,
+  }).format(num);
+}
+
+/**
  * Dapatkan warna badge untuk kategori pengeluaran
  */
 export function getCategoryColor(category: string): { bg: string; text: string; border: string } {
